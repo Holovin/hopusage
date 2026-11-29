@@ -33,6 +33,24 @@ final class ResetDisplayTests: XCTestCase {
                                                      now: now, calendar: calendar), "Resets soon")
     }
 
+    func testAbsoluteLabelUsesWeekdayUnderSevenDays() throws {
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12)))
+        let week = try XCTUnwrap(calendar.date(byAdding: .day, value: 7, to: now))
+
+        func assertDay(_ date: Date, _ day: String, line: UInt = #line) {
+            XCTAssertEqual(Formatters.resetAbsoluteLabel(at: date, now: now, calendar: calendar),
+                           "Resets \(day) at \(TimeFormatSetting.current.shortTime(date))", line: line)
+        }
+
+        let twoDays = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: now))
+        assertDay(twoDays, twoDays.formatted(.dateTime.weekday(.abbreviated)))
+        // Just under a week lands on today's weekday, which still can't be mistaken for today.
+        let almostWeek = week.addingTimeInterval(-60)
+        assertDay(almostWeek, almostWeek.formatted(.dateTime.weekday(.abbreviated)))
+        assertDay(week, week.formatted(.dateTime.month(.abbreviated).day()))
+    }
+
     func testWidgetDataTrailingAndTooltipHonorMode() {
         var data = WidgetData(title: "Weekly", icon: .providerMark("codex"),
                               kind: .percent, used: 50, limit: 100)

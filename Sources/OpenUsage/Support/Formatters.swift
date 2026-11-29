@@ -31,10 +31,15 @@ enum Formatters {
         date.formatted(.dateTime.month(.abbreviated).day())
     }
 
+    /// The short weekday, e.g. "Wed" — localized.
+    static func weekdayLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated))
+    }
+
     /// The one mode-aware deadline phrase, shared by every "<verb> + when" label (reset countdowns,
     /// run-out projections): `.relative` → "<prefix> in 2d 6h", `.absolute` → "<prefix> today at
-    /// 5:30 PM" / "<prefix> tomorrow at 9:00 AM" / "<prefix> Feb 15 at 3:45 PM" (ported from the
-    /// original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
+    /// 5:30 PM" / "<prefix> tomorrow at 9:00 AM" / "<prefix> Wed at 9:00 PM" (under 7 days out) /
+    /// "<prefix> Feb 15 at 3:45 PM" (ported from the original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
     /// imminent deadline (≤5 min out relative, past-due absolute) collapses to "<prefix> soon".
     static func deadlineLabel(
         _ prefix: String,
@@ -53,8 +58,8 @@ enum Formatters {
 
     /// The verb-less "when" phrase shared by `deadlineLabel` (which prefixes a verb) and the
     /// reset-credit tooltip (which lists bare entries): `.relative` → "2d 6h" / `imminent`;
-    /// `.absolute` → "today at 5:30 PM" / "tomorrow at 9:00 AM" / "Feb 15 at 3:45 PM" / `imminent`
-    /// (past-due or ≤5 min out). `nil` only when the duration is non-finite.
+    /// `.absolute` → "today at 5:30 PM" / "tomorrow at 9:00 AM" / "Wed at 9:00 PM" (under 7 days out) /
+    /// "Feb 15 at 3:45 PM" / `imminent` (past-due). `nil` only when the duration is non-finite.
     static func whenLabel(
         at date: Date,
         mode: ResetDisplayMode,
@@ -77,6 +82,11 @@ enum Formatters {
             let time = TimeFormatSetting.current.shortTime(date)
             if dayDiff <= 0 { return "today at \(time)" }
             if dayDiff == 1 { return "tomorrow at \(time)" }
+            // Under 7 days the weekday is unambiguous: today's own name can only mean a week from now,
+            // because a deadline later today reads "today".
+            if let weekOut = calendar.date(byAdding: .day, value: 7, to: now), date < weekOut {
+                return "\(weekdayLabel(date)) at \(time)"
+            }
             return "\(monthDayLabel(date)) at \(time)"
         }
     }
