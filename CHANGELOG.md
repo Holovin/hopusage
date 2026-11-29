@@ -4,6 +4,11 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.21-fork.0.8.1-beta.3
+
+### Fork
+- Show the weekday instead of the date in exact times under 7 days away, like `Resets Wed at 21:00`
+
 ## v0.7.20-fork.0.8.1-beta.3
 
 ### Fork
