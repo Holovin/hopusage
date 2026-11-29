@@ -8,6 +8,7 @@ original release onto the 0.7 line, with the original commit; **Fork** lists the
 
 ### Fork
 - Show the weekday instead of the date in exact times under 7 days away, like `Resets Wed at 21:00`
+- Show a reset's name and expiry on two lines in the Rate Limit Resets popover, so the expiry is no longer cut off
 
 ## v0.7.20-fork.0.8.1-beta.3
 

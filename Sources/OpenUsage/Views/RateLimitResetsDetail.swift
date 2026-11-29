@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Hover detail for a rate-limit-resets row (Codex reset credits, Claude reset grants): a vertical
 /// timeline of each still-available reset, one node per credit, ordered soonest-expiry first. Each
-/// node is a single line — a numbered, severity-colored dot (the number IS the reset number; blue > 7 days, yellow within a week, red
+/// node is a single line, or two when the reset has a name (name over expiry time) — a numbered, severity-colored dot (the number IS the reset number; blue > 7 days, yellow within a week, red
 /// within 48 hours — the same `expirySeverity` bands as the row's status dot), the exact expiry time,
 /// and the countdown to it on the trailing edge. Replaces the old `HoverTooltip` list. When no credits
 /// are available it shows a centered empty state. Mirrors `ModelUsageDetail` / `UsageTrendDetail`'s
@@ -182,7 +182,7 @@ struct RateLimitResetsDetail: View {
     }
 
     /// Where the dot's center sits from the top of the row, so the rail can place the dot and route the
-    /// connector through it. A single-line node centers the dot on its one line; the confirm card aligns
+    /// connector through it. A resting node centers the dot on its first line; the confirm card aligns
     /// it with the card's first line ("Use this reset?") rather than the card's middle.
     private func dotCenterY(for entry: Entry) -> CGFloat {
         confirmingExpiry == entry.date ? confirmCardPadding + 9 : nodeHeight / 2
@@ -233,7 +233,7 @@ struct RateLimitResetsDetail: View {
                 // the first line (which the rail dot aligns to) stays put while the card unfolds below it.
                 .transition(.scale(scale: 0.95, anchor: .top).combined(with: .opacity))
         } else if claimingExpiry == entry.date {
-            claimingRow()
+            claimingRow(height: nodeHeight(for: entry))
                 .transition(.opacity)
         } else {
             row(entry)
@@ -249,27 +249,37 @@ struct RateLimitResetsDetail: View {
     /// button on hover can't change the row's height (which made the rows jump). The confirm node is
     /// deliberately taller — that's a click away, not a hover.
     private var nodeHeight: CGFloat { density.supportingPointSize + 18 }
+
+    /// A named reset needs a second line: name, time, and countdown don't fit the popover's width on one.
+    private func nodeHeight(for entry: Entry) -> CGFloat {
+        entry.name == nil ? nodeHeight : 2 * density.supportingPointSize + 20
+    }
+
+    /// Puts a named reset's first line where a single-line node's text sits, level with the dot.
+    private let namedRowTopPadding: CGFloat = 7.5
+
     /// Inner padding of the confirm card, shared with `dotCenterY` so the rail dot lines up with the
     /// card's first line.
     private let confirmCardPadding: CGFloat = 10
 
     private func row(_ entry: Entry) -> some View {
-        HStack(spacing: 8) {
-            if let name = entry.name {
-                Text(name)
-                    .font(.system(size: density.supportingPointSize, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+        HStack(alignment: entry.name == nil ? .center : .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let name = entry.name {
+                    Text(name)
+                        .font(.system(size: density.supportingPointSize, weight: .medium))
+                        .foregroundStyle(.primary)
+                }
+                Text(entry.time)
+                    .font(.system(size: density.supportingPointSize))
+                    .foregroundStyle(entry.name == nil ? .primary : .secondary)
             }
-            Text(entry.time)
-                .font(.system(size: density.supportingPointSize))
-                .foregroundStyle(entry.name == nil ? .primary : .secondary)
-                .lineLimit(1)
+            .lineLimit(1)
             Spacer(minLength: 8)
             trailing(entry)
         }
-        .frame(height: nodeHeight)
+        .padding(.top, entry.name == nil ? 0 : namedRowTopPadding)
+        .frame(height: nodeHeight(for: entry), alignment: entry.name == nil ? .center : .top)
         .contentShape(Rectangle())
         .onHover { inside in
             if inside { hoveredExpiry = entry.date }
@@ -339,7 +349,7 @@ struct RateLimitResetsDetail: View {
 
     /// The active node while the claim runs — the dot stays on the rail; the content reads "Resetting…"
     /// with a trailing spinner.
-    private func claimingRow() -> some View {
+    private func claimingRow(height: CGFloat? = nil) -> some View {
         HStack(spacing: 8) {
             Text("Resetting your usage…")
                 .font(.system(size: density.supportingPointSize))
@@ -348,6 +358,7 @@ struct RateLimitResetsDetail: View {
             MotionAwareProgressView(controlSize: .small)
         }
         .frame(height: nodeHeight)
+        .frame(height: height ?? nodeHeight, alignment: .top)
     }
 
     /// The result banner: a leading icon and a short line, tinted by outcome (green success, blue info,
