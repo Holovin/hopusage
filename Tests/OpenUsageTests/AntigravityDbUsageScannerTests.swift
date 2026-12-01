@@ -182,12 +182,12 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
         XCTAssertTrue(scan.unknownModelsByDay.isEmpty)
         XCTAssertEqual(scan.series.daily.count, 1)
         XCTAssertEqual(scan.series.daily.first?.totalTokens, 1_900_000)
-        // $2.40 input (including the system prompt) + $0.02 cache reads + $5 output.
-        XCTAssertEqual(try XCTUnwrap(scan.series.daily.first?.costUSD), 7.42, accuracy: 0.000_001)
+        // $4.80 input (including the system prompt) + $0.04 cache reads + $10 output.
+        XCTAssertEqual(try XCTUnwrap(scan.series.daily.first?.costUSD), 14.84, accuracy: 0.000_001)
         let models = try XCTUnwrap(scan.modelUsage?.daily.first?.models)
         XCTAssertEqual(models.map(\.model), ["gemini-4-argon"])
         XCTAssertEqual(models.first?.totalTokens, 1_900_000)
-        XCTAssertEqual(try XCTUnwrap(models.first?.costUSD), 7.42, accuracy: 0.000_001)
+        XCTAssertEqual(try XCTUnwrap(models.first?.costUSD), 14.84, accuracy: 0.000_001)
 
         var lines: [MetricLine] = []
         SpendTileMapper.appendTokenUsage(
@@ -200,7 +200,7 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
             return XCTFail("Argon history should back both Today's spend and the Usage Trend")
         }
         let spend = try XCTUnwrap(values.first(where: { $0.kind == .dollars }))
-        XCTAssertEqual(spend.number, 7.42, accuracy: 0.000_001)
+        XCTAssertEqual(spend.number, 14.84, accuracy: 0.000_001)
         XCTAssertTrue(spend.estimated)
         XCTAssertEqual(values.first(where: { $0.kind == .count }),
                        MetricValue(number: 1_900_000, kind: .count, label: "tokens"))

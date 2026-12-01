@@ -10,8 +10,8 @@ final class GeminiArgonPricingTests: XCTestCase {
 
     func testBundledSupplementPricesArgonIDsAndLabelsWithoutRemoteCatalogs() {
         let expected = ModelRates(
-            inputPerMillion: 2, outputPerMillion: 10,
-            cacheWritePerMillion: 2, cacheReadPerMillion: 0.1
+            inputPerMillion: 4, outputPerMillion: 20,
+            cacheWritePerMillion: 4, cacheReadPerMillion: 0.2
         )
         let models = [
             "gemini-4-argon", "gemini-4-argon-trial", "gemini-4-argon-preview",
@@ -48,7 +48,7 @@ final class GeminiArgonPricingTests: XCTestCase {
         let tokens = TokenBreakdown(input: 1_000_000, cacheWrite5m: 250_000, cacheRead: 200_000, output: 500_000)
         let cost = try XCTUnwrap(pricing.estimatedCostDollars(model: "gemini-4-argon-trial", tokens: tokens))
 
-        // $2 input + $0.50 cache writes + $0.02 cache reads + $5 output.
-        XCTAssertEqual(cost, 7.52, accuracy: 0.000_001)
+        // $4 input + $1 cache writes + $0.04 cache reads + $10 output.
+        XCTAssertEqual(cost, 15.04, accuracy: 0.000_001)
     }
 }

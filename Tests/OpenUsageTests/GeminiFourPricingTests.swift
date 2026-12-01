@@ -41,12 +41,12 @@ final class GeminiFourPricingTests: XCTestCase {
         ))
     }
 
-    func testCarbonUsesIntroductoryRates() {
+    func testCarbonIDsAndLabelsUseCarbonRates() {
         assertPriced([
             "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-carbon-tiered-high",
             "gemini-4-carbon-preview", "Gemini 4 Carbon (XHigh)", "Gemini 4 Carbon (Preview)"
         ], as: "gemini-4-carbon", rates: ModelRates(
-            inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2, cacheReadPerMillion: 0.1
+            inputPerMillion: 4, outputPerMillion: 20, cacheWritePerMillion: 4, cacheReadPerMillion: 0.2
         ))
     }
 
