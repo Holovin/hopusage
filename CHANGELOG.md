@@ -4,6 +4,11 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.22-fork.0.8.1-beta.3
+
+### Fork
+- Fix Antigravity's Session and Weekly reading 0% despite usage: ask Google for the quotas as the hub client again
+
 ## v0.7.21-fork.0.8.1-beta.3
 
 ### Fork
