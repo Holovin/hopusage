@@ -224,13 +224,12 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         },
                        "a complete daily response must not be replaced by the partial production response")
 
-        // The summary is asked for with the Antigravity client's own User-Agent shape.
+        // The summary is asked for as the hub client, the identity the Antigravity app itself uses.
         let summaryRequest = routing.requests.first { $0.url.path == AntigravityUsageClient.quotaSummaryPath }
         let userAgent = summaryRequest?.headers["User-Agent"]
         XCTAssertEqual(userAgent, AntigravityUsageClient.clientUserAgent)
-        XCTAssertEqual(userAgent?.hasPrefix("antigravity/"), true)
+        XCTAssertEqual(userAgent?.hasPrefix("antigravity/hub/"), true)
         XCTAssertEqual(userAgent?.contains("(aidev_client;"), true)
-        XCTAssertEqual(userAgent?.contains("/hub/"), false, "the hub client identity is no longer used")
 
         // Without Antigravity's client metadata loadCodeAssist omits currentTier/paidTier.
         let planRequest = routing.requests.first { $0.url.path.contains("loadCodeAssist") }
