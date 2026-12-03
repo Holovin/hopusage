@@ -20,6 +20,16 @@ set -euo pipefail
 MODE="${1:-run}"
 CONFIG="${CONFIG:-release}"
 
+# Check the mode before anything with side effects (pkill, the build, replacing the .app), so a typo
+# stops here instead of after the running dev build was killed and dist/ was rebuilt.
+case "$MODE" in
+  run|build|logs|verify) ;;
+  *)
+    echo "usage: $0 [run|build|logs|verify]" >&2
+    exit 2
+    ;;
+esac
+
 TARGET_NAME="OpenUsage"                 # SwiftPM target / binary name
 APP_DISPLAY="HopUsage"                  # user-facing app name
 BUNDLE_ID="${BUNDLE_ID:-com.holovin-local.hopusage.dev}"
