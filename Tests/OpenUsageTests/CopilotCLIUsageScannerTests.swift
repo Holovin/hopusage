@@ -222,3 +222,28 @@ final class CopilotCLIPeriodLineTests: XCTestCase {
         XCTAssertTrue(lines.isEmpty)
     }
 }
+
+extension CopilotCLIEventLogScannerTests {
+    /// The same `events.jsonl` counts whether `session-state` is the real folder or a symlink to it
+    /// (dotfile setups often link `~/.copilot` elsewhere).
+    func testSessionLogsAreFoundDirectlyAndThroughASymlink() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let real = root.appendingPathComponent("real-session-state", isDirectory: true)
+        let session = real.appendingPathComponent("s1", isDirectory: true)
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let link = root.appendingPathComponent("session-state")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let lines = [
+            CopilotCLIUsageScannerTests.startLine(session: "s1"),
+            CopilotCLIUsageScannerTests.usageLine(model: "m", input: 1, output: 1, nano: 1, usageID: "u", at: OpenUsageISO8601.string(from: Date()))
+        ]
+        try lines.joined(separator: "\n").write(to: session.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
+
+        for directory in [real, link] {
+            let entries = await CopilotCLIEventLogScanner(directoryPath: directory.path, incrementalScanner: IncrementalJSONLScanner())
+                .entries(since: Date().addingTimeInterval(-86_400))
+            XCTAssertEqual(entries?.map(\.usageID), ["u"], directory.lastPathComponent)
+        }
+    }
+}

@@ -49,12 +49,14 @@ struct CopilotCLIEventLogScanner: Sendable {
     func entries(since: Date) async -> [Entry]? {
         let directory = URL(fileURLWithPath: (directoryPath as NSString).expandingTildeInPath, isDirectory: true)
         let identity = directory.resolvingSymlinksInPath().standardizedFileURL.path
-        // Only each session's own log; checkpoints and research folders hold no usage.
+        // Only each session's own log; checkpoints and research folders hold no usage. The file list
+        // comes from the resolved folder, so it is compared with the resolved path: a symlinked
+        // `session-state` must not filter out every session.
         let files = JSONLScanning.jsonlFiles(under: directory).filter { file in
             let url = URL(fileURLWithPath: file.path)
             return url.lastPathComponent == "events.jsonl"
-                && url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
-                    == directory.standardizedFileURL.path
+                && url.deletingLastPathComponent().deletingLastPathComponent()
+                    .resolvingSymlinksInPath().standardizedFileURL.path == identity
         }
         // The reader hands the parser a file in batches, so the session id from the file's first
         // `session.start` is carried across batches as the per-file state.
