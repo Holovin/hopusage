@@ -74,6 +74,7 @@ func antigravityGenerationBlob(
     cacheRead: UInt64 = 0,
     systemPrompt: UInt64 = 0,
     label: String? = nil,
+    stepIndices: [UInt64] = [],
     timestamp: UInt64?
 ) -> [UInt8] {
     let usage = antigravityVarintField(1, systemPrompt)
@@ -94,7 +95,9 @@ func antigravityGenerationBlob(
         let wallClock = antigravityVarintField(1, timestamp)
         event += antigravityBytesField(9, antigravityBytesField(4, wallClock))
     }
-    return antigravityBytesField(1, event)
+    // Field 2 lists the generation's steps as packed varints, ahead of the wrapped event.
+    let steps = stepIndices.isEmpty ? [] : antigravityBytesField(2, stepIndices.flatMap(antigravityVarint))
+    return steps + antigravityBytesField(1, event)
 }
 
 struct AntigravityFixtureRow: Sendable {

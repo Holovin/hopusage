@@ -90,6 +90,26 @@ final class AntigravityProtoDecoderTests: XCTestCase {
         XCTAssertEqual(AntigravityProtoDecoder.timestamp(fromStepMetadata: stepMeta), 1_800_000_000)
         XCTAssertNil(AntigravityProtoDecoder.timestamp(fromStepMetadata: []))
         XCTAssertNil(AntigravityProtoDecoder.timestamp(fromStepMetadata: [0xff]))
+
+        // Field 8 is preferred over field 1 when both are present, as ccusage reads it.
+        let both = stepMeta + antigravityBytesField(8, antigravityVarintField(1, 1_800_000_900))
+        XCTAssertEqual(AntigravityProtoDecoder.timestamp(fromStepMetadata: both), 1_800_000_900)
+    }
+
+    func testReadsTheGenerationsStepIndicesPackedOrRepeated() {
+        let event = antigravityGenerationBlob(model: "gemini-3.8-flash", input: 1, output: 1, timestamp: nil)
+        let packed = antigravityGenerationBlob(
+            model: "gemini-3.8-flash", input: 1, output: 1, stepIndices: [124, 125], timestamp: nil
+        )
+        let repeated = antigravityVarintField(2, 7) + antigravityVarintField(2, 9) + event
+
+        XCTAssertEqual(AntigravityProtoDecoder.stepIndices(fromGeneration: packed), [124, 125])
+        XCTAssertEqual(AntigravityProtoDecoder.stepIndices(fromGeneration: repeated), [7, 9])
+        XCTAssertEqual(AntigravityProtoDecoder.stepIndices(fromGeneration: event), [])
+        // The step list sits beside the wrapped event, so the event still decodes.
+        XCTAssertNotNil(AntigravityProtoDecoder.generationEvent(
+            from: packed, stepMetadata: antigravityStepMetadata(timestamp: 1_800_000_000)
+        ))
     }
 
     func testUsesFallbackTimestampWhenTimingBytesMissing() throws {

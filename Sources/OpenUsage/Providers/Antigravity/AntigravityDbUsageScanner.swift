@@ -121,21 +121,31 @@ actor AntigravityDbUsageScanner {
 
     /// `CASE` prevents SQLite from expanding oversized blobs, while the inner `LIMIT` bounds the
     /// maximum hex payload returned by any subprocess to roughly `batchSize * maximumBlobBytes * 2`.
-    /// Modern Antigravity conversation DBs omit timestamps from `gen_metadata.data` and record them
-    /// in `steps.metadata`, correlated by `idx`; `includeSteps: false` serves databases without that table.
-    static func dataSQL(after index: Int, includeSteps: Bool = true) -> String {
-        let stepColumn = includeSteps
-            ? ",\n    'step_hex', (SELECT CASE WHEN length(metadata) <= \(maximumBlobBytes) THEN hex(metadata) ELSE NULL END FROM steps WHERE idx = g.idx)"
-            : ""
-        return """
+    static func dataSQL(after index: Int) -> String {
+        """
         SELECT json_group_array(json_object('index', g.idx, 'hex',
-            CASE WHEN length(g.data) <= \(maximumBlobBytes) THEN hex(g.data) ELSE NULL END\(stepColumn)))
+            CASE WHEN length(g.data) <= \(maximumBlobBytes) THEN hex(g.data) ELSE NULL END))
         FROM (
             SELECT idx, data FROM gen_metadata
             WHERE idx > \(index) AND data IS NOT NULL
             ORDER BY idx
             LIMIT \(batchSize)
         ) g
+        """
+    }
+
+    /// Modern Antigravity conversation DBs omit timestamps from `gen_metadata.data` and record them
+    /// in `steps.metadata`. Each generation lists its own steps (`stepIndices`), and is dated by the
+    /// first; a conversation has several steps per generation (tool calls, results), so a
+    /// generation's own `idx` points to an unrelated step and is only the fallback for older records
+    /// without that list. One query per batch, bounded like `dataSQL`.
+    static func stepMetadataSQL(indices: [Int]) -> String {
+        let list = Set(indices).sorted().map(String.init).joined(separator: ", ")
+        return """
+        SELECT json_group_array(json_object('index', idx, 'hex',
+            CASE WHEN length(metadata) <= \(maximumBlobBytes) THEN hex(metadata) ELSE NULL END))
+        FROM steps
+        WHERE idx IN (\(list))
         """
     }
 
@@ -186,25 +196,33 @@ actor AntigravityDbUsageScanner {
         let includeSteps = cached.hasStepMetadata ?? false
 
         while !Task.isCancelled {
-            let sql = Self.dataSQL(after: cached.lastIndex, includeSteps: includeSteps)
+            let sql = Self.dataSQL(after: cached.lastIndex)
             guard let payload = try sqlite.queryValue(path: path, sql: sql) else { break }
             let rows = try JSONDecoder().decode([Row].self, from: Data(payload.utf8))
             guard !rows.isEmpty else { break }
 
-            for row in rows {
+            let blobs = rows.map { row in row.hex.flatMap(Self.bytes(fromHex:)) }
+            let stepIndices = zip(rows, blobs).map { row, blob in
+                blob.flatMap { AntigravityProtoDecoder.stepIndices(fromGeneration: $0).first } ?? row.index
+            }
+            let stepMetadata = includeSteps
+                ? try readStepMetadata(path: path, indices: zip(blobs, stepIndices).compactMap { $0 == nil ? nil : $1 })
+                : [:]
+
+            for (position, row) in rows.enumerated() {
                 guard row.index > cached.lastIndex else {
                     throw SQLiteError.queryFailed("Antigravity generation indices are not strictly increasing")
                 }
                 cached.lastIndex = row.index
 
-                guard let hex = row.hex else {
+                guard row.hex != nil else {
                     cached.sawOversizedBlob = true
                     continue
                 }
 
-                guard let blob = Self.bytes(fromHex: hex),
+                guard let blob = blobs[position],
                       let event = AntigravityProtoDecoder.generationEvent(
-                          from: blob, stepMetadata: row.stepHex.flatMap(Self.bytes(fromHex:))
+                          from: blob, stepMetadata: stepMetadata[stepIndices[position]]
                       ),
                       Date(timeIntervalSince1970: TimeInterval(event.timestampSeconds)) >= since
                 else { continue }
@@ -215,16 +233,22 @@ actor AntigravityDbUsageScanner {
         }
     }
 
+    /// `steps.metadata` by step index, for the steps the batch's generations point to.
+    private func readStepMetadata(path: String, indices: [Int]) throws -> [Int: [UInt8]] {
+        guard !indices.isEmpty,
+              let payload = try sqlite.queryValue(path: path, sql: Self.stepMetadataSQL(indices: indices))
+        else { return [:] }
+        let rows = try JSONDecoder().decode([Row].self, from: Data(payload.utf8))
+        var metadata: [Int: [UInt8]] = [:]
+        for row in rows {
+            metadata[row.index] = row.hex.flatMap(Self.bytes(fromHex:))
+        }
+        return metadata
+    }
+
     private struct Row: Decodable {
         let index: Int
         let hex: String?
-        let stepHex: String?
-
-        enum CodingKeys: String, CodingKey {
-            case index
-            case hex
-            case stepHex = "step_hex"
-        }
     }
 
     private static func accumulate(

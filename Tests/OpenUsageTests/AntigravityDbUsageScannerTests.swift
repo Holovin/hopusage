@@ -355,11 +355,11 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
         XCTAssertTrue(sql.contains("LIMIT \(AntigravityDbUsageScanner.batchSize)"))
         XCTAssertTrue(sql.contains("length(g.data) <= \(limit)"))
         XCTAssertTrue(sql.contains("THEN hex(g.data) ELSE NULL"))
-        XCTAssertTrue(sql.contains("length(metadata) <= \(limit) THEN hex(metadata) ELSE NULL END FROM steps WHERE idx = g.idx"))
+        XCTAssertFalse(sql.contains("steps"))
 
-        let legacySQL = AntigravityDbUsageScanner.dataSQL(after: 42, includeSteps: false)
-        XCTAssertTrue(legacySQL.contains("THEN hex(g.data) ELSE NULL END))"))
-        XCTAssertFalse(legacySQL.contains("steps"))
+        let stepSQL = AntigravityDbUsageScanner.stepMetadataSQL(indices: [7, 3, 7])
+        XCTAssertTrue(stepSQL.contains("WHERE idx IN (3, 7)"))
+        XCTAssertTrue(stepSQL.contains("length(metadata) <= \(limit) THEN hex(metadata) ELSE NULL"))
     }
 
     @MainActor

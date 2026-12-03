@@ -186,6 +186,49 @@ final class AntigravityDbSchemaTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scan).series.daily.first?.totalTokens, 15)
     }
 
+    /// A conversation has several steps per generation (tool calls and their results), so a
+    /// generation is dated by the first step it lists, not by the step with its own index.
+    /// Regression: dating by index pushed a long conversation's recent usage into earlier days, and
+    /// Today read "No data".
+    func testGenerationIsDatedByTheFirstStepItLists() async throws {
+        let fixture = try makeDatabaseDirectory()
+        let sqlite = SQLiteCLIAccessor()
+        let recent = UInt64(now.timeIntervalSince1970) - 3_600
+        let earlier = recent - 3 * 86_400
+        func generation(input: UInt64, steps: [UInt64]) -> String {
+            antigravityHex(antigravityGenerationBlob(
+                model: "gemini-3.6-flash", input: input, output: 0, stepIndices: steps, timestamp: nil
+            ))
+        }
+        func step(_ timestamp: UInt64) -> String {
+            antigravityHex(antigravityStepMetadata(timestamp: timestamp))
+        }
+        try sqlite.execute(path: fixture.path, sql: """
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+            INSERT INTO gen_metadata (idx, data) VALUES
+                (0, X'\(generation(input: 10, steps: [0]))'),
+                (1, X'\(generation(input: 100, steps: [3, 4]))');
+            INSERT INTO steps (idx, metadata) VALUES
+                (0, X'\(step(earlier))'),
+                (1, X'\(step(earlier))'),
+                (2, X'\(step(earlier))'),
+                (3, X'\(step(recent))'),
+                (4, X'\(step(recent))');
+            """)
+
+        let scan = await AntigravityDbUsageScanner(
+            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+        ).scan(now: now, pricing: pricing)
+        let earlierDay = DailyUsageAccumulator.dayKey(from: Date(timeIntervalSince1970: TimeInterval(earlier)))
+        let recentDay = DailyUsageAccumulator.dayKey(from: Date(timeIntervalSince1970: TimeInterval(recent)))
+        XCTAssertEqual(
+            Dictionary(uniqueKeysWithValues: try XCTUnwrap(scan).series.daily.map { ($0.date, $0.totalTokens) }),
+            [earlierDay: 10, recentDay: 100],
+            "generation 1 takes the time of step 3, the first step it lists, not of step 1"
+        )
+    }
+
     /// WAL-mode databases are what Antigravity actually writes; the read-only open falls back to a
     /// `query_only` connection when the `-shm` sidecar cannot be opened read-only.
     func testReadsAWALModeDatabase() async throws {

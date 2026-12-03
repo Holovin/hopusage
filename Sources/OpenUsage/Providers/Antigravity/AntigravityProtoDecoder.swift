@@ -94,9 +94,49 @@ enum AntigravityProtoDecoder {
         return timestampSeconds
     }
 
-    /// The step's wall-clock time from `steps.metadata`, whose field 1 is a Timestamp message.
+    /// The step's wall-clock time from `steps.metadata`: the Timestamp message in field 8, or in
+    /// field 1 when field 8 is missing (the order ccusage reads them in).
     static func timestamp(fromStepMetadata stepMetadata: [UInt8]) -> Int64? {
-        bytesField(1, in: stepMetadata).flatMap(timestampSeconds(in:))
+        bytesField(8, in: stepMetadata).flatMap(timestampSeconds(in:))
+            ?? bytesField(1, in: stepMetadata).flatMap(timestampSeconds(in:))
+    }
+
+    /// The conversation steps a generation belongs to: field 2 of `gen_metadata.data`, packed or as
+    /// repeated varints, in the order Antigravity wrote them. Empty for older records without it.
+    static func stepIndices(fromGeneration blob: [UInt8]) -> [Int] {
+        var indices: [Int] = []
+        var offset = 0
+        while offset < blob.count {
+            guard let tag = decodeVarint(blob, at: offset) else { break }
+            let number = tag.value >> 3
+            switch tag.value & 0x7 {
+            case 0:
+                guard let value = decodeVarint(blob, at: tag.nextOffset) else { return indices }
+                if number == 2, let index = Int(exactly: value.value) { indices.append(index) }
+                offset = value.nextOffset
+            case 2:
+                guard let length = decodeVarint(blob, at: tag.nextOffset),
+                      length.value <= UInt64(blob.count - length.nextOffset),
+                      let count = Int(exactly: length.value)
+                else { return indices }
+                let end = length.nextOffset + count
+                if number == 2 {
+                    var packed = length.nextOffset
+                    while packed < end, let value = decodeVarint(blob, at: packed), value.nextOffset <= end {
+                        if let index = Int(exactly: value.value) { indices.append(index) }
+                        packed = value.nextOffset
+                    }
+                }
+                offset = end
+            case 1, 5:
+                let width = tag.value & 0x7 == 1 ? 8 : 4
+                guard blob.count - tag.nextOffset >= width else { return indices }
+                offset = tag.nextOffset + width
+            default:
+                return indices
+            }
+        }
+        return indices
     }
 
     private static func trimmedString(_ number: UInt32, in message: [UInt8]) -> String? {
@@ -110,8 +150,8 @@ enum AntigravityProtoDecoder {
     /// counts 4, and optional timing 9 (whose field 4 is a Timestamp message). Which name to price by is
     /// the scanner's call; the decoder only extracts. Rows with neither ID nor label that carry only a
     /// system-prompt count are bookkeeping (prompt-context records), not generations, and produce no
-    /// event. `stepMetadata` is the correlated `steps.metadata` blob, consulted only when the embedded
-    /// timing is missing; it is the sole fallback because file modification times move on every write.
+    /// event. `stepMetadata` is the `steps.metadata` blob of the generation's step (see `stepIndices`),
+    /// consulted only when the embedded timing is missing; it is the sole fallback because file modification times move on every write.
     /// With neither timestamp the event is dropped rather than assigned to a day.
     static func generationEvent(from blob: [UInt8], stepMetadata: [UInt8]? = nil) -> GenerationEvent? {
         guard let wrapped = bytesField(1, in: blob) else { return nil }
