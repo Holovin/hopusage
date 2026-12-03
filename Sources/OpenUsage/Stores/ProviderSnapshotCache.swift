@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -25,7 +26,20 @@ struct ProviderSnapshotCache {
     /// but never counts as fresh, forcing one refresh on the first post-launch pass. Lock-backed for the
     /// same reason as `memo`: the value-type cache shares it across copies and stays safe. See #697.
     private let sessionWrites = OSAllocatedUnfairLock<Set<String>>(initialState: [])
-    private let hasDeferredWrites = OSAllocatedUnfairLock<Bool>(initialState: false)
+    /// Providers stored with `persist: false` that `persistPending` still has to merge to disk.
+    private let deferredProviderIDs = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+    /// Orders writers across processes (the menu-bar app and the `hopusage` CLI share this cache). Every
+    /// write re-reads the stored blob under this lock and merges its own entry into it, so neither
+    /// process can drop entries the other stored since it last read. `nil` (tests, previews) still
+    /// merges, serialized only within this process.
+    private let lockURL: URL?
+    private static let processLock = NSLock()
+
+    /// The lock file the app and the CLI share. Holds no data.
+    static var sharedLockURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("HopUsage/.provider-snapshots.lock")
+    }
 
     private let userDefaults: UserDefaults
     private let storageKey: String
@@ -65,12 +79,14 @@ struct ProviderSnapshotCache {
         storageKey: String = "openusage.providerSnapshots.v9",
         ttl: TimeInterval = RefreshSetting.interval,
         allowsPersistedFreshness: Bool = false,
+        lockURL: URL? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.userDefaults = userDefaults
         self.storageKey = storageKey
         self.ttl = ttl
         self.allowsPersistedFreshness = allowsPersistedFreshness
+        self.lockURL = lockURL
         self.now = now
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -120,27 +136,79 @@ struct ProviderSnapshotCache {
         // Mark this provider as written *this session* so its snapshot now satisfies the freshness gate
         // (a launch-loaded snapshot never does — see `sessionWrites`).
         sessionWrites.withLock { $0.insert(snapshot.providerID) }
-        var payload = loadPayload()
+        guard persist else {
+            // Batched pass: update this process's view now, merge to disk in `persistPending`.
+            var payload = loadPayload()
+            Self.apply(snapshot, stamp: producedByIdentityKey, to: &payload)
+            let updated = payload
+            memo.withLock { $0 = updated }
+            deferredProviderIDs.withLock { $0.insert(snapshot.providerID) }
+            return
+        }
+        mergeIntoStore([(snapshot, producedByIdentityKey)])
+    }
+
+    func persistPending() {
+        let providerIDs = deferredProviderIDs.withLock { pending in
+            defer { pending = [] }
+            return pending
+        }
+        guard !providerIDs.isEmpty else { return }
+        let payload = loadPayload()
+        mergeIntoStore(providerIDs.sorted().compactMap { providerID in
+            payload.snapshots[providerID].map { ($0, payload.producedByIdentityKeys[providerID]) }
+        })
+    }
+
+    /// Re-read the stored blob under the cross-process lock, lay these entries over it, write it back,
+    /// and adopt the merged result as this process's view. An entry older than the one already stored
+    /// for the same provider loses: a slow refresh finishing late never replaces a newer reading.
+    private func mergeIntoStore(_ entries: [(ProviderSnapshot, String?)]) {
+        withWriteLock {
+            userDefaults.synchronize()
+            var payload = decodeStoredPayload()
+            for (snapshot, stamp) in entries {
+                if let stored = payload.snapshots[snapshot.providerID], stored.refreshedAt > snapshot.refreshedAt {
+                    AppLog.debug(.cache, "keep newer stored \(snapshot.providerID) over a late write")
+                    continue
+                }
+                Self.apply(snapshot, stamp: stamp, to: &payload)
+            }
+            save(payload)
+            userDefaults.synchronize()
+        }
+    }
+
+    private static func apply(_ snapshot: ProviderSnapshot, stamp: String?, to payload: inout Payload) {
         payload.snapshots[snapshot.providerID] = snapshot
         // Stamp (or clear) the producing account alongside the entry. A nil identity must *clear* any
         // prior stamp rather than keep it: the new snapshot is unattributable, and leaving the old
         // account's stamp would falsely bless it at the next launch's identity check.
-        payload.producedByIdentityKeys[snapshot.providerID] = producedByIdentityKey
-        if persist {
-            save(payload)
-        } else {
-            let updated = payload
-            memo.withLock { $0 = updated }
-            hasDeferredWrites.withLock { $0 = true }
-        }
+        payload.producedByIdentityKeys[snapshot.providerID] = stamp
     }
 
-    func persistPending() {
-        guard hasDeferredWrites.withLock({ pending in
-            defer { pending = false }
-            return pending
-        }) else { return }
-        save(loadPayload())
+    private func withWriteLock(_ body: () -> Void) {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        guard let lockURL else { return body() }
+        do {
+            try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch {
+            AppLog.warn(.cache, "snapshot cache lock directory unavailable: \(error.localizedDescription)")
+        }
+        let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else {
+            // Fail loudly but still write: an unlocked merge is better than no cache at all.
+            AppLog.warn(.cache, "snapshot cache lock could not be opened (errno \(errno)); writing without it")
+            return body()
+        }
+        defer { Darwin.close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else {
+            AppLog.warn(.cache, "snapshot cache lock could not be taken (errno \(errno)); writing without it")
+            return body()
+        }
+        defer { flock(fd, LOCK_UN) }
+        body()
     }
 
     /// The account identity stamped when this provider's entry was stored, or `nil` when the entry is

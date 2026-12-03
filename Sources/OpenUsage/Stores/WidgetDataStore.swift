@@ -38,6 +38,12 @@ final class WidgetDataStore {
     /// producer, and launch loads only paint an entry whose stamp matches. A card absent here has an
     /// unresolved identity this launch (or isn't account-aware) — its cache behaves as it always did.
     private let providerIdentityKeys: [String: String]
+    /// Re-reads which account a card is signed in as right now. The launch-resolved
+    /// `providerIdentityKeys` go stale when the user switches accounts at the same home while the app
+    /// runs; resolving the owner before and after each fetch stamps a write with the account that was
+    /// actually current, and drops a result whose owner changed while it was in flight. `nil` (tests,
+    /// previews) keeps the launch identity.
+    private let currentIdentityKey: (@MainActor (String) async -> String?)?
     /// Where a fired milestone is delivered: `(idPrefix, title, subtitle, body) -> Bool`. The Bool is
     /// whether it was actually delivered (authorized + scheduled); on false the caller leaves the
     /// milestone un-marked so it retries next pass. Injected so tests can record posts without a live
@@ -81,10 +87,20 @@ final class WidgetDataStore {
     /// peer contribution can never echo back out and multiply on the next device.
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
     var refreshingProviderIDs: Set<String> = []
-    /// Wall-clock time the most recent full refresh pass finished. Together with the chosen refresh
-    /// cadence it drives the dashboard footer's live "Next update in …" countdown, so the footer reflects
-    /// the real schedule instead of a hardcoded value. `nil` until the first pass completes.
+    /// Bumped whenever a setting the provider reads at fetch time changes; a refresh that started under
+    /// an older generation fetched for the old value and is not published.
+    @ObservationIgnored private var settingsGenerations: [String: Int] = [:]
+    /// At most one queued post-change refresh per provider; later changes join it.
+    @ObservationIgnored private var settingsRefreshTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var inFlightWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Wall-clock time the most recent full refresh pass finished (timed or manual). The footer's
+    /// countdown uses `nextScheduledRefreshAt`, and this only as its fallback before the loop's first
+    /// sleep. `nil` until the first pass completes.
     var lastRefreshAt: Date?
+    /// When the periodic loop will run its next pass, stamped by the loop itself right before it
+    /// sleeps. A manual refresh doesn't move it, so the footer never promises a later pass than the
+    /// one actually scheduled.
+    var nextScheduledRefreshAt: Date?
     /// Latest refresh error per provider (e.g. "Not logged in. Run `codex` to authenticate."). Set when
     /// a refresh comes back as an error snapshot, cleared on the next successful one. The dashboard
     /// renders it as a warning indicator beside the provider name; the last good snapshot keeps
@@ -152,7 +168,8 @@ final class WidgetDataStore {
         providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout,
         notificationSettings: (@MainActor () -> NotificationSettingsStore)? = nil,
         postNotification: (@MainActor (String, String, String, String) async -> Bool)? = nil,
-        providerIdentityKeys: [String: String] = [:]
+        providerIdentityKeys: [String: String] = [:],
+        currentIdentityKey: (@MainActor (String) async -> String?)? = nil
     ) {
         precondition(slowProviderRefreshThreshold >= 0)
         precondition(providerRefreshTimeout > 0)
@@ -172,6 +189,7 @@ final class WidgetDataStore {
                 await AppNotifications.shared.post(idPrefix: idPrefix, title: title, subtitle: subtitle, body: body)
             }
         self.providerIdentityKeys = providerIdentityKeys
+        self.currentIdentityKey = currentIdentityKey
         self.meterStyle = defaults.enumValue(forKey: Self.meterStyleKey, default: Self.defaultMeterStyle)
         self.resetDisplayMode = defaults.enumValue(forKey: Self.resetDisplayModeKey, default: Self.defaultResetDisplayMode)
         self.alwaysShowPacing = defaults.bool(forKey: Self.alwaysShowPacingKey, default: Self.defaultAlwaysShowPacing)
@@ -230,9 +248,8 @@ final class WidgetDataStore {
             coalescedRebuildTask = nil
             flushPendingSnapshotWork()
         }
-        // Stamp the end of the pass so the footer countdown targets the next scheduled refresh
-        // (this time + one refresh interval), mirroring the periodic loop that sleeps one interval
-        // after each pass.
+        // Stamp the end of the pass. The footer counts down to the loop's own `nextScheduledRefreshAt`;
+        // this is only its fallback before the loop first sleeps.
         lastRefreshAt = Date()
         let durationMs = durationMilliseconds(since: start)
         // Count THIS batch's actual outcomes, not the long-lived `providerErrors` map (which persists
@@ -307,12 +324,25 @@ final class WidgetDataStore {
         notifyHistoryChange: Bool = true
     ) async -> RefreshOutcome {
         guard isProviderEnabled(providerID) else { return .skipped }
+        // Skip if an in-flight refresh already owns this provider (e.g. the background timer racing the
+        // first popover open), so we never fire duplicate network calls for the same provider. Claimed
+        // before the first suspension point (resolving the owner) so two callers can't both pass.
+        guard !refreshingProviderIDs.contains(providerID) else {
+            AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
+            return .skipped
+        }
+        refreshingProviderIDs.insert(providerID)
+        defer { endInFlightRefresh(providerID) }
+        let settingsGeneration = settingsGenerations[providerID]
+        // The account signed in right now, not the one resolved at launch: a switch at the same home
+        // while the app runs must neither cache-hit nor stamp under the previous account.
+        let ownerBefore = await resolveOwner(providerID)
         // A TTL-fresh entry that provably belongs to another account (swap since it was written) must
         // not short-circuit the refresh — under persisted freshness (the one-shot CLI) it would copy
         // the previous account's snapshot back in. Treat it as a miss so the fetch overwrites it.
         let staleAccountStamp = cache.hasStaleAccountStamp(
             providerID: providerID,
-            currentIdentityKey: providerIdentityKeys[providerID]
+            currentIdentityKey: ownerBefore
         )
         if !force, !staleAccountStamp, let cached = cache.snapshot(providerID: providerID) {
             // Skip the no-op write: `@Observable` doesn't compare values, so unconditionally
@@ -334,22 +364,21 @@ final class WidgetDataStore {
         }
 
         guard let provider = providersByID[providerID] else { return .skipped }
-        // Skip if an in-flight refresh already owns this provider (e.g. the background timer racing the
-        // first popover open), so we never fire duplicate network calls for the same provider.
-        guard !refreshingProviderIDs.contains(providerID) else {
-            AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
-            return .skipped
-        }
-        refreshingProviderIDs.insert(providerID)
-        defer { refreshingProviderIDs.remove(providerID) }
         let start = monotonicNow()
         // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
         // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
-        guard var snapshot = await ProviderRefreshDeadline.snapshot(
+        let fetched = await ProviderRefreshDeadline.snapshot(
             from: provider,
             force: force,
             timeout: providerRefreshTimeout
-        ) else {
+        )
+        // A key or period changed mid-fetch: this answer (or failure) belongs to the old value. The
+        // queued post-change refresh publishes the current one.
+        guard settingsGenerations[providerID] == settingsGeneration else {
+            AppLog.info(.refresh, "\(providerID) settings changed during refresh; result dropped")
+            return .skipped
+        }
+        guard var snapshot = fetched else {
             providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
             AppLog.warn(.refresh, "\(providerID) timed out after \(Int(providerRefreshTimeout))s")
@@ -382,6 +411,14 @@ final class WidgetDataStore {
         if providerErrors[providerID] != nil {
             providerErrors[providerID] = nil
         }
+        // The account changed while the request was in flight: the answer may belong to either login.
+        // Publishing it would show (and stamp) one account's limits under the other; drop it and let
+        // the next pass fetch for the account that is current then.
+        let ownerAfter = await resolveOwner(providerID)
+        guard ownerAfter == ownerBefore else {
+            AppLog.info(.refresh, "\(providerID) account changed during refresh; result dropped")
+            return .skipped
+        }
         // Recovered: drop any backoff so the provider resumes the normal cadence immediately.
         failureRetryAfter[providerID] = nil
         // A provider can refresh its live limits successfully while its optional local log/CSV scan
@@ -389,6 +426,7 @@ final class WidgetDataStore {
         // limits, warnings, and timestamp still win. A non-nil empty history remains authoritative and
         // clears the old rows, because it proves the scan completed and found no usage.
         if snapshot.usageHistory == nil,
+           localSnapshots[providerID]?.producedByAccount == snapshot.producedByAccount,
            let history = localSnapshots[providerID]?.usageHistory,
            let descriptor = registry.historyDescriptorsByProvider[providerID]
         {
@@ -403,11 +441,11 @@ final class WidgetDataStore {
             AppLog.debug(.refresh, "preserved last-good history for \(providerID) after scan miss")
         }
         localSnapshots[providerID] = snapshot
-        // Stamp the write with the card's launch-resolved account identity; nil (no stamp) for
-        // non-account providers and for cards whose identity didn't resolve this launch.
+        // Stamp the write with the account that was current for the whole fetch; nil (no stamp) for
+        // non-account providers and for cards whose identity is unresolved.
         cache.store(
             snapshot,
-            producedByIdentityKey: providerIdentityKeys[providerID],
+            producedByIdentityKey: ownerAfter,
             persist: snapshotRebuildDeferrals == 0
         )
         requestSnapshotRebuild()
@@ -415,6 +453,11 @@ final class WidgetDataStore {
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         onRefreshOutcome?(providerID, .refreshed, nil, force)
         return .refreshed
+    }
+
+    private func resolveOwner(_ providerID: String) async -> String? {
+        guard let currentIdentityKey else { return providerIdentityKeys[providerID] }
+        return await currentIdentityKey(providerID)
     }
 
     private func durationMilliseconds(since start: TimeInterval) -> Int {
@@ -425,6 +468,35 @@ final class WidgetDataStore {
     /// re-enables a provider: the enablement wake exists to fetch promptly, so a stale backoff from a
     /// failure just before it was turned off must not suppress that fetch (the loop wouldn't otherwise
     /// retry until the 5-minute heartbeat). The periodic loop never calls this — only the user action does.
+    /// A setting the provider reads at fetch time (API key, billing-period start) just changed: fetch
+    /// again for the new value right away.
+    ///
+    /// A refresh already in flight was fetched for the old value: it is invalidated (not published),
+    /// and one forced refresh runs after it ends, reading whatever is current then. Rapid changes
+    /// (stepping through a picker) join that one queued refresh instead of each queueing their own.
+    @discardableResult
+    func refreshAfterSettingsChange(providerID: String) -> Task<Void, Never> {
+        settingsGenerations[providerID, default: 0] += 1
+        clearFailureBackoff(for: providerID)
+        if let queued = settingsRefreshTasks[providerID] { return queued }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            while self.refreshingProviderIDs.contains(providerID) {
+                await withCheckedContinuation { self.inFlightWaiters[providerID, default: []].append($0) }
+            }
+            // Leave the queue before starting, so a change made during this refresh queues another.
+            self.settingsRefreshTasks[providerID] = nil
+            await self.refresh(providerID: providerID, force: true)
+        }
+        settingsRefreshTasks[providerID] = task
+        return task
+    }
+
+    private func endInFlightRefresh(_ providerID: String) {
+        refreshingProviderIDs.remove(providerID)
+        for waiter in inFlightWaiters.removeValue(forKey: providerID) ?? [] { waiter.resume() }
+    }
+
     func clearFailureBackoff(for providerID: String) {
         failureRetryAfter[providerID] = nil
     }

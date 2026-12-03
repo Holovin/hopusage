@@ -31,7 +31,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
 
     /// Best-effort supplementary scan: failures are logged loudly but never hide Codex's live quota
     /// meters or native history. This matches pi's role as an optional local source.
-    func scan(now: Date, daysBack: Int = 30, pricing: ModelPricing) async -> LogUsageScan? {
+    func scan(now: Date, daysBack: Int = 30, pricing: ModelPricing, fallbackModel: String? = nil) async -> LogUsageScan? {
         let paths: [String]
         do {
             paths = try databasePaths()
@@ -97,17 +97,25 @@ struct OpenCodeCodexUsageScanner: Sendable {
                 prepared = CodexUsagePricing.prepare(pricing: pricing, model: model, at: row.timestamp)
                 preparedByModel[pricingModel] = prepared
             }
-            guard let prepared else {
+            var rates = prepared
+            var usedFallback: String?
+            if rates == nil {
                 if row.reportedTotalTokens > 0 {
                     accumulator.addUnknownModel(day: day, model: model)
                 }
-                continue
+                // The warning stays; the selected fallback only adds an estimate to the totals.
+                rates = CodexUsagePricing.fallbackPrepared(
+                    pricing: pricing, fallbackModel: fallbackModel, requestModel: model, at: row.timestamp
+                )
+                usedFallback = rates == nil ? nil : fallbackModel
             }
+            guard let rates else { continue }
             accumulator.add(
                 day: day,
                 tokens: row.reportedTotalTokens,
-                cost: CodexUsagePricing.cost(prepared: prepared, tokens: row.tokens),
-                model: model
+                cost: CodexUsagePricing.cost(prepared: rates, tokens: row.tokens),
+                model: model,
+                fallbackPricingModel: usedFallback
             )
         }
         return accumulator.build()

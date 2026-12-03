@@ -70,12 +70,19 @@ final class CursorProvider: ProviderRuntime {
     }
 
     func refresh() async -> ProviderSnapshot {
+        await refresh(reloadOnLoginChange: true)
+    }
+
+    private func refresh(reloadOnLoginChange: Bool) async -> ProviderSnapshot {
         guard let state = await loadOffMainActor({ [authStore] in authStore.loadAuthState() }) else {
             return ProviderSnapshot.error(provider: provider, error: CursorAuthError.notLoggedIn)
         }
 
         do {
             return try await probe(authState: state)
+        } catch CursorAuthError.credentialsChanged where reloadOnLoginChange {
+            AppLog.info(LogTag.auth("cursor"), "login changed during token refresh; reloading current login")
+            return await refresh(reloadOnLoginChange: false)
         } catch {
             return ProviderSnapshot.error(provider: provider, error: error)
         }
@@ -93,6 +100,8 @@ final class CursorProvider: ProviderRuntime {
                 } else if accessToken == nil {
                     throw CursorAuthError.notLoggedIn
                 }
+            } catch CursorAuthError.credentialsChanged {
+                throw CursorAuthError.credentialsChanged
             } catch {
                 if accessToken == nil {
                     throw error
@@ -138,7 +147,7 @@ final class CursorProvider: ProviderRuntime {
             )
             await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
             let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
-            return snapshot(mapped, usageHistory: history)
+            return snapshot(mapped, usageHistory: history, accessToken: currentToken)
         }
 
         if shouldTryGenericRequestFallback(usage: usage) {
@@ -149,7 +158,8 @@ final class CursorProvider: ProviderRuntime {
                     unavailableMessage: "Cursor request-based usage data unavailable. Try again later."
                 )
                 await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
-                return snapshot(mapped)
+                let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
+                return snapshot(mapped, usageHistory: history, accessToken: currentToken)
             } catch {
                 AppLog.warn(LogTag.plugin("cursor"), "optional request-based usage fallback failed")
             }
@@ -176,7 +186,7 @@ final class CursorProvider: ProviderRuntime {
         )
         await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
         let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
-        return snapshot(mapped, usageHistory: history)
+        return snapshot(mapped, usageHistory: history, accessToken: currentToken)
     }
 
     /// Model-pool Enterprise/team seats often keep a usable primary usage payload but omit on-demand
@@ -328,14 +338,19 @@ final class CursorProvider: ProviderRuntime {
         // statement that embeds the token, and a sqlite3 failure surfaces as stderr that could echo a
         // fragment of that statement (JWTs aren't covered by log redaction). A generic error line keeps
         // it loud without risking a token leak. The refreshed token still works for this session.
+        let persisted: Bool
         do {
             let source = authState.source
-            try await loadOffMainActor { [authStore, accessToken, source] in
-                try authStore.saveAccessToken(accessToken, source: source)
+            persisted = try await loadOffMainActor { [authStore, accessToken, source, refreshToken] in
+                try authStore.saveAccessToken(accessToken, source: source, ifRefreshTokenIs: refreshToken)
             }
         } catch {
+            persisted = true
             AppLog.error(LogTag.auth("cursor"), "failed to persist rotated access token to the Cursor state DB; using it for this session only")
         }
+        // The user signed out or switched accounts while the request was in flight: the token
+        // belongs to a login that is no longer current, so neither store nor use it.
+        guard persisted else { throw CursorAuthError.credentialsChanged }
         return accessToken
     }
 
@@ -467,7 +482,11 @@ final class CursorProvider: ProviderRuntime {
         CursorPlanUsageFacts(usage: usage).shouldTryGenericRequestFallback
     }
 
-    private func snapshot(_ mapped: CursorMappedUsage, usageHistory: ProviderUsageHistory? = nil) -> ProviderSnapshot {
+    private func snapshot(
+        _ mapped: CursorMappedUsage,
+        usageHistory: ProviderUsageHistory? = nil,
+        accessToken: String
+    ) -> ProviderSnapshot {
         var snapshot = ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,
@@ -476,6 +495,10 @@ final class CursorProvider: ProviderRuntime {
             usageHistory: usageHistory
         )
         snapshot.lineTitles = mapped.lineTitles.isEmpty ? nil : mapped.lineTitles
+        // Which Cursor user this reading belongs to (hashed, never the raw subject), so last-good
+        // history is never carried over to a different account after a sign-in switch.
+        snapshot.producedByAccount = CursorAuthStore.tokenSubject(accessToken)
+            .map(JSONLScanCachePaths.stableFingerprint)
         return snapshot
     }
 }

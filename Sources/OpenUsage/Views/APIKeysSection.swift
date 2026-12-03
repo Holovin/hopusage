@@ -240,10 +240,10 @@ struct APIKeysSection: View {
     /// Clear any failure backoff so the wake refresh actually probes the provider, then force a
     /// refresh so the dashboard shows the new key's data immediately instead of waiting for the next
     /// 5-minute pass. No-op for the refresh if the provider is disabled — the key is still saved.
+    /// A refresh already in flight was fetched with the previous key; the store drops it and runs
+    /// one more for the key saved now.
     private func triggerRefresh() {
-        let id = provider.provider.id
-        dataStore.clearFailureBackoff(for: id)
-        Task { await dataStore.refresh(providerID: id, force: true) }
+        dataStore.refreshAfterSettingsChange(providerID: provider.provider.id)
     }
 }
 

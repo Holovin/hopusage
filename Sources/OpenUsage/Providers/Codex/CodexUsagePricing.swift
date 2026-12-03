@@ -89,6 +89,19 @@ enum CodexUsagePricing {
         )
     }
 
+    /// The user's Fallback Model rates for a request whose own model has no price, prepared like a
+    /// known model's so every local source (rollouts, pi, OpenCode) estimates it the same way. Nil
+    /// when no fallback is selected or its rates are unavailable: that usage stays excluded.
+    static func fallbackPrepared(
+        pricing: ModelPricing, fallbackModel: String?, requestModel: String, at timestamp: Date
+    ) -> Prepared? {
+        guard let fallbackModel, let rates = pricing.fallbackRates(model: fallbackModel, providerID: "codex") else {
+            return nil
+        }
+        let isFastAlias = resolveRates(pricing: pricing, model: requestModel, at: timestamp).isFastAlias
+        return Prepared(rates: adjusted(rates, model: fallbackModel), fastTier: isFastAlias)
+    }
+
     /// Prices an already normalized request. Unlike native Codex rollout events, `tokens.input` here
     /// is non-cached input; cache reads/writes are disjoint buckets in `TokenBreakdown`.
     static func estimatedCost(pricing: ModelPricing, model: String, tokens: TokenBreakdown, at timestamp: Date) -> Double? {

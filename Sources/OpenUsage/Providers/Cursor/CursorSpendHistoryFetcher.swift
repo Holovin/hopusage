@@ -9,6 +9,8 @@ struct CursorSpendHistoryFetcher: Sendable {
 
     private enum DayTaskResult: Sendable {
         case success(key: String, dayStart: Date, day: CursorUsageDay)
+        /// Every page arrived, but some events could not be read, so their tokens are missing.
+        case partial(key: String, day: CursorUsageDay)
         case failure(reason: FailureReason)
         case deadline
     }
@@ -57,6 +59,7 @@ struct CursorSpendHistoryFetcher: Sendable {
         }
 
         var failures = 0
+        var partialDays = 0
         var successfulDays = 0
         var firstFailure: FailureReason?
         var deadlineHit = false
@@ -91,6 +94,34 @@ struct CursorSpendHistoryFetcher: Sendable {
                     activeDays -= 1
                     successfulDays += 1
                     cached[key] = day
+                    if nextDayIndex < daysToFetch.count {
+                        let nextDay = daysToFetch[nextDayIndex]
+                        nextDayIndex += 1
+                        activeDays += 1
+                        group.addTask {
+                            await fetchDay(
+                                accessToken: accessToken,
+                                dayKey: nextDay.key,
+                                dayStart: nextDay.start,
+                                dayEnd: nextDay.end,
+                                isComplete: nextDay.isComplete,
+                                calendar: calendar
+                            )
+                        }
+                    }
+                case .partial(let key, var day):
+                    activeDays -= 1
+                    partialDays += 1
+                    // A day with unreadable events is never final. It only fills a gap; an earlier
+                    // fully read version of the day stays, and either way the day is asked for again.
+                    if cached[key] == nil {
+                        day.isComplete = false
+                        cached[key] = day
+                        successfulDays += 1
+                    } else if cached[key]?.isComplete == true {
+                        cached[key]?.isComplete = false
+                        successfulDays += 1
+                    }
                     if nextDayIndex < daysToFetch.count {
                         let nextDay = daysToFetch[nextDayIndex]
                         nextDayIndex += 1
@@ -142,6 +173,12 @@ struct CursorSpendHistoryFetcher: Sendable {
                 "usage events: \(failures) day\(failures == 1 ? "" : "s") failed (\(firstFailure.logText))"
             )
         }
+        if partialDays > 0 {
+            AppLog.warn(
+                LogTag.plugin("cursor"),
+                "usage events: \(partialDays) day\(partialDays == 1 ? "" : "s") had unreadable events; kept the last full version and will ask again"
+            )
+        }
         if deadlineHit {
             let missingCount = window.filter { cached[$0.key] == nil }.count
             AppLog.warn(LogTag.plugin("cursor"), "usage events: deadline hit with \(missingCount) of \(window.count) days still missing")
@@ -169,6 +206,7 @@ struct CursorSpendHistoryFetcher: Sendable {
         var pageNumber = 1
         var expectedTotal: Int?
         var receivedCount = 0
+        var rejectedCount = 0
         var day = CursorUsageDay(models: [:], isComplete: isComplete)
 
         while true {
@@ -195,8 +233,11 @@ struct CursorSpendHistoryFetcher: Sendable {
                     return .failure(reason: .incompletePages)
                 }
                 expectedTotal = parsed.totalCount
+                // Rejected events still count toward paging (they were delivered), but their tokens
+                // are missing, so the day ends up `partial`, never a finished day.
                 let pageEventCount = parsed.events.count + parsed.rejectedEventCount
                 receivedCount += pageEventCount
+                rejectedCount += parsed.rejectedEventCount
                 if parsed.rejectedEventCount > 0 {
                     AppLog.warn(
                         LogTag.plugin("cursor"),
@@ -219,7 +260,9 @@ struct CursorSpendHistoryFetcher: Sendable {
                     day.add(event.tokens, for: event.model)
                 }
                 if receivedCount == parsed.totalCount {
-                    return .success(key: dayKey, dayStart: dayStart, day: day)
+                    return rejectedCount > 0
+                        ? .partial(key: dayKey, day: day)
+                        : .success(key: dayKey, dayStart: dayStart, day: day)
                 }
                 if receivedCount > parsed.totalCount {
                     return .failure(reason: .incompletePages)

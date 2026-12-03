@@ -1,7 +1,9 @@
 # iCloud Sync
 
 > **Fork note:** iCloud Sync is switched off in this fork (`ICloudUsageSyncStore.isAvailableInThisBuild`),
-> and its Settings switch is disabled. The rest of this page describes the original behavior.
+> and its Settings switch is disabled. A saved "on" choice is turned off at launch before anything is read:
+> the sync device ID isn't read from or created in the Keychain, and no iCloud file is read, written, or
+> deleted. The rest of this page describes the original behavior.
 
 **Sync Across Macs** is off by default. When it is on, each Mac writes one versioned HopUsage history
 file to the app's private iCloud container and reads the files written by other Macs signed into the same

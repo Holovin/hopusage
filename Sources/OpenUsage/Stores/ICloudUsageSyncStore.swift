@@ -173,8 +173,14 @@ final class ICloudUsageSyncStore {
 
     let deviceID: String
     let deviceName: String
+    /// False when the fork switch is off: sync stays off and nothing reaches Keychain or iCloud.
+    let isAvailable: Bool
     var enabled: Bool {
         didSet {
+            if !isAvailable, enabled {
+                enabled = false
+                return
+            }
             guard enabled != oldValue else { return }
             defaults.set(enabled, forKey: Self.enabledKey)
             Task { await applyEnabledChange() }
@@ -192,22 +198,49 @@ final class ICloudUsageSyncStore {
         fileStore: any UsageHistoryFileStoring = ICloudUsageHistoryFileStore(),
         deviceIDStore: any ICloudDeviceIDStoring = KeychainICloudDeviceIDStore(),
         writeDebounce: Duration = .seconds(3),
-        observesMetadataChanges: Bool = true
+        observesMetadataChanges: Bool = true,
+        isAvailable: Bool = true
     ) {
         self.dataStore = dataStore
         self.defaults = defaults
         self.fileStore = fileStore
         self.writeDebounce = writeDebounce
         self.observesMetadataChanges = observesMetadataChanges
+        self.isAvailable = isAvailable
+        self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        guard isAvailable else {
+            // Decided before any Keychain or iCloud access: no device ID is read or created, and a
+            // saved "on" choice is turned off without the delete that switching off would send.
+            self.deviceID = Self.normalizedDeviceID(defaults.string(forKey: Self.deviceIDKey)) ?? ""
+            self.identityError = nil
+            self.enabled = false
+            if defaults.bool(forKey: Self.enabledKey) {
+                defaults.set(false, forKey: Self.enabledKey)
+                AppLog.info(.config, "iCloud Sync is off in this build; saved choice turned off")
+            }
+            return
+        }
         let identity = Self.resolveDeviceID(defaults: defaults, store: deviceIDStore)
         self.deviceID = identity.id
         self.identityError = identity.error
-        self.deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         self.enabled = defaults.bool(forKey: Self.enabledKey)
         dataStore.onLocalHistoryChanged = { [weak self] in self?.scheduleWrite() }
         if enabled {
             Task { await applyEnabledChange() }
         }
+    }
+
+    /// The app's store, with the fork switch applied.
+    static func forApp(
+        dataStore: WidgetDataStore,
+        defaults: UserDefaults = .standard,
+        fileStore: any UsageHistoryFileStoring = ICloudUsageHistoryFileStore(),
+        deviceIDStore: any ICloudDeviceIDStoring = KeychainICloudDeviceIDStore()
+    ) -> ICloudUsageSyncStore {
+        ICloudUsageSyncStore(
+            dataStore: dataStore, defaults: defaults, fileStore: fileStore, deviceIDStore: deviceIDStore,
+            isAvailable: isAvailableInThisBuild
+        )
     }
 
     var displayedDocuments: [UsageHistoryDocument] {

@@ -41,9 +41,9 @@ struct CodexAPIUsageSection: View {
             .cardSurface()
         }
         .onChange(of: periodStartDay) {
-            // The shown row covers the old period; fetch the new one right away.
-            dataStore.clearFailureBackoff(for: providerID)
-            Task { await dataStore.refresh(providerID: providerID, force: true) }
+            // The shown row covers the old period; fetch the new one right away. A refresh already
+            // in flight for the old period is dropped, and quick picker changes share one refresh.
+            dataStore.refreshAfterSettingsChange(providerID: providerID)
         }
     }
 

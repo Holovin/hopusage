@@ -27,7 +27,7 @@ struct DailyUsageAccumulator {
 
     /// Add a priced row's tokens + cost, attributed to `model` on `day`.
     mutating func add(day: String, tokens: Int, cost: Double, model: String, fallbackPricingModel: String? = nil) {
-        tokensByDay[day, default: 0] += tokens
+        tokensByDay[day] = (tokensByDay[day] ?? 0).addingSaturated(tokens)
         costByDay[day, default: 0] += cost
         modelsByDay[day, default: [:]][model, default: ModelAccumulator()].add(tokens: tokens, costUSD: cost)
         if let fallbackPricingModel { fallbackPricingModelsByDay[day, default: []].insert(fallbackPricingModel) }
@@ -78,7 +78,9 @@ struct DailyUsageAccumulator {
         let modelUsage = ModelUsageSeries(daily: modelsByDay.keys.sorted(by: >).map { day in
             DailyModelUsageEntry(
                 date: day,
-                models: modelsByDay[day, default: [:]].map { model, accumulator in accumulator.entry(model: model) }
+                // Sorted by name so identical scans compare equal; dictionary order differs per instance.
+                models: modelsByDay[day, default: [:]].sorted { $0.key < $1.key }
+                    .map { model, accumulator in accumulator.entry(model: model) }
             )
         })
         return LogUsageScan(
@@ -94,7 +96,7 @@ struct DailyUsageAccumulator {
         var costUSD: Double?
 
         mutating func add(tokens: Int, costUSD: Double?) {
-            self.tokens += tokens
+            self.tokens = self.tokens.addingSaturated(tokens)
             if let costUSD {
                 self.costUSD = (self.costUSD ?? 0) + costUSD
             }

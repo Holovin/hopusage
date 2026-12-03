@@ -278,3 +278,56 @@ private final class FailSwitch: @unchecked Sendable {
 private func okResponse(_ json: String) -> HTTPResponse {
     HTTPResponse(statusCode: 200, headers: [:], body: Data(json.utf8))
 }
+
+/// A Costs total is only a total when every page was read. A cursor that repeats, a page that says
+/// there is more but gives no cursor, or running out of the page budget must fail the fetch instead
+/// of passing off part of the period as all of it.
+final class OpenAIAPIPaginationTests: XCTestCase {
+    private func client(_ pages: @escaping @Sendable (String?) -> String) -> OpenAIAPIUsageClient {
+        OpenAIAPIUsageClient(http: RoutingHTTPClient { request in
+            let page = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "page" }?.value
+            return okResponse(pages(page))
+        })
+    }
+
+    private nonisolated static func bucket(_ value: Double) -> String {
+        #"{"results":[{"project_id":"p","amount":{"value":\#(value)}}]}"#
+    }
+
+    func testTwoPagesAreReadCompletely() async throws {
+        let buckets = try await client { page in
+            page == nil
+                ? #"{"data":[\#(Self.bucket(1))],"has_more":true,"next_page":"c2"}"#
+                : #"{"data":[\#(Self.bucket(2))],"has_more":false}"#
+        }.fetchCosts(since: Date(timeIntervalSince1970: 0), apiKey: "k")
+        XCTAssertEqual(OpenAIAPIUsageMapper.costsByProject(buckets), ["p": 3])
+    }
+
+    func testARepeatedCursorFailsInsteadOfReturningAPartialTotal() async {
+        let pages = client { _ in #"{"data":[\#(Self.bucket(1))],"has_more":true,"next_page":"same"}"# }
+        await assertIncomplete { try await pages.fetchCosts(since: Date(timeIntervalSince1970: 0), apiKey: "k") }
+    }
+
+    func testMoreWithoutACursorFails() async {
+        let pages = client { _ in #"{"data":[\#(Self.bucket(1))],"has_more":true}"# }
+        await assertIncomplete { try await pages.fetchCosts(since: Date(timeIntervalSince1970: 0), apiKey: "k") }
+    }
+
+    func testRunningOutOfPagesFails() async {
+        let pages = client { page in
+            let next = (Int(page ?? "0") ?? 0) + 1
+            return #"{"data":[\#(Self.bucket(1))],"has_more":true,"next_page":"\#(next)"}"#
+        }
+        await assertIncomplete { try await pages.fetchCosts(since: Date(timeIntervalSince1970: 0), apiKey: "k") }
+    }
+
+    private func assertIncomplete(_ fetch: () async throws -> [[String: Any]], line: UInt = #line) async {
+        do {
+            let buckets = try await fetch()
+            XCTFail("expected a failure, got \(OpenAIAPIUsageMapper.costsByProject(buckets))", line: line)
+        } catch {
+            XCTAssertEqual(error as? OpenAIAPIUsageError, .incompleteResults, line: line)
+        }
+    }
+}

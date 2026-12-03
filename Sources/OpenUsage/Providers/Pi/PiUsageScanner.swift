@@ -18,6 +18,9 @@ actor PiUsageScanner {
     /// request rules (Codex's long-context and priority tiers) supply their estimator; the rest use
     /// the shared pricing engine.
     typealias CostEstimator = @Sendable (String, TokenBreakdown, Date) -> Double?
+    /// The card's Fallback Model: its name (for the tile's fallback note) and how it prices a request
+    /// whose own model has none. Applied only after a carried cost and the model's own rates.
+    typealias Fallback = (model: String, estimate: CostEstimator)
 
     static let shared = PiUsageScanner()
 
@@ -63,7 +66,7 @@ actor PiUsageScanner {
     /// has no log files at all, so a provider with no pi usage folds in nothing.
     func scan(
         cardID: String, daysBack: Int = 30, now: Date = Date(), pricing: ModelPricing,
-        estimateCost: CostEstimator? = nil
+        estimateCost: CostEstimator? = nil, fallback: Fallback? = nil
     ) async -> LogUsageScan? {
         let directory = PiPaths.sessionsDirectory(environment: environment, homeDirectory: homeDirectory())
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
@@ -84,7 +87,7 @@ actor PiUsageScanner {
         ), !Task.isCancelled else { return nil }
         return Self.aggregate(
             entries: Self.dedup(entries), cardID: cardID, since: since, pricing: pricing,
-            estimateCost: estimateCost
+            estimateCost: estimateCost, fallback: fallback
         )
     }
 
@@ -114,14 +117,23 @@ actor PiUsageScanner {
               let usage = message["usage"] as? [String: Any]
         else { return nil }
 
-        let cacheWrite = Int(ProviderParse.number(usage["cacheWrite"]) ?? 0)
-        let cacheWrite1h = Int(ProviderParse.number(usage["cacheWrite1h"]) ?? 0)
+        // One out-of-range counter drops this line only; the rest of the log still counts.
+        guard let cacheWrite = ProviderParse.counter(usage["cacheWrite"]),
+              let cacheWrite1h = ProviderParse.counter(usage["cacheWrite1h"]),
+              let input = ProviderParse.counter(usage["input"]),
+              let cacheRead = ProviderParse.counter(usage["cacheRead"]),
+              let output = ProviderParse.counter(usage["output"]),
+              let reportedTotalTokens = ProviderParse.counter(usage["totalTokens"])
+        else {
+            AppLog.warn(LogTag.plugin("pi"), "skipped a usage line with an invalid token counter")
+            return nil
+        }
         let tokens = TokenBreakdown(
-            input: Int(ProviderParse.number(usage["input"]) ?? 0),
+            input: input,
             cacheWrite5m: max(cacheWrite - cacheWrite1h, 0),
             cacheWrite1h: cacheWrite1h,
-            cacheRead: Int(ProviderParse.number(usage["cacheRead"]) ?? 0),
-            output: Int(ProviderParse.number(usage["output"]) ?? 0)
+            cacheRead: cacheRead,
+            output: output
         )
 
         let carriedCost = (usage["cost"] as? [String: Any]).flatMap { ProviderParse.number($0["total"]) }
@@ -132,7 +144,7 @@ actor PiUsageScanner {
             model: (message["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
             carriedCost: carriedCost,
             tokens: tokens,
-            reportedTotalTokens: Int(ProviderParse.number(usage["totalTokens"]) ?? 0)
+            reportedTotalTokens: reportedTotalTokens
         )
     }
 
@@ -158,7 +170,7 @@ actor PiUsageScanner {
     /// scanners.
     static func aggregate(
         entries: [Entry], cardID: String, since: Date, pricing: ModelPricing,
-        estimateCost: CostEstimator? = nil
+        estimateCost: CostEstimator? = nil, fallback: Fallback? = nil
     ) -> LogUsageScan {
         let estimate = estimateCost ?? { model, tokens, _ in pricing.estimatedCostDollars(model: model, tokens: tokens) }
         var accumulator = DailyUsageAccumulator()
@@ -168,6 +180,7 @@ actor PiUsageScanner {
             let modelName = trimmedModel ?? ModelUsageEntry.unattributedModelName
 
             let cost: Double
+            var fallbackModel: String?
             if cardID == "codex", CodexUsagePricing.isFreeAutoReview(model: modelName, at: entry.timestamp) {
                 // A carried estimate must not charge for free ChatGPT auto-review requests.
                 cost = 0
@@ -179,9 +192,16 @@ actor PiUsageScanner {
                 if let model = trimmedModel, entry.reportedTotalTokens > 0 {
                     accumulator.addUnknownModel(day: day, model: model)
                 }
-                continue
+                // The warning stays; the selected fallback only adds an estimate to the totals.
+                guard let model = trimmedModel, let fallback,
+                      let estimated = fallback.estimate(model, entry.tokens, entry.timestamp) else { continue }
+                cost = estimated
+                fallbackModel = fallback.model
             }
-            accumulator.add(day: day, tokens: entry.reportedTotalTokens, cost: cost, model: modelName)
+            accumulator.add(
+                day: day, tokens: entry.reportedTotalTokens, cost: cost, model: modelName,
+                fallbackPricingModel: fallbackModel
+            )
         }
         return accumulator.build()
     }

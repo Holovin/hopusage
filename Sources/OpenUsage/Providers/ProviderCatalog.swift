@@ -50,7 +50,8 @@ enum ProviderCatalog {
                     piCredentialSources: codex.plainPiCredentialSources
                 ),
                 logUsageScanner: CodexLogUsageScanner(additionalHomes: codex.plainAuthHomes),
-                apiUsage: OpenAIAPIUsage(cardID: "codex")
+                fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) },
+                apiUsage: OpenAIAPIUsage(cardID: "codex", defaults: defaults)
             ))
         } else {
             providers += codex.cards.map { card in
@@ -63,7 +64,8 @@ enum ProviderCatalog {
                         piCredentialSources: card.piCredentialSources
                     ),
                     historyScope: .account(card.identity, codex.historyHomes, claimsPiUsage: card.claimsPiUsage),
-                    apiUsage: OpenAIAPIUsage(cardID: card.id)
+                    fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) },
+                    apiUsage: OpenAIAPIUsage(cardID: card.id, defaults: defaults)
                 )
             }
         }

@@ -76,6 +76,13 @@ final class FirstLaunchSetup {
         AppLog.info(.config, "welcome: detected \(detected.sorted())")
     }
 
+    /// Skip for Now opens an empty dashboard, also after some providers connected here or in a
+    /// welcome screen the user quit and reopened. "Open Dashboard" keeps them; Skip means "not now".
+    func skip() {
+        enablement.seedEnabledProviders([])
+        AppLog.info(.config, "welcome: skipped, no providers on")
+    }
+
     /// Connecting is the user asking, so popups are allowed from here on and a login they denied may
     /// ask again. A provider that already connected isn't fetched again on retry.
     func connectSelected() async {

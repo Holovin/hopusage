@@ -148,8 +148,9 @@ enum LayoutBootstrap {
         let seededDefaults: Set<String>
         var shouldPersistSeededDefaults = false
         if let saved = persistence.loadSeededDefaults() {
-            seededDefaults = Set(LayoutOrdering.knownMetricIDs(saved, registry: registry))
-            shouldPersistSeededDefaults = seededDefaults != Set(saved)
+            // Keep ids whose card is missing this launch (signed out, discovery skipped): when the
+            // card returns, a default the user already removed must not be seeded again.
+            seededDefaults = Set(saved)
         } else if hasStoredLayout {
             seededDefaults = Set(LayoutOrdering.knownMetricIDs(defaults.migrationBaselineMetricIDs, registry: registry))
             shouldPersistSeededDefaults = true

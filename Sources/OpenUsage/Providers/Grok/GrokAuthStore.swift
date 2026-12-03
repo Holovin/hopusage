@@ -31,6 +31,7 @@ enum GrokAuthError: Error, LocalizedError, Equatable {
     case notLoggedIn
     case invalidAuth
     case expired
+    case credentialsChanged
 
     var errorDescription: String? {
         switch self {
@@ -40,6 +41,8 @@ enum GrokAuthError: Error, LocalizedError, Equatable {
             return "Grok auth invalid. Run `grok login` again."
         case .expired:
             return "Grok auth expired. Run `grok login` again."
+        case .credentialsChanged:
+            return "Grok login changed during refresh. Refresh again."
         }
     }
 }
@@ -79,20 +82,23 @@ struct GrokAuthStore: Sendable {
         return candidates
     }
 
-    func save(_ state: GrokAuthState) throws {
-        // Refuse to overwrite a present-but-unreadable/corrupt auth.json by rebuilding it from
-        // in-memory state — that would silently drop OTHER accounts' entries. A genuinely absent file
-        // (first write) is seeded from in-memory state instead.
-        var authObject: [String: Any]
-        if files.exists(Self.authPath) {
-            guard let existingText = try? files.readText(Self.authPath),
-                  let parsed = Self.parseJSONObject(existingText)
-            else {
-                throw GrokAuthError.invalidAuth
-            }
-            authObject = parsed
-        } else {
-            authObject = try Self.jsonObject(from: state.auth)
+    /// Persist a token rotation into the entry it was minted for, re-reading auth.json first.
+    /// Returns `false` without writing when that login is gone (file deleted by `grok logout`, entry
+    /// removed) or replaced (its access or refresh token no longer matches `original`), so a late
+    /// refresh answer never revives a signed-out file or overwrites another account's login.
+    /// A present-but-unreadable file still throws: rebuilding it would drop other accounts' entries.
+    func save(_ state: GrokAuthState, replacing original: GrokAuthEntry) throws -> Bool {
+        guard files.exists(Self.authPath) else { return false }
+        guard let existingText = try? files.readText(Self.authPath),
+              var authObject = Self.parseJSONObject(existingText)
+        else {
+            throw GrokAuthError.invalidAuth
+        }
+        guard let currentEntry = Self.parseAuth(existingText)?[state.entryKey],
+              trimmed(currentEntry.key) == trimmed(original.key),
+              refreshToken(for: currentEntry) == refreshToken(for: original)
+        else {
+            return false
         }
         var entryObject = authObject[state.entryKey] as? [String: Any] ?? [:]
         entryObject["key"] = state.entry.key
@@ -115,6 +121,7 @@ struct GrokAuthStore: Sendable {
             throw GrokAuthError.invalidAuth
         }
         try files.writeText(Self.authPath, text)
+        return true
     }
 
     func needsRefresh(entry: GrokAuthEntry, token: String) -> Bool {
@@ -175,16 +182,6 @@ struct GrokAuthStore: Sendable {
 
     private func needsRefresh(expiresAt: Date) -> Bool {
         expiresAt.timeIntervalSince(now()) <= Self.refreshBuffer
-    }
-
-    private static func jsonObject(from auth: [String: GrokAuthEntry]) throws -> [String: Any] {
-        // Throw rather than returning `[:]` on failure: an empty base would make save() write a file
-        // containing only the current entry, destroying every other account's credentials.
-        let data = try JSONEncoder().encode(auth)
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw GrokAuthError.invalidAuth
-        }
-        return object
     }
 
     private func trimmed(_ value: String?) -> String? {

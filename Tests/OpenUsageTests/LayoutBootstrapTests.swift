@@ -71,3 +71,38 @@ final class LayoutBootstrapTests: XCTestCase {
         return (LayoutPersistence(defaults: defaults, storageKey: "layout"), defaults)
     }
 }
+
+/// A card can be missing for a launch (signed out, account discovery skipped) and come back. The
+/// seed marker must remember its defaults meanwhile, or the user's removal of one is undone.
+@MainActor
+final class LayoutBootstrapCardReturnTests: XCTestCase {
+    private func registry(_ ids: [String]) -> WidgetRegistry {
+        let providers = ids.map { Provider(id: $0, displayName: $0, icon: .providerMark($0)) }
+        return WidgetRegistry(
+            providers: providers,
+            descriptors: providers.map { WidgetDescriptor.percent(id: "\($0.id).session", provider: $0, title: "Session") }
+        )
+    }
+
+    func testRemovedDefaultMetricStaysOffAfterItsCardLeavesAndReturns() {
+        let suite = "OpenUsageTests.LayoutBootstrap.CardReturn.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let make: ([String]) -> LayoutStore = { ids in
+            LayoutStore(
+                registry: self.registry(ids), defaults: defaults, storageKey: "layout",
+                defaultMetricIDs: ["a.session", "b.session"], migrationBaselineMetricIDs: ["a.session", "b.session"],
+                defaultPinnedMetricIDs: [], defaultExpandedMetricIDs: []
+            )
+        }
+
+        let first = make(["a", "b"])
+        first.remove(try! XCTUnwrap(first.placed.first { $0.descriptorID == "b.session" }).id)
+        XCTAssertEqual(first.placed.map(\.descriptorID), ["a.session"])
+
+        _ = make(["a"])
+
+        let third = make(["a", "b"])
+        XCTAssertEqual(third.placed.map(\.descriptorID), ["a.session"], "B's metric was turned off by the user")
+    }
+}

@@ -31,6 +31,11 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     var lineTitles: [String: String]?
     /// Names for the Rate Limit Resets row's resets. Older cached snapshots carry none.
     var resetNames: [ResetName]?
+    /// An opaque fingerprint of the signed-in account that produced this snapshot, for providers that
+    /// can switch accounts in place (Cursor). Last-good data — the usage history kept across a scan
+    /// miss — is only carried forward between snapshots of the same account. Cache bookkeeping: the
+    /// local HTTP API encodes its own wire shape and never exposes it. Older cached snapshots carry none.
+    var producedByAccount: String?
 
     init(
         providerID: String,

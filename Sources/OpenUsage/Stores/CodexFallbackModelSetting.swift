@@ -8,6 +8,16 @@ enum CodexFallbackModelSetting {
         let value = defaults.string(forKey: key) ?? none
         return value.isEmpty ? nil : value
     }
+
+    /// Reset All Settings: back to None, and every Codex card re-prices its history without the
+    /// fallback right away, so no total keeps an estimate the user no longer has selected.
+    @MainActor @discardableResult
+    static func reset(defaults: UserDefaults = .standard, dataStore: WidgetDataStore, cardIDs: [String]) -> [Task<Void, Never>] {
+        defaults.removeObject(forKey: key)
+        return cardIDs
+            .filter { ProviderAccountID.family(of: $0) == "codex" }
+            .map { dataStore.refreshAfterSettingsChange(providerID: $0) }
+    }
 }
 
 /// Recalculate for a changed choice or availability, including a saved choice when settings open.

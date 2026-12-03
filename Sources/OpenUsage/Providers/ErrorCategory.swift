@@ -99,6 +99,7 @@ extension CursorAuthError: CategorizedError {
         switch self {
         case .notLoggedIn: .notLoggedIn
         case .sessionExpired, .tokenExpired: .authExpired
+        case .credentialsChanged: .other
         }
     }
 }
@@ -121,6 +122,7 @@ extension GrokAuthError: CategorizedError {
         case .notLoggedIn: .notLoggedIn
         case .invalidAuth: .authInvalid
         case .expired: .authExpired
+        case .credentialsChanged: .other
         }
     }
 }
@@ -221,7 +223,7 @@ extension OpenAIAPIUsageError: CategorizedError {
     var errorCategory: ErrorCategory {
         switch self {
         case .connectionFailed: .network
-        case .invalidResponse: .decoding
+        case .invalidResponse, .incompleteResults: .decoding
         case .requestFailed(let status): ErrorCategory.http(status)
         }
     }

@@ -288,3 +288,49 @@ final class SpendTileMapperTests: XCTestCase {
         return breakdown
     }
 }
+
+/// Last-good history is carried across scanner misses, so after midnight it can still hold a day that
+/// has just left the window. Totals, models, warnings and bars must only count the current window.
+final class SpendTileWindowTests: XCTestCase {
+    private let calendar = Calendar.current
+
+    private func key(_ daysAgo: Int, from now: Date) -> String {
+        DailyUsageAccumulator.dayKey(from: calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: now))!)
+    }
+
+    func testDaysThatLeftTheWindowAreNotCountedAfterMidnight() throws {
+        // Rendered yesterday evening; the scanner is unavailable today, so the same history is reused.
+        let now = Date()
+        let oldest = key(UsageHistoryWindow.previousDays + 1, from: now) // in yesterday's window, out of today's
+        let recent = key(1, from: now)
+        let history = DailyUsageSeries(daily: [
+            DailyUsageEntry(date: oldest, totalTokens: 9_000, costUSD: 90),
+            DailyUsageEntry(date: recent, totalTokens: 1_000, costUSD: 10),
+        ])
+        let models = ModelUsageSeries(daily: [
+            DailyModelUsageEntry(date: oldest, models: [ModelUsageEntry(model: "gone-model", totalTokens: 9_000, costUSD: 90)]),
+            DailyModelUsageEntry(date: recent, models: [ModelUsageEntry(model: "kept-model", totalTokens: 1_000, costUSD: 10)]),
+        ])
+        var lines: [MetricLine] = []
+
+        SpendTileMapper.appendTokenUsage(
+            history, to: &lines, now: now, estimated: true,
+            unknownModelsByDay: [oldest: ["gone-model"]],
+            modelUsage: models, modelSourceNote: "note",
+            fallbackPricingModelsByDay: [oldest: ["gone-model"]]
+        )
+        SpendTileMapper.appendUsageTrend(history, to: &lines, now: now, note: "note")
+
+        guard case .values(_, let values, _, _, let unknown, let breakdown)? = lines.first(where: { $0.label == "Last 30 Days" }) else {
+            return XCTFail("expected Last 30 Days")
+        }
+        XCTAssertEqual(values.first { $0.kind == .dollars }?.number, 10)
+        XCTAssertEqual(values.first { $0.kind == .count }?.number, 1_000)
+        XCTAssertEqual(unknown, [], "an unknown model from a day outside the window is not warned about")
+        XCTAssertEqual(breakdown?.models.map(\.model), ["kept-model"])
+        guard case .chart(_, let points, _)? = lines.first(where: { $0.label == "Usage Trend" }) else {
+            return XCTFail("expected Usage Trend")
+        }
+        XCTAssertEqual(points.reduce(0) { $0 + $1.value }, 1_000)
+    }
+}

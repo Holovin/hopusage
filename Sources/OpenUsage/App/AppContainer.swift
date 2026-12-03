@@ -90,13 +90,14 @@ final class AppContainer {
         let dataStore = WidgetDataStore(
             registry: registry,
             providers: providers,
+            cache: ProviderSnapshotCache(lockURL: ProviderSnapshotCache.sharedLockURL),
             isProviderEnabled: { [enablement] in enablement.isEnabled($0) },
             orderedDescriptors: { [layout] in layout.visiblePlaced.compactMap { layout.descriptor(for: $0) } },
             notificationSettings: { notificationSettings },
-            providerIdentityKeys: accountAssembly.identityKeysByCard
+            providerIdentityKeys: accountAssembly.identityKeysByCard,
+            currentIdentityKey: ProviderOwnerResolver.live(identityKeysByCard: accountAssembly.identityKeysByCard)
         )
-        let iCloudSync = ICloudUsageSyncStore(dataStore: dataStore)
-        if !ICloudUsageSyncStore.isAvailableInThisBuild { iCloudSync.enabled = false }
+        let iCloudSync = ICloudUsageSyncStore.forApp(dataStore: dataStore)
         // Re-enabling a provider should fetch it promptly, so clear any leftover failure backoff before
         // the enablement wake refreshes. `weak` breaks the cycle (dataStore already captures enablement).
         enablement.onProviderEnabled = { [weak dataStore] id in dataStore?.clearFailureBackoff(for: id) }
@@ -249,6 +250,7 @@ final class AppContainer {
             UserDefaults.standard.removeObject(forKey: key)
         }
         APIUsageSettings.removeAll()
+        CodexFallbackModelSetting.reset(dataStore: dataStore, cardIDs: providers.map(\.provider.id))
         KeyboardShortcuts.reset(.togglePopover)
         AppearanceSetting.applyCurrent()
         AppLog.reloadLevel()
@@ -276,18 +278,38 @@ final class AppContainer {
     private static func startPeriodicRefresh(dataStore: WidgetDataStore, telemetry: TelemetryRecorder) -> Task<Void, Never> {
         Task {
             let wakeSignal = RefreshWakeSignal()
-            while !Task.isCancelled {
-                await dataStore.refreshAll()
-                // Re-evaluate quota pace milestones every tick — after the refresh so it sees fresh data,
-                // and on every loop (not just on a fetch) so pace worsening from elapsed time alone still
-                // alerts even with the popover closed.
-                await dataStore.evaluateNotifications()
-                // Day-rollover beat: always emits `app_daily_active` once per local day; flushes
-                // prior-day provider rollups only while optional analytics are on. Runs on launch
-                // and every interval, so always-running instances still produce a daily-active signal.
-                telemetry.tick()
-                await wakeSignal.waitForWake(timeout: RefreshSetting.interval)
-            }
+            await runPeriodicRefresh(
+                dataStore: dataStore,
+                afterPass: {
+                    // Re-evaluate quota pace milestones every tick — after the refresh so it sees fresh
+                    // data, and on every loop (not just on a fetch) so pace worsening from elapsed time
+                    // alone still alerts even with the popover closed.
+                    await dataStore.evaluateNotifications()
+                    // Day-rollover beat: always emits `app_daily_active` once per local day; flushes
+                    // prior-day provider rollups only while optional analytics are on. Runs on launch
+                    // and every interval, so always-running instances still produce a daily-active signal.
+                    telemetry.tick()
+                },
+                wait: { await wakeSignal.waitForWake(timeout: $0) }
+            )
+        }
+    }
+
+    /// The periodic loop, with its clock and sleep injectable for tests.
+    static func runPeriodicRefresh(
+        dataStore: WidgetDataStore,
+        interval: () -> TimeInterval = { RefreshSetting.interval },
+        now: () -> Date = Date.init,
+        afterPass: () async -> Void,
+        wait: (TimeInterval) async -> Void
+    ) async {
+        while !Task.isCancelled {
+            await dataStore.refreshAll()
+            await afterPass()
+            let interval = interval()
+            // The footer counts down to this, so a manual refresh in between can't push it back.
+            dataStore.nextScheduledRefreshAt = now().addingTimeInterval(interval)
+            await wait(interval)
         }
     }
 }

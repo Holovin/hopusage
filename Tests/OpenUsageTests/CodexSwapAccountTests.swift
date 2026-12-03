@@ -266,6 +266,39 @@ final class CodexSwapAccountTests: XCTestCase {
         XCTAssertThrowsError(try store.save(credential))
     }
 
+    /// A registry whose slots carry no usable identity yields no cards, but xswap still owns its main
+    /// home and rotates that token itself.
+    func testRegistryWithoutRecognisedSlotsStillKeepsItsMainHomeReadOnly() throws {
+        let files = FakeFiles([
+            "/custom/accounts.json": #"""
+            {"schemaVersion":1,"mainHome":"/test/main","accounts":[
+              {"number":1,"home":"/test/slot","managed":true}
+            ]}
+            """#,
+            "/test/main/auth.json": Self.credential(a, token: "main-a"),
+            "/test/independent/auth.json": Self.credential(b, token: "independent-b")
+        ])
+        let environment = FakeEnvironment(["CODEX_HOME": "/test/main", "XSWAP_HOME": "/custom"])
+        XCTAssertTrue(CodexSwapAccount.discover(environment: environment, files: files, home: home).isEmpty)
+
+        let store = CodexAuthStore(environment: environment, files: files, keychain: FakeKeychain())
+        let main = try XCTUnwrap(store.loadAuth(at: "/test/main/auth.json"))
+        XCTAssertTrue(main.readOnly)
+        XCTAssertNil(main.auth.tokens?.refreshToken)
+        XCTAssertThrowsError(try store.save(main))
+
+        let independentStore = CodexAuthStore(
+            environment: environment, files: files, keychain: FakeKeychain(),
+            additionalAuthHomes: ["/test/independent"],
+            writableAuthHomes: [CodexHomeScanner.canonicalHome("/test/independent")]
+        )
+        var independent = try XCTUnwrap(independentStore.loadAuth(at: "/test/independent/auth.json"))
+        XCTAssertFalse(independent.readOnly)
+        independent.auth.tokens?.accessToken = "rotated-b"
+        XCTAssertNoThrow(try independentStore.save(independent))
+        XCTAssertEqual(CodexAuthStore.parseAuth(files.files["/test/independent/auth.json"] ?? "")?.tokens?.accessToken, "rotated-b")
+    }
+
     func testRemovingSwapRegistryKeepsKnownOwnershipAndExistingCardID() async throws {
         let files = fixture()
         let store = ProviderAccountsStore(defaults: try defaults())

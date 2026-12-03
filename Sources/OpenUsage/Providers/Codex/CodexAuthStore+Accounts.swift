@@ -8,9 +8,15 @@ extension CodexAuthStore {
                   CodexAccountIdentity(auth: candidate.auth) == expectedIdentity else { return nil }
             candidate.auth.tokens?.accountID = expectedIdentity.accountID.nilIfEmpty
             if isWritable(candidate.source) { return candidate }
-        } else if !isDiscovered(candidate.source) || isWritable(candidate.source),
-                  CodexSwapAccount.discover(environment: environment, files: files,
+        } else if isWritable(candidate.source) {
+            // Account assembly already proved this home independent of xswap (`writableAuthHomes`
+            // excludes every xswap-managed home).
+            return candidate
+        } else if !isDiscovered(candidate.source),
+                  CodexSwapAccount.managedHomes(environment: environment, files: files,
             home: FileManager.default.homeDirectoryForCurrentUser).isEmpty {
+            // Any readable xswap registry counts, even one whose slots carry no usable identity:
+            // xswap still owns its main home and rotates that token itself.
             return candidate
         }
         // A first Finder launch can defer account assembly until shell discovery completes.

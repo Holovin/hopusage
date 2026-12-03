@@ -23,17 +23,24 @@ public enum UsageReaderError: LocalizedError, Sendable {
 /// It owns no timer, local server, status item, updater, or other long-lived app service.
 @MainActor
 public struct UsageReader {
+    /// Reads which account is signed in for the given families (Claude, Codex). Reading Codex's
+    /// identity can touch its Keychain secret, so only the families a request needs are passed.
+    typealias AccountAssembler = @MainActor (_ families: Set<String>) async -> ProviderAccountAssembly
+
     private let defaults: UserDefaults
     private let providersOverride: [ProviderRuntime]?
+    private let assembleAccounts: AccountAssembler?
 
     public init(userDefaults: UserDefaults) {
         self.defaults = userDefaults
         self.providersOverride = nil
+        self.assembleAccounts = nil
     }
 
-    init(userDefaults: UserDefaults, providers: [ProviderRuntime]) {
+    init(userDefaults: UserDefaults, providers: [ProviderRuntime], assembleAccounts: AccountAssembler? = nil) {
         self.defaults = userDefaults
         self.providersOverride = providers
+        self.assembleAccounts = assembleAccounts
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
@@ -52,9 +59,22 @@ public struct UsageReader {
                 _ = LoginShellEnvironment.shared.ensureCaptured()
             }.value
         }
-        let accountAssembly = providersOverride == nil
-            ? await ProviderAccountAssembly.make(defaults: defaults, waitsForLoginShell: false)
-            : ProviderAccountAssembly(identityKeysByCard: [:])
+        // Only the families the request names: `hopusage cursor` reads no Claude or Codex login, and
+        // an unknown id fails without one. A full read (no id) still observes every family.
+        let accountFamilies: Set<String> = requestedProviderID.map { id in
+            let family = ProviderAccountID.family(of: id.lowercased())
+            return ProviderAccountID.families.contains(family) ? [family] : []
+        } ?? ProviderAccountID.families
+        let accountAssembly: ProviderAccountAssembly
+        if let assembleAccounts {
+            accountAssembly = await assembleAccounts(accountFamilies)
+        } else if providersOverride == nil {
+            accountAssembly = await ProviderAccountAssembly.make(
+                defaults: defaults, waitsForLoginShell: false, families: accountFamilies
+            )
+        } else {
+            accountAssembly = ProviderAccountAssembly(identityKeysByCard: [:])
+        }
         let providers = providersOverride ?? ProviderCatalog.make(
             defaults: defaults,
             claudeCards: accountAssembly.claudeCards,
@@ -79,7 +99,10 @@ public struct UsageReader {
         let includesProvider: @MainActor (String) -> Bool = { id in
             matchedIDs?.contains(id) ?? enablement.isEnabled(id)
         }
-        let cache = ProviderSnapshotCache(userDefaults: defaults, allowsPersistedFreshness: true)
+        let cache = ProviderSnapshotCache(
+            userDefaults: defaults, allowsPersistedFreshness: true,
+            lockURL: ProviderSnapshotCache.sharedLockURL
+        )
         let allProviderIDs = registry.providers.map(\.id)
         // The same account guard the app applies at launch: an entry that provably belongs to another
         // account (swap since it was written) is never served, and its provider counts as needing a
@@ -112,7 +135,8 @@ public struct UsageReader {
                 isProviderEnabled: includesProvider,
                 // The CLI shares the app's snapshot cache, so its writes must carry the same account
                 // stamp — an unstamped claude/codex entry would be discarded at the app's next launch.
-                providerIdentityKeys: accountAssembly.identityKeysByCard
+                providerIdentityKeys: accountAssembly.identityKeysByCard,
+                currentIdentityKey: ProviderOwnerResolver.live(identityKeysByCard: accountAssembly.identityKeysByCard)
             )
             if let matchedIDs {
                 for providerID in orderedIDs.filter(matchedIDs.contains) {

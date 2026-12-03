@@ -17,6 +17,7 @@ enum CursorAuthError: Error, LocalizedError, Equatable {
     case notLoggedIn
     case sessionExpired
     case tokenExpired
+    case credentialsChanged
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +27,8 @@ enum CursorAuthError: Error, LocalizedError, Equatable {
             return "Session expired. Sign in via Cursor app or run `agent login`."
         case .tokenExpired:
             return "Token expired. Sign in via Cursor app or run `agent login`."
+        case .credentialsChanged:
+            return "Cursor login changed during refresh. Refresh again."
         }
     }
 }
@@ -110,6 +113,30 @@ struct CursorAuthStore: Sendable {
             return true
         }
         return expiresAt.timeIntervalSince(now()) <= Self.refreshBufferSeconds
+    }
+
+    /// Persist a rotated access token only while the login it was minted for is still in place.
+    /// The refresh token identifies that login: if it is gone (signed out) or different (another
+    /// account signed in) while the request was in flight, nothing is written and `false` is
+    /// returned. Cursor's stores offer no compare-and-swap, so a write racing the check is still
+    /// possible, but a late answer no longer revives or overwrites a login.
+    func saveAccessToken(
+        _ accessToken: String,
+        source: CursorAuthState.Source,
+        ifRefreshTokenIs expectedRefreshToken: String
+    ) throws -> Bool {
+        let currentRefreshToken: String?
+        switch source {
+        case .sqlite:
+            currentRefreshToken = readStateValue(Self.refreshTokenKey)
+        case .keychain:
+            currentRefreshToken = readKeychainValue(Self.keychainRefreshTokenService)
+        }
+        guard currentRefreshToken == expectedRefreshToken.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        try saveAccessToken(accessToken, source: source)
+        return true
     }
 
     func saveAccessToken(_ accessToken: String, source: CursorAuthState.Source) throws {

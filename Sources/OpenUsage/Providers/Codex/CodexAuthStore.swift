@@ -170,20 +170,53 @@ struct CodexAuthStore: Sendable {
         return scoped(CodexAuthState(auth: auth, source: .keychain(account: account)))
     }
 
-    /// Writes `state` back to its source. With `replacing`, a file is written only while it still holds
-    /// exactly that credential, so a login Codex rotated moments earlier is never overwritten.
+    /// Writes a token rotation back to `state`'s source. Only the rotation fields (`tokens.access_token`,
+    /// `tokens.refresh_token`, `tokens.id_token`, `last_refresh`) change: the stored document is re-read
+    /// and every other field — including ones this app's model does not know, at the top level or inside
+    /// `tokens` — is kept. With `replacing`, the write happens only while the source still holds exactly
+    /// that credential, so a login Codex rotated or replaced moments earlier is never overwritten; a
+    /// document that became unreadable is left untouched as well.
     func save(_ state: CodexAuthState, replacing onDisk: CodexAuthState? = nil) throws {
         guard !state.readOnly else { throw CodexAuthError.tokenConflict }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = state.source.isFile ? [.prettyPrinted, .sortedKeys] : []
-        let data = try encoder.encode(state.auth)
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw CodexAuthError.invalidAuthPayload
-        }
 
+        let current: String?
         switch state.source {
         case .file(let path):
             if let onDisk, loadAuth(at: path) != onDisk { throw CodexAuthError.tokenConflict }
+            current = files.exists(path) ? try files.readText(path) : nil
+        case .keychain(let account):
+            if let onDisk, loadKeychainAuth(account: account) != onDisk { throw CodexAuthError.tokenConflict }
+            current = try keychain.readGenericPassword(service: Self.keychainService, account: account)
+        case .pi:
+            throw CodexAuthError.tokenConflict
+        }
+
+        var document: [String: Any]
+        if let current {
+            guard let parsed = ProviderParse.decodeJSONWithHexFallback(current, decode: ProviderParse.jsonObject) else {
+                throw CodexAuthError.invalidAuthPayload
+            }
+            document = parsed
+        } else {
+            guard onDisk == nil else { throw CodexAuthError.tokenConflict }
+            document = [:]
+        }
+        var tokens = document["tokens"] as? [String: Any] ?? [:]
+        if let accessToken = state.auth.tokens?.accessToken { tokens["access_token"] = accessToken }
+        if let refreshToken = state.auth.tokens?.refreshToken { tokens["refresh_token"] = refreshToken }
+        if let idToken = state.auth.tokens?.idToken { tokens["id_token"] = idToken }
+        document["tokens"] = tokens
+        if let lastRefresh = state.auth.lastRefresh { document["last_refresh"] = lastRefresh }
+
+        guard JSONSerialization.isValidJSONObject(document) else { throw CodexAuthError.invalidAuthPayload }
+        let options: JSONSerialization.WritingOptions = state.source.isFile
+            ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            : [.withoutEscapingSlashes]
+        let data = try JSONSerialization.data(withJSONObject: document, options: options)
+        guard let text = String(data: data, encoding: .utf8) else { throw CodexAuthError.invalidAuthPayload }
+
+        switch state.source {
+        case .file(let path):
             try files.writeText(path, text)
         case .keychain(let account):
             try keychain.writeGenericPassword(service: Self.keychainService, account: account, value: text)

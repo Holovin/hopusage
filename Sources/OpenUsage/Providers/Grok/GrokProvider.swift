@@ -56,6 +56,14 @@ final class GrokProvider: ProviderRuntime {
     func refresh() async -> ProviderSnapshot {
         do {
             return try await loadAndProbe()
+        } catch GrokAuthError.credentialsChanged {
+            // The user signed out or switched accounts mid-refresh; read the login that is current now.
+            AppLog.info(LogTag.auth("grok"), "login changed during token refresh; reloading current login")
+            do {
+                return try await loadAndProbe()
+            } catch {
+                return ProviderSnapshot.error(provider: provider, error: error)
+            }
         } catch {
             return ProviderSnapshot.error(provider: provider, error: error)
         }
@@ -67,7 +75,7 @@ final class GrokProvider: ProviderRuntime {
 
         for var state in candidates {
             if authStore.needsRefresh(entry: state.entry, token: state.token) {
-                if let refreshed = await refreshAccessToken(state: &state) {
+                if let refreshed = try await refreshAccessToken(state: &state) {
                     return try await probe(state: &state, accessToken: refreshed)
                 }
                 if authStore.isExpired(entry: state.entry, token: state.token) {
@@ -145,7 +153,7 @@ final class GrokProvider: ProviderRuntime {
             token: accessToken,
             attempt: { try await self.usageClient.fetchCreditsConfig(accessToken: $0) },
             refreshAccessToken: {
-                guard let refreshed = await self.refreshAccessToken(state: &working) else {
+                guard let refreshed = try await self.refreshAccessToken(state: &working) else {
                     throw GrokAuthError.expired
                 }
                 return refreshed
@@ -155,7 +163,8 @@ final class GrokProvider: ProviderRuntime {
         )
     }
 
-    private func refreshAccessToken(state: inout GrokAuthState) async -> String? {
+    private func refreshAccessToken(state: inout GrokAuthState) async throws -> String? {
+        let original = state.entry
         guard let refreshToken = authStore.refreshToken(for: state.entry) else {
             return nil
         }
@@ -203,7 +212,11 @@ final class GrokProvider: ProviderRuntime {
         // can surface a false "auth expired"). The refreshed token works for this session, so log and
         // continue rather than fail the live fetch.
         do {
-            try authStore.save(state)
+            guard try authStore.save(state, replacing: original) else {
+                throw GrokAuthError.credentialsChanged
+            }
+        } catch GrokAuthError.credentialsChanged {
+            throw GrokAuthError.credentialsChanged
         } catch {
             AppLog.error(LogTag.auth("grok"), "failed to persist rotated credentials; using the refreshed token for this session only: \(error.localizedDescription)")
         }

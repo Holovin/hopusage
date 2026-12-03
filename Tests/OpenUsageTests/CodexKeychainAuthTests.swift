@@ -152,6 +152,84 @@ final class CodexKeychainAuthTests: XCTestCase {
         XCTAssertEqual(http.requests.count, 2, "The file login should fetch usage and reset credits")
     }
 
+    // MARK: - Rotation keeps the rest of the document
+
+    private let richDocument = #"""
+    {"auth_mode":"chatgpt","OPENAI_API_KEY":null,"last_refresh":"2000-01-01T00:00:00Z","future_top":{"x":1},
+     "tokens":{"access_token":"old","refresh_token":"old-refresh","id_token":"old-id","account_id":"acct","future_nested":"keep"}}
+    """#
+
+    private func rotate(_ state: CodexAuthState) -> CodexAuthState {
+        var rotated = state
+        rotated.auth.tokens?.accessToken = "rotated"
+        rotated.auth.tokens?.refreshToken = "rotated-refresh"
+        rotated.auth.lastRefresh = "2026-12-03T00:00:00Z"
+        return rotated
+    }
+
+    private func assertRotatedKeepingUnknownFields(_ text: String?, file: StaticString = #filePath, line: UInt = #line) throws {
+        let object = try XCTUnwrap(ProviderParse.jsonObject(Data(try XCTUnwrap(text).utf8)), file: file, line: line)
+        let tokens = try XCTUnwrap(object["tokens"] as? [String: Any], file: file, line: line)
+        XCTAssertEqual(tokens["access_token"] as? String, "rotated", file: file, line: line)
+        XCTAssertEqual(tokens["refresh_token"] as? String, "rotated-refresh", file: file, line: line)
+        XCTAssertEqual(tokens["id_token"] as? String, "old-id", file: file, line: line)
+        XCTAssertEqual(tokens["account_id"] as? String, "acct", file: file, line: line)
+        XCTAssertEqual(tokens["future_nested"] as? String, "keep", file: file, line: line)
+        XCTAssertEqual(object["auth_mode"] as? String, "chatgpt", file: file, line: line)
+        XCTAssertEqual((object["future_top"] as? [String: Any])?["x"] as? Int, 1, file: file, line: line)
+        XCTAssertEqual(object["last_refresh"] as? String, "2026-12-03T00:00:00Z", file: file, line: line)
+    }
+
+    func testFileRotationKeepsUnknownTopLevelAndNestedFields() throws {
+        let path = home + "/auth.json"
+        let files = FakeFiles([path: richDocument])
+        let authStore = store(AccountKeychain(values: [:]), files: files)
+        let onDisk = try XCTUnwrap(authStore.loadAuth(at: path))
+
+        try authStore.save(rotate(onDisk), replacing: onDisk)
+
+        try assertRotatedKeepingUnknownFields(files.files[path])
+    }
+
+    func testKeychainRotationKeepsUnknownTopLevelAndNestedFields() throws {
+        let keychain = AccountKeychain(values: [account: richDocument])
+        let authStore = store(keychain)
+        let onDisk = try XCTUnwrap(authStore.loadKeychainAuth())
+
+        try authStore.save(rotate(onDisk), replacing: onDisk)
+
+        try assertRotatedKeepingUnknownFields(keychain.values[account])
+    }
+
+    func testRotationLeavesADocumentCorruptedMidRequestUntouched() throws {
+        let path = home + "/auth.json"
+        let files = FakeFiles([path: richDocument])
+        let keychain = AccountKeychain(values: [account: richDocument])
+        let authStore = store(keychain, files: files)
+        let fileState = try XCTUnwrap(authStore.loadAuth(at: path))
+        let keychainState = try XCTUnwrap(authStore.loadKeychainAuth())
+        files.files[path] = "{ torn"
+        keychain.values[account] = "{ torn"
+
+        XCTAssertThrowsError(try authStore.save(rotate(fileState), replacing: fileState))
+        XCTAssertThrowsError(try authStore.save(rotate(keychainState), replacing: keychainState))
+        XCTAssertEqual(files.files[path], "{ torn")
+        XCTAssertEqual(keychain.values[account], "{ torn")
+    }
+
+    func testKeychainRotationLeavesALoginReplacedMidRequestUntouched() throws {
+        let keychain = AccountKeychain(values: [account: richDocument])
+        let authStore = store(keychain)
+        let onDisk = try XCTUnwrap(authStore.loadKeychainAuth())
+        let replacement = credential("someone-else")
+        keychain.values[account] = replacement
+
+        XCTAssertThrowsError(try authStore.save(rotate(onDisk), replacing: onDisk)) { error in
+            XCTAssertEqual(error as? CodexAuthError, .tokenConflict)
+        }
+        XCTAssertEqual(keychain.values[account], replacement)
+    }
+
     private func credential(_ token: String) -> String {
         #"{"tokens":{"access_token":"\#(token)"}}"#
     }

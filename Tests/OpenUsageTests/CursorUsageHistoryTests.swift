@@ -383,6 +383,100 @@ final class CursorUsageHistoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL), originalFile)
     }
 
+    /// A plan the primary payload can't describe falls back to request-based usage; the spend
+    /// history still belongs on that snapshot.
+    func testGenericRequestFallbackStillPublishesSpendHistory() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.save(cachedHistory(now: now), userID: userID, timeZone: Calendar.current.timeZone.identifier)
+        let http = RoutingHTTPClient { request in
+            if request.url == CursorUsageClient.usageEventsURL {
+                return try CursorHistoryTestData.page(total: 0, events: [])
+            }
+            if request.url.absoluteString.hasPrefix(CursorUsageClient.restUsageURL.absoluteString) {
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"gpt-4":{"maxRequestUsage":500,"numRequests":100}}"#.utf8))
+            }
+            switch request.url {
+            case CursorUsageClient.usageURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"enabled":true,"planUsage":{}}"#.utf8))
+            case CursorUsageClient.planURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"pro"}}"#.utf8))
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let provider = makeProvider(http: http, store: store, now: now)
+
+        let snapshot = await provider.refresh()
+
+        XCTAssertNil(snapshot.errorCategory)
+        XCTAssertNotNil(snapshot.usageHistory, "the request-based fallback must not drop spend history")
+    }
+
+    /// An archived day whose answer had unreadable events is not final: its previous complete
+    /// version stays, and the day is asked for again next time.
+    func testPartlyUnreadableArchiveDayKeepsTheLastCompleteVersion() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let days = dayStarts(now: now)
+        let archived = days[5]
+        var cached = cachedHistory(now: now)
+        cached[archived.key] = CursorUsageDay(models: ["composer-1": TokenBreakdown(input: 900)], isComplete: false)
+        store.save(cached, userID: userID, timeZone: Calendar.current.timeZone.identifier)
+        let http = historyHTTP { request in
+            guard let params = CursorHistoryTestData.parameters(request) else { return CursorHistoryTestData.invalidRequest }
+            guard params.startKey == archived.key else { return try CursorHistoryTestData.page(total: 0, events: []) }
+            // Two events counted, one readable (input 10) and one without a timestamp.
+            let body = try JSONSerialization.data(withJSONObject: [
+                "totalUsageEventsCount": 2,
+                "usageEventsDisplay": [
+                    ["timestamp": String(Int(params.start.timeIntervalSince1970 * 1000)), "model": "composer-1",
+                     "tokenUsage": ["inputTokens": 10]],
+                    ["model": "composer-1", "tokenUsage": ["inputTokens": 5_000]],
+                ],
+            ])
+            return HTTPResponse(statusCode: 200, headers: [:], body: body)
+        }
+        let fetcher = makeFetcher(http: http, store: store)
+
+        let history = await fetcher.refresh(accessToken: token, userID: userID, now: now)
+
+        let published = try XCTUnwrap(history?.first { $0.dayStart == archived.start })
+        XCTAssertEqual(published.day.models["composer-1"]?.input, 900, "a partial answer must not replace the last full day")
+        let saved = try XCTUnwrap(store.load(userID: userID, timeZone: Calendar.current.timeZone.identifier)[archived.key])
+        XCTAssertEqual(saved.models["composer-1"]?.input, 900)
+        XCTAssertFalse(saved.isComplete, "the day stays open so the next refresh asks again")
+    }
+
+    func testPartlyUnreadableDayWithNoEarlierVersionIsKeptButStaysOpen() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let days = dayStarts(now: now)
+        let archived = days[5]
+        var cached = cachedHistory(now: now)
+        cached.removeValue(forKey: archived.key)
+        store.save(cached, userID: userID, timeZone: Calendar.current.timeZone.identifier)
+        let http = historyHTTP { request in
+            guard let params = CursorHistoryTestData.parameters(request) else { return CursorHistoryTestData.invalidRequest }
+            guard params.startKey == archived.key else { return try CursorHistoryTestData.page(total: 0, events: []) }
+            let body = try JSONSerialization.data(withJSONObject: [
+                "totalUsageEventsCount": 2,
+                "usageEventsDisplay": [
+                    ["timestamp": String(Int(params.start.timeIntervalSince1970 * 1000)), "model": "composer-1",
+                     "tokenUsage": ["inputTokens": 10]],
+                    ["model": "composer-1"],
+                ],
+            ])
+            return HTTPResponse(statusCode: 200, headers: [:], body: body)
+        }
+
+        _ = await makeFetcher(http: http, store: store).refresh(accessToken: token, userID: userID, now: now)
+
+        let saved = try XCTUnwrap(store.load(userID: userID, timeZone: Calendar.current.timeZone.identifier)[archived.key])
+        XCTAssertEqual(saved.models["composer-1"]?.input, 10)
+        XCTAssertFalse(saved.isComplete)
+    }
+
     private func makeStore() -> (CursorUsageHistoryStore, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cursor-usage-history-tests-\(UUID().uuidString)", isDirectory: true)

@@ -18,8 +18,8 @@ enum APIProviderRefreshSetting: String, Hashable, Sendable, CaseIterable, UserDe
 
     static func key(cardID: String) -> String { "\(key).\(cardID)" }
 
-    static func current(cardID: String) -> APIProviderRefreshSetting {
-        UserDefaults.standard.enumValue(forKey: key(cardID: cardID), default: fallback)
+    static func current(cardID: String, defaults: UserDefaults = .standard) -> APIProviderRefreshSetting {
+        defaults.enumValue(forKey: key(cardID: cardID), default: fallback)
     }
 
     var interval: TimeInterval {
@@ -56,8 +56,8 @@ enum OpenAIAPIPeriodSetting {
 
     static func key(cardID: String) -> String { "\(key).\(cardID)" }
 
-    static func current(cardID: String) -> Int {
-        let stored = UserDefaults.standard.integer(forKey: key(cardID: cardID))
+    static func current(cardID: String, defaults: UserDefaults = .standard) -> Int {
+        let stored = defaults.integer(forKey: key(cardID: cardID))
         return days.contains(stored) ? stored : fallback
     }
 }
@@ -70,4 +70,10 @@ enum APIUsageSettings {
             defaults.removeObject(forKey: key)
         }
     }
+}
+
+/// Carries a defaults domain into `@Sendable` setting readers. `UserDefaults` is documented as
+/// thread-safe but is not annotated `Sendable` in this SDK.
+struct SendableDefaults: @unchecked Sendable {
+    let defaults: UserDefaults
 }

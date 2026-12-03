@@ -23,6 +23,11 @@ card, so existing usage keeps working unchanged as multi-account support arrives
 contains every matched provider; an ID that names nothing exits with an error. There is no aliasing
 or account-picking logic.
 
+A provider argument also limits which sign-ins are read: `hopusage cursor` never opens a Claude or Codex
+login, so it can't trigger their Keychain access dialogs, and an unknown ID fails without reading any.
+Settings that shape a refresh, such as Codex's Fallback Model and API Usage period start, come from the
+app's settings, not from the command's own.
+
 ## Install on `PATH`
 
 In HopUsage, open **Settings → Command Line** and click **Install…**. After the standard macOS

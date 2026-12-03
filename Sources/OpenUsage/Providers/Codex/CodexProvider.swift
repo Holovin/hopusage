@@ -264,11 +264,21 @@ final class CodexProvider: ProviderRuntime {
         async let native = logUsageScanner.scan(
             homes: claims.logHomes, now: now(), pricing: pricing, fallbackModel: selectedFallbackModel
         )
+        // The Fallback Model is a card setting: pi and OpenCode estimate unknown models with it too.
+        let piFallback: PiUsageScanner.Fallback? = selectedFallbackModel.map { fallbackModel in
+            (fallbackModel, { model, tokens, timestamp in
+                CodexUsagePricing.fallbackPrepared(
+                    pricing: pricing, fallbackModel: fallbackModel, requestModel: model, at: timestamp
+                ).map { CodexUsagePricing.cost(prepared: $0, tokens: tokens) }
+            })
+        }
         async let pi = claimsPiUsage ? piUsageScanner.scan(
             cardID: piCardID, now: now(), pricing: pricing,
-            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) }
+            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) },
+            fallback: piFallback
         ) : nil
-        async let openCode = claims.ownsDefaultLogin ? openCodeUsageScanner.scan(now: now(), pricing: pricing) : nil
+        async let openCode = claims.ownsDefaultLogin
+            ? openCodeUsageScanner.scan(now: now(), pricing: pricing, fallbackModel: selectedFallbackModel) : nil
         let (nativeScan, piScan, openCodeScan) = await (native, pi, openCode)
         let baseNote = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
         var usageHistory: ProviderUsageHistory?

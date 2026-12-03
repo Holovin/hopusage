@@ -10,6 +10,8 @@ enum OpenAIAPIUsageMapper {
     struct BucketPage {
         var buckets: [[String: Any]]
         var nextPage: String?
+        /// OpenAI says more pages follow. With no `nextPage` that is a page we cannot reach.
+        var hasMore = false
     }
 
     struct ProjectsPage {
@@ -30,8 +32,9 @@ enum OpenAIAPIUsageMapper {
         guard let object = ProviderParse.jsonObject(body), let data = object["data"] as? [[String: Any]] else {
             return nil
         }
-        let next = (object["has_more"] as? Bool) == true ? object["next_page"] as? String : nil
-        return BucketPage(buckets: data, nextPage: next?.isEmpty == false ? next : nil)
+        let hasMore = (object["has_more"] as? Bool) == true
+        let next = hasMore ? object["next_page"] as? String : nil
+        return BucketPage(buckets: data, nextPage: next?.isEmpty == false ? next : nil, hasMore: hasMore)
     }
 
     static func projectsPage(_ body: Data) -> ProjectsPage? {
@@ -63,9 +66,13 @@ enum OpenAIAPIUsageMapper {
     static func tokensByProject(_ buckets: [[String: Any]]) -> [String: Int] {
         var totals: [String: Int] = [:]
         for result in results(buckets) {
-            let input = ProviderParse.number(result["input_tokens"]) ?? 0
-            let output = ProviderParse.number(result["output_tokens"]) ?? 0
-            totals[projectID(result), default: 0] += Int(max(0, input + output))
+            guard let input = ProviderParse.counter(result["input_tokens"]),
+                  let output = ProviderParse.counter(result["output_tokens"]) else {
+                AppLog.warn(LogTag.plugin("openai-api"), "skipped a usage result with an invalid token counter")
+                continue
+            }
+            let id = projectID(result)
+            totals[id] = (totals[id] ?? 0).addingSaturated(input.addingSaturated(output))
         }
         return totals
     }
@@ -93,7 +100,7 @@ enum OpenAIAPIUsageMapper {
     /// per-project breakdown on hover. Dollars come from OpenAI's own billing, so they aren't estimated.
     static func usageLine(projects: [ProjectUsage], includesTokens: Bool, periodStart: Date) -> MetricLine {
         let totalCost = max(0, projects.reduce(0) { $0 + $1.costUSD })
-        let totalTokens = projects.reduce(0) { $0 + $1.tokens }
+        let totalTokens = projects.reduce(0) { $0.addingSaturated($1.tokens) }
 
         var values = [MetricValue(number: totalCost, kind: .dollars)]
         if includesTokens {
@@ -107,7 +114,7 @@ enum OpenAIAPIUsageMapper {
         if !rest.isEmpty {
             entries.append(ModelUsageEntry(
                 model: ModelUsageEntry.otherModelName,
-                totalTokens: rest.reduce(0) { $0 + $1.tokens },
+                totalTokens: rest.reduce(0) { $0.addingSaturated($1.tokens) },
                 costUSD: rest.reduce(0) { $0 + $1.costUSD },
                 variants: rest.map { ModelUsageVariant(model: $0.name, totalTokens: $0.tokens, costUSD: $0.costUSD) }
             ))

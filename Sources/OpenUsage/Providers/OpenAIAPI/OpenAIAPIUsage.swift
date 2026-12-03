@@ -41,12 +41,16 @@ final class OpenAIAPIUsage {
         usageClient: OpenAIAPIUsageClient = OpenAIAPIUsageClient(),
         periodStartDay: (@Sendable () -> Int)? = nil,
         refreshInterval: (@Sendable () -> TimeInterval)? = nil,
+        defaults: UserDefaults = .standard,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.authStore = authStore ?? OpenAIAPIAuthStore(cardID: cardID)
         self.usageClient = usageClient
-        self.periodStartDay = periodStartDay ?? { OpenAIAPIPeriodSetting.current(cardID: cardID) }
-        self.refreshInterval = refreshInterval ?? { APIProviderRefreshSetting.current(cardID: cardID).interval }
+        // `defaults` is the app's domain; the CLI passes it in because its own `.standard` is empty.
+        let domain = SendableDefaults(defaults: defaults)
+        self.periodStartDay = periodStartDay ?? { OpenAIAPIPeriodSetting.current(cardID: cardID, defaults: domain.defaults) }
+        self.refreshInterval = refreshInterval
+            ?? { APIProviderRefreshSetting.current(cardID: cardID, defaults: domain.defaults).interval }
         self.now = now
         logTag = LogTag.plugin(cardID)
     }

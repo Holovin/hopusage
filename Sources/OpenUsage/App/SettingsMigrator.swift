@@ -214,6 +214,17 @@ enum SettingsMigrator {
         domainName: String = Bundle.main.bundleIdentifier ?? ""
     ) -> Bool {
         guard !domainName.isEmpty else { return true }
-        return (defaults.persistentDomain(forName: domainName) ?? [:]).isEmpty
+        // `hopusage` writes into the app's domain too. A CLI run before the app's first launch leaves
+        // only those keys behind; they are no sign of an old install, whose own settings would be here.
+        let keys = (defaults.persistentDomain(forName: domainName) ?? [:]).keys
+        return keys.allSatisfy(isWrittenByCLI)
+    }
+
+    /// Keys a `hopusage` run can write: the shared snapshot cache, the account registry it reconciles,
+    /// and Copilot's remembered billing organization (`<card id>.billingOrg`).
+    static func isWrittenByCLI(_ key: String) -> Bool {
+        key.hasPrefix("openusage.providerSnapshots.")
+            || key == "openusage.providerAccounts.v1"  // ProviderAccountsStore.storageKey (main-actor)
+            || key.hasSuffix(".billingOrg")
     }
 }

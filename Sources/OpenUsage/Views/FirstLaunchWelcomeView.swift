@@ -93,7 +93,10 @@ struct FirstLaunchWelcomeView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 12) {
-            Button("Skip for Now") { finish() }
+            Button("Skip for Now") {
+                setup.skip()
+                finish()
+            }
                 .onboardingSecondaryAction()
                 .disabled(setup.isDetecting || setup.isConnecting)
             Spacer()

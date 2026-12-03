@@ -97,8 +97,15 @@ struct PopoverFooter: View {
 
     private func updateStatusText(now: Date) -> String {
         if isUpdating { return "Updating…" }
-        let base = dataStore.lastRefreshAt ?? now
-        let remaining = max(0, base.addingTimeInterval(RefreshSetting.interval).timeIntervalSince(now))
+        return Self.nextUpdateText(dataStore: dataStore, now: now)
+    }
+
+    /// Counts down to the scheduler's next pass. Before the loop's first sleep (or without a loop, as
+    /// in previews) it falls back to one interval after the last pass.
+    static func nextUpdateText(dataStore: WidgetDataStore, now: Date) -> String {
+        let next = dataStore.nextScheduledRefreshAt
+            ?? (dataStore.lastRefreshAt ?? now).addingTimeInterval(RefreshSetting.interval)
+        let remaining = max(0, next.timeIntervalSince(now))
         let totalSeconds = Int(remaining.rounded(.up))
         if totalSeconds >= 60 {
             let minutes = Int((Double(totalSeconds) / 60).rounded(.up))

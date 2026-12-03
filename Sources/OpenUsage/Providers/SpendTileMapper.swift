@@ -55,17 +55,22 @@ enum SpendTileMapper {
                                       )))
         }
 
-        let totalTokens = usage.daily.reduce(0) { $0 + $1.totalTokens }
-        let costSamples = usage.daily.compactMap(\.costUSD)
+        // Carried-over history can still hold days that left the window at midnight (a scanner miss
+        // reuses the last good series), so the period only counts days in the current window.
+        let window = UsageHistoryWindow.dayKeys(through: now)
+        let windowDaily = usage.daily.filter { dayKey(fromUsageDate: $0.date).map(window.contains) ?? false }
+        let totalTokens = windowDaily.reduce(0) { $0 + $1.totalTokens }
+        let costSamples = windowDaily.compactMap(\.costUSD)
         let totalCost = costSamples.isEmpty ? nil : costSamples.reduce(0, +)
         if totalTokens > 0 || (totalCost ?? 0) > 0 {
-            let allUnknown = unknownModelsByDay.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+            let allUnknown = unknownModelsByDay.filter { window.contains($0.key) }
+                .values.reduce(into: Set<String>()) { $0.formUnion($1) }
             lines.append(.values(label: "Last 30 Days",
                                  values: spendValues(tokens: totalTokens, costUSD: totalCost, estimated: estimated),
                                  unknownModels: sortedModels(allUnknown),
                                  modelBreakdown: modelBreakdown(
                                     modelUsage,
-                                    days: Set(usage.daily.compactMap { dayKey(fromUsageDate: $0.date) }),
+                                    days: Set(windowDaily.compactMap { dayKey(fromUsageDate: $0.date) }),
                                     totalTokens: totalTokens,
                                     totalCostUSD: totalCost,
                                     sourceNote: modelSourceNote,

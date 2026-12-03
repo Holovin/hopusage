@@ -21,6 +21,15 @@ enum ProviderParse {
     /// Permissive numeric read: accepts JSON numbers and numeric strings, rejecting booleans and
     /// non-finite values. `JSONSerialization` bridges booleans through `NSNumber`, so the Core
     /// Foundation type check is required to keep `true`/`false` from becoming `1`/`0`.
+    /// A token/request counter read from an external log or API. Absent means 0; a value that is
+    /// negative, non-numeric, or too large for `Int` returns nil so the caller drops that one record
+    /// instead of trapping in `Int(_:)` or letting a negative count cancel real usage.
+    static func counter(_ value: Any?) -> Int? {
+        guard let value, !(value is NSNull) else { return 0 }
+        guard let number = number(value), number >= 0, number < Double(Int.max) else { return nil }
+        return Int(number)
+    }
+
     /// `Int(_:)` traps on a value outside the Int range; this returns nil instead.
     static func int(_ value: Double) -> Int? {
         abs(value) < Double(Int.max) ? Int(value) : nil
@@ -180,5 +189,14 @@ extension String {
                 return head + tail
             }
             .joined(separator: " ")
+    }
+}
+
+extension Int {
+    /// Running totals of external counters clamp at the bounds instead of trapping on overflow.
+    func addingSaturated(_ other: Int) -> Int {
+        let (sum, overflow) = addingReportingOverflow(other)
+        guard overflow else { return sum }
+        return other > 0 ? .max : .min
     }
 }
