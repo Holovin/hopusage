@@ -189,8 +189,22 @@ struct SQLiteCLIAccessor: SQLiteAccessing {
     func execute(path: String, sql: String) throws {
         let result = try run(path: path, sql: sql)
         guard result.succeeded else {
-            throw SQLiteError.queryFailed(result.stderr)
+            throw SQLiteError.queryFailed(Self.safeErrorText(result.stderr, sql: sql, exitCode: result.exitCode))
         }
+    }
+
+    /// sqlite3 quotes the failing statement in its error output, and a write statement may carry a
+    /// credential (Cursor's rotated access token). Keep the message only when it quotes none of the
+    /// statement's string literals; otherwise report just the exit status.
+    static func safeErrorText(_ stderr: String, sql: String, exitCode: Int32) -> String {
+        let literals = sql.split(separator: "'", omittingEmptySubsequences: false)
+            .enumerated()
+            .filter { $0.offset.isMultiple(of: 2) == false && $0.element.count >= 8 }
+            .map { String($0.element) }
+        guard literals.allSatisfy({ !stderr.contains($0) }) else {
+            return "sqlite3 failed (exit \(exitCode)); its message quoted the statement and was withheld."
+        }
+        return stderr
     }
 
     private enum OpenMode {
@@ -204,16 +218,18 @@ struct SQLiteCLIAccessor: SQLiteAccessing {
         case .readOnly: arguments.append("-readonly")
         case .queryOnly: arguments += ["-cmd", "PRAGMA query_only = ON"]
         }
+        // The statement goes on stdin, never argv: argv is readable by every local process (`ps`), and
+        // a write statement can carry a credential.
         arguments += [
             "-cmd", ".timeout 1000",
-            expandHome(path),
-            sql
+            expandHome(path)
         ]
         return try processRunner.run(
             executable: "/usr/bin/sqlite3",
             arguments: arguments,
             environment: [:],
-            timeout: 5
+            timeout: 5,
+            standardInput: Data((sql.hasSuffix("\n") ? sql : sql + "\n").utf8)
         )
     }
 

@@ -40,9 +40,42 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
 
     /// `-U` updates the matching item in place, or adds it when none exists. `security` refuses to
     /// save without `-a`, so a login without an account is saved under an empty one.
+    ///
+    /// The command goes to `security -i` on stdin with the secret as `-X` hex: on the command line it
+    /// would be readable by every local process through `ps`. It is still `security` that saves the
+    /// item, so the item's access list stays exactly as it was.
     func updateGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
-        let value = String(decoding: data, as: UTF8.self)
-        return run(["add-generic-password", "-U", "-a", account ?? "", "-s", service, "-w", value], service: service).status
+        guard let account = Self.quoted(account ?? ""), let quotedService = Self.quoted(service) else {
+            AppLog.error(.keychain, "security cannot save '\(service)': account or service holds a line break")
+            return errSecParam
+        }
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        let command = "add-generic-password -U -a \(account) -s \(quotedService) -X \(hex)\n"
+        let result = run(["-i"], service: service, standardInput: Data(command.utf8))
+        guard result.status == errSecSuccess else { return result.status }
+        // Interactive mode exits 0 even when the command fails, and reports `<command>: returned <status>`.
+        if let status = Self.interactiveFailure(in: result.stderr) {
+            AppLog.warn(.keychain, "security could not save '\(service)' (status \(status))")
+            return status
+        }
+        return errSecSuccess
+    }
+
+    /// `security -i` splits words on spaces; inside double quotes `\\` and `\"` are escapes.
+    static func quoted(_ value: String) -> String? {
+        guard !value.contains(where: \.isNewline) else { return nil }
+        let escaped = value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"" + escaped + "\""
+    }
+
+    static func interactiveFailure(in stderr: String) -> OSStatus? {
+        for line in stderr.split(whereSeparator: \.isNewline) {
+            guard let range = line.range(of: ": returned ") else { continue }
+            if let status = OSStatus(line[range.upperBound...].trimmingCharacters(in: .whitespaces)), status != 0 {
+                return status
+            }
+        }
+        return nil
     }
 
     func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
@@ -53,23 +86,26 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
         account.map { ["-a", $0] } ?? []
     }
 
-    private func run(_ arguments: [String], service: String) -> (status: OSStatus, output: String) {
+    private func run(
+        _ arguments: [String], service: String, standardInput: Data? = nil
+    ) -> (status: OSStatus, output: String, stderr: String) {
         let result: ProcessResult
         do {
             result = try processRunner.run(
                 executable: "/usr/bin/security",
                 arguments: arguments,
                 environment: [:],
-                timeout: Self.popupWait
+                timeout: Self.popupWait,
+                standardInput: standardInput
             )
         } catch {
             AppLog.error(.keychain, "security failed for '\(service)': \(error.localizedDescription)")
-            return (errSecInternalComponent, "")
+            return (errSecInternalComponent, "", "")
         }
-        if result.succeeded { return (errSecSuccess, result.stdout) }
-        if let status = Self.statusByExitCode[result.exitCode] { return (status, "") }
+        if result.succeeded { return (errSecSuccess, result.stdout, result.stderr) }
+        if let status = Self.statusByExitCode[result.exitCode] { return (status, "", result.stderr) }
         AppLog.warn(.keychain, "security exited \(result.exitCode) for '\(service)': \(result.stderr)")
-        return (errSecInternalComponent, "")
+        return (errSecInternalComponent, "", result.stderr)
     }
 
     /// `security` exits with the low byte of the failing status.

@@ -25,7 +25,10 @@ final class SecurityToolItemAccessorTests: XCTestCase {
         let status = accessor.updateGenericPasswordData(service: "cursor-access-token", account: "cursor-user", data: Data("new".utf8))
 
         XCTAssertEqual(status, errSecSuccess)
-        XCTAssertEqual(runner.calls.first?.arguments, ["add-generic-password", "-U", "-a", "cursor-user", "-s", "cursor-access-token", "-w", "new"])
+        // The secret travels on stdin as hex (`6e6577` = "new"), never in argv.
+        XCTAssertEqual(runner.calls.first?.arguments, ["-i"])
+        XCTAssertEqual(runner.calls.first?.standardInput,
+                       #"add-generic-password -U -a "cursor-user" -s "cursor-access-token" -X 6e6577"# + "\n")
     }
 
     func testSavingANewLoginWithoutAnAccountStillPassesOne() {
@@ -35,10 +38,12 @@ final class SecurityToolItemAccessorTests: XCTestCase {
         _ = accessor.addGenericPasswordData(service: "cursor-access-token", account: nil, data: Data("new".utf8))
         _ = accessor.readGenericPasswordData(service: "cursor-access-token", account: nil)
 
+        XCTAssertEqual(runner.calls.first?.standardInput,
+                       #"add-generic-password -U -a "" -s "cursor-access-token" -X 6e6577"# + "\n")
         XCTAssertEqual(
             runner.calls.map(\.arguments),
             [
-                ["add-generic-password", "-U", "-a", "", "-s", "cursor-access-token", "-w", "new"],
+                ["-i"],
                 ["find-generic-password", "-s", "cursor-access-token", "-w"],
             ],
             "security refuses to save without -a, while a read without one finds the login under any account"
@@ -65,7 +70,7 @@ final class SecurityToolItemAccessorTests: XCTestCase {
 
     private final class RecordingProcessRunner: ProcessRunning, @unchecked Sendable {
         let result: ProcessResult
-        var calls: [(arguments: [String], timeout: TimeInterval)] = []
+        var calls: [(arguments: [String], timeout: TimeInterval, standardInput: String?)] = []
 
         init(_ result: ProcessResult) {
             self.result = result
@@ -77,8 +82,18 @@ final class SecurityToolItemAccessorTests: XCTestCase {
             environment: [String: String],
             timeout: TimeInterval
         ) throws -> ProcessResult {
+            try run(executable: executable, arguments: arguments, environment: environment, timeout: timeout, standardInput: nil)
+        }
+
+        func run(
+            executable: String,
+            arguments: [String],
+            environment: [String: String],
+            timeout: TimeInterval,
+            standardInput: Data?
+        ) throws -> ProcessResult {
             XCTAssertEqual(executable, "/usr/bin/security")
-            calls.append((arguments, timeout))
+            calls.append((arguments, timeout, standardInput.map { String(decoding: $0, as: UTF8.self) }))
             return result
         }
     }
