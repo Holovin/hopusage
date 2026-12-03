@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -29,13 +30,18 @@ final class LogFile: @unchecked Sendable {
     /// from the single source of truth rather than recomputing it.
     let fileURL: URL
     private let archiveURL: URL
+    private let lockURL: URL
     private let directory: URL
     private let maxBytes: Int
     private let fallbackLogger = Logger(subsystem: "OpenUsage", category: "logfile")
 
+    // The app and the `hopusage` CLI each own a `LogFile` on the same path. `lock` serializes this
+    // process's threads; `flock` on `lockFD` serializes the processes, so a rotation never lands in
+    // the middle of another writer's append. Writes use O_APPEND, so each lands at the real end of
+    // the file rather than at a per-process offset that would overwrite the other writer's lines.
     private let lock = NSLock()
-    private var handle: FileHandle?
-    private var size = 0
+    private var fd: Int32 = -1
+    private var lockFD: Int32 = -1
     private var disabled = false
     private var opened = false
 
@@ -51,6 +57,7 @@ final class LogFile: @unchecked Sendable {
         let ext = (fileName as NSString).pathExtension
         let archiveName = ext.isEmpty ? "\(base).1" : "\(base).1.\(ext)"
         self.archiveURL = directory.appendingPathComponent(archiveName)
+        self.lockURL = directory.appendingPathComponent(".\(fileName).lock")
     }
 
     static func defaultDirectory() -> URL {
@@ -91,22 +98,16 @@ final class LogFile: @unchecked Sendable {
                 return
             }
         }
-        guard handle != nil else { return }
+        guard fd >= 0 else { return }
 
         let data = Data("\(line)\n".utf8)
-        if size + data.count > maxBytes {
-            do {
-                try rotateLocked()
-            } catch {
-                failLocked("rotate failed: \(error.localizedDescription)")
-                return
-            }
-        }
-        // Re-fetch after a possible rotation, which swaps the handle out.
-        guard let liveHandle = handle else { return }
         do {
-            try liveHandle.write(contentsOf: data)
-            size += data.count
+            try withProcessLock {
+                // Another writer may have rotated: the path then names a new file, not ours.
+                if !pathIsOpenFile() { try reopenLocked() }
+                if try currentSize() + data.count > maxBytes { try rotateLocked() }
+                try writeAll(data)
+            }
         } catch {
             failLocked("write failed: \(error.localizedDescription)")
         }
@@ -114,41 +115,81 @@ final class LogFile: @unchecked Sendable {
 
     // MARK: - Locked internals (caller holds `lock`)
 
+    private struct POSIXFailure: LocalizedError {
+        let operation: String
+        let code: Int32
+        var errorDescription: String? { "\(operation): \(String(cString: strerror(code)))" }
+    }
+
     private func openLocked() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-        }
-        let handle = try FileHandle(forWritingTo: fileURL)
-        let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
-        self.handle = handle
-        self.size = (attributes?[.size] as? Int) ?? 0
-        // Launch-time trim: a leftover oversize file is rotated once before the first write.
-        if self.size > maxBytes {
-            try rotateLocked()
-        } else {
-            try handle.seekToEnd()
+        lockFD = Darwin.open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        guard lockFD >= 0 else { throw POSIXFailure(operation: "open lock", code: errno) }
+        try withProcessLock {
+            try reopenLocked()
+            // Launch-time trim: a leftover oversize file is rotated once before the first write.
+            if try currentSize() > maxBytes { try rotateLocked() }
         }
     }
 
+    private func withProcessLock(_ body: () throws -> Void) throws {
+        while flock(lockFD, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw POSIXFailure(operation: "lock", code: errno) }
+        }
+        defer { flock(lockFD, LOCK_UN) }
+        try body()
+    }
+
+    private func reopenLocked() throws {
+        if fd >= 0 { Darwin.close(fd) }
+        fd = Darwin.open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw POSIXFailure(operation: "open", code: errno) }
+    }
+
+    private func pathIsOpenFile() -> Bool {
+        var open = stat()
+        var onDisk = stat()
+        guard fstat(fd, &open) == 0, stat(fileURL.path, &onDisk) == 0 else { return false }
+        return open.st_dev == onDisk.st_dev && open.st_ino == onDisk.st_ino
+    }
+
+    private func currentSize() throws -> Int {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw POSIXFailure(operation: "stat", code: errno) }
+        return Int(info.st_size)
+    }
+
+    private func writeAll(_ data: Data) throws {
+        try data.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXFailure(operation: "write", code: errno)
+                }
+                offset += written
+            }
+        }
+    }
+
+    /// Caller holds the process lock, so no other writer appends between the rename and the reopen.
     private func rotateLocked() throws {
-        try handle?.close()
-        handle = nil
         if FileManager.default.fileExists(atPath: archiveURL.path) {
             try FileManager.default.removeItem(at: archiveURL)
         }
         if FileManager.default.fileExists(atPath: fileURL.path) {
             try FileManager.default.moveItem(at: fileURL, to: archiveURL)
         }
-        FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-        handle = try FileHandle(forWritingTo: fileURL)
-        size = 0
+        try reopenLocked()
     }
 
     private func failLocked(_ message: String) {
         fallbackLogger.error("File log sink disabled: \(message, privacy: .public)")
-        try? handle?.close()
-        handle = nil
+        if fd >= 0 { Darwin.close(fd) }
+        if lockFD >= 0 { Darwin.close(lockFD) }
+        fd = -1
+        lockFD = -1
         disabled = true
     }
 }

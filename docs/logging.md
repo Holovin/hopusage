@@ -66,7 +66,9 @@ original app's, and a test suite guards them.
 The log is capped at ~10 MB. When it fills up, the current file is rotated to `HopUsage.1.log` and a
 fresh `HopUsage.log` starts, so a long-running session can never fill your disk (at most ~20 MB across
 the live file and one archive). An oversize file left over from a previous session is rotated once at
-launch.
+launch. The app and the `hopusage` command write to the same file; every line is appended at the end of
+the file under a shared lock, so lines from the two never overwrite each other and a rotation by either
+one keeps the other's lines whole.
 
 > Note: the dev build and a released build both write to the same `HopUsage.log`. Running them at the
 > same time interleaves their lines — fine for normal use, worth knowing if you debug both at once.
