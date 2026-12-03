@@ -41,7 +41,10 @@ enum LocalUsageAPI {
             return Response(status: 204, body: nil)
         }
 
-        let segments = path.split(separator: "?", maxSplits: 1)[0]
+        // Only origin-form targets (`/path?query`) are served. Anything else — an empty target, a bare
+        // `?query`, `*`, an absolute URL — is a client error, never a reason to trap.
+        guard path.hasPrefix("/") else { return error(400, "bad_request") }
+        let segments = path.prefix { $0 != "?" }
             .split(separator: "/")
             .map(String.init)
 

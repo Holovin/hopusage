@@ -82,7 +82,7 @@ enum LocalLimitsAPI {
 
     private struct WireResource: Encodable {
         let kind: LimitResourceDescriptor.Kind
-        let unit: String
+        var unit: String
         var used: Double?
         var available: Double?
         var limit: Double?
@@ -118,6 +118,11 @@ enum LocalLimitsAPI {
                 guard let metric = values.first(where: { value in
                     value.kind == expectedKind && (expectedLabel == nil || value.label == expectedLabel)
                 }) else { return nil }
+                // A dollar amount billed in another currency (Claude Extra Usage in EUR) carries its
+                // own code; the descriptor's unit is only the USD fallback.
+                if metric.kind == .dollars, let currencyCode = metric.currencyCode {
+                    unit = currencyCode.lowercased()
+                }
                 if resource.kind == .balance {
                     available = metric.number
                 } else {

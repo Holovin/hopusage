@@ -146,6 +146,28 @@ final class LocalLimitsAPITests: XCTestCase {
         XCTAssertNil(resource["utilization"])
     }
 
+    /// The same Extra Usage amount the GUI shows in EUR must not be labeled USD over HTTP/CLI, with or
+    /// without a monthly cap.
+    func testExtraUsageUnitFollowsTheBilledCurrencyWithAndWithoutACap() throws {
+        let provider = Provider(id: "claude", displayName: "Claude", icon: .providerMark("claude"))
+        let extra = WidgetDescriptor.boundedDollars(
+            id: "claude.extra", provider: provider, title: "Extra Usage",
+            metricLabel: "Extra usage spent", limit: 100
+        ).exportingLimit("extraUsage", unit: "usd", source: .progressOrValue(kind: .dollars))
+        let cases: [(MetricLine, String)] = [
+            (.values(label: "Extra usage spent", values: [MetricValue(number: 12.5, kind: .dollars, currencyCode: "EUR")]), "eur"),
+            (.values(label: "Extra usage spent", values: [MetricValue(number: 12.5, kind: .dollars)]), "usd"),
+            (.progress(label: "Extra usage spent", used: 12.5, limit: 50, format: .dollars, currencyCode: "EUR"), "eur"),
+            (.progress(label: "Extra usage spent", used: 12.5, limit: 50, format: .dollars), "usd"),
+        ]
+        for (line, unit) in cases {
+            let snapshot = ProviderSnapshot(providerID: "claude", displayName: "Claude", lines: [line], refreshedAt: fetchedAt)
+            let resource = try limitResource("extraUsage", snapshot: snapshot, descriptors: [extra])
+            XCTAssertEqual(resource["unit"] as? String, unit, "\(line)")
+            XCTAssertEqual(resource["used"] as? Double, 12.5)
+        }
+    }
+
     @MainActor
     func testCopilotPremiumCreditsExportsPersonalCountAndPaidPercent() throws {
         let credits = CopilotProvider().widgetDescriptors.first { $0.id == "copilot.premium" }!
