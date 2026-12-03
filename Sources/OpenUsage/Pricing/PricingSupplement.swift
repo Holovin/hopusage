@@ -60,11 +60,16 @@ struct PricingSupplement: Sendable {
     func fastMultiplier(for model: String) -> Double? {
         if let exact = fastMultipliers[model] { return exact }
         let normalized = PricingCatalog.normalizedKey(model)
+        // Several bases can match one slug (`gpt-5` and `gpt-5.5` both fit `gpt-5.5-2026-04-23`).
+        // The longest base is the most specific; ties fall to the key so the pick never depends on
+        // dictionary order.
+        let bases = fastMultipliers.keys.sorted {
+            let (lhs, rhs) = (PricingCatalog.normalizedKey($0), PricingCatalog.normalizedKey($1))
+            return lhs.count != rhs.count ? lhs.count > rhs.count : $0 < $1
+        }
         for part in normalized.split(whereSeparator: { $0 == "/" || $0 == ":" }) {
-            for (base, multiplier) in fastMultipliers {
-                if Self.matchesModelSuffix(part: String(part), base: PricingCatalog.normalizedKey(base)) {
-                    return multiplier
-                }
+            for base in bases where Self.matchesModelSuffix(part: String(part), base: PricingCatalog.normalizedKey(base)) {
+                return fastMultipliers[base]
             }
         }
         return nil

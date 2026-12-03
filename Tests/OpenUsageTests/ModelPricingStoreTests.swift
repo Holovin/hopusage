@@ -193,6 +193,35 @@ final class ModelPricingStoreTests: XCTestCase {
         XCTAssertEqual(pricing.resolve(model: "fetched-model")?.inputPerMillion, 5, "304 keeps cached data")
     }
 
+    /// The ETag outlives the body it validates: a deleted or damaged cache file must not be
+    /// "revalidated" by a 304, or the app runs on bundled data until the feed changes upstream.
+    func testMissingOrDamagedCacheBodyIsRefetchedInFullDespiteItsETag() async throws {
+        let (store, _) = makeStore(handler: { Self.respond(to: $0) })
+        await store.refreshNow()
+        try FileManager.default.removeItem(at: tempDir.appendingPathComponent("litellm.json"))
+        try Data("{broken".utf8).write(to: tempDir.appendingPathComponent("supplement.json"))
+
+        let later = Date().addingTimeInterval(2 * 60 * 60)
+        let (aged, http) = makeStore(
+            handler: { request in
+                // A conforming server: 304 whenever the client presents the current ETag.
+                if request.headers["If-None-Match"] == "\"v1\"" {
+                    return HTTPResponse(statusCode: 304, headers: [:], body: Data())
+                }
+                return Self.respond(to: request)
+            },
+            now: { later }
+        )
+        await aged.refreshNow()
+
+        let conditional = http.requests.filter { $0.headers["If-None-Match"] != nil }.map(\.url.absoluteString)
+        XCTAssertEqual(conditional.count, 1, "only the intact models.dev cache revalidates: \(conditional)")
+        XCTAssertTrue(conditional.allSatisfy { $0.contains("models.dev") })
+        let pricing = await aged.current()
+        XCTAssertEqual(pricing.resolve(model: "fetched-model")?.inputPerMillion, 5, "LiteLLM body restored")
+        XCTAssertEqual(pricing.resolve(model: "auto")?.inputPerMillion, 9, "supplement body restored")
+    }
+
     func testFetchFailureKeepsServingCachedData() async throws {
         let (store, _) = makeStore(handler: { Self.respond(to: $0) })
         await store.refreshNow()

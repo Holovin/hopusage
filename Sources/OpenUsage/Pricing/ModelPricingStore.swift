@@ -214,8 +214,14 @@ actor ModelPricingStore {
         guard let url = sourceURLs[source] else { return false }
         var state = sourceStates[source] ?? SourceState()
         var request = HTTPRequest(method: "GET", url: url, timeout: 30)
+        // A 304 only vouches for the body this ETag came with. When that body is gone or unreadable,
+        // ask for the full feed instead, or the app stays on bundled data until the feed changes.
         if let etag = state.etag {
-            request.headers["If-None-Match"] = etag
+            if hasUsableCache(source) {
+                request.headers["If-None-Match"] = etag
+            } else {
+                AppLog.warn("pricing", "\(source.rawValue) cache missing or unreadable, refetching in full")
+            }
         }
         do {
             let response = try await http.send(request)
@@ -241,6 +247,14 @@ actor ModelPricingStore {
             sourceStates[source] = state
             AppLog.warn("pricing", "\(source.rawValue) refresh failed, keeping cached data: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    private func hasUsableCache(_ source: SourceID) -> Bool {
+        guard let data = readCache(source) else { return false }
+        switch source {
+        case .litellm, .modelsDev: return (try? PricingCatalogCodecs.catalogFromCompact(data)) != nil
+        case .supplement: return (try? PricingSupplement.decode(from: data)) != nil
         }
     }
 

@@ -10,7 +10,7 @@ Prices are layered from three sources; when the same model appears in more than 
 2. **LiteLLM** — the community-maintained `model_prices_and_context_window.json`, covering the vast majority of API-priced models.
 3. **models.dev** — a gap-filler for models LiteLLM misses (e.g. some brand-new or niche models).
 
-The app ships with bundled snapshots of all three, so pricing works offline and on first launch. At runtime each source is refetched about once an hour (with ETag revalidation) and cached in `~/Library/Application Support/HopUsage/pricing/`. A refresh never blocks a usage scan — scans always price against the freshest data already on hand.
+The app ships with bundled snapshots of all three, so pricing works offline and on first launch. At runtime each source is refetched about once an hour (with ETag revalidation) and cached in `~/Library/Application Support/HopUsage/pricing/`. If a cached file is missing or unreadable, its source is fetched in full instead of revalidated, so the cache is restored. A refresh never blocks a usage scan — scans always price against the freshest data already on hand.
 
 Because apps fetch the supplement straight from the `fork/v0.7-base` branch, a pricing correction pushed there reaches installed apps within about an hour — no app update needed.
 
@@ -18,7 +18,7 @@ Updating the app also works. The supplement carries an ISO-8601 `updated_at` tim
 
 ## How a model name resolves
 
-Log and CSV model names rarely match a catalog key exactly, so resolution tries, in order: supplement alias rules, exact key match, fast-variant handling (a `-fast` suffix resolves the base model and applies its fast multiplier), then fuzzy matching — provider prefixes (`anthropic/`, `xai/`, …), dated suffixes (`claude-sonnet-4` ↔ `claude-sonnet-4-20250514`), and separator differences (`grok-4-3` ↔ `grok-4.3`). Fast variants without an explicit price or model-specific multiplier stay unpriced instead of silently using the standard-speed rate.
+Log and CSV model names rarely match a catalog key exactly, so resolution tries, in order: supplement alias rules, exact key match, fast-variant handling (a `-fast` suffix resolves the base model and applies its fast multiplier; when several multiplier entries match a dated slug, the most specific one wins, so `gpt-5.5-…-fast` uses `gpt-5.5`'s rather than `gpt-5`'s), then fuzzy matching — provider prefixes (`anthropic/`, `xai/`, …), dated suffixes (`claude-sonnet-4` ↔ `claude-sonnet-4-20250514`), and separator differences (`grok-4-3` ↔ `grok-4.3`). Fast variants without an explicit price or model-specific multiplier stay unpriced instead of silently using the standard-speed rate.
 
 Requests routed by [Cursor Router](https://cursor.com/docs/cursor-router.md) are a special case: instead of a slug, Cursor's export names the model it picked in plain words, like `Opus 5 (Auto Balanced)`. Alias rules map those labels to the same rates as the model itself, so a routed request costs what it would have cost picked by hand. The label stays as written in the model breakdown, so you can still tell which requests the router handled. Antigravity does something similar with its default model choice: turns logged under a placeholder ID carry the served model as a label like `Gemini 3.1 Pro (High)`, which alias rules price at that model's rate. Unlike Cursor, Antigravity's breakdown groups those rows under the model family (`gemini-3.1-pro`), because its logs also split usage by effort level.
 
