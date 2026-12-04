@@ -4,6 +4,20 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.22-fork.0.8.1
+
+### Fork
+- Catch up with the original v0.8.1 with nothing to port: it only removes Antigravity, which HopUsage keeps
+- Date Antigravity usage by the generation's first listed step, so long conversations land on the right day
+- Keep tokens out of the process list when writing to the Keychain or local databases, and stop a stuck helper process from stalling a refresh
+- Harden the local HTTP server against malformed and slow requests, and report extra usage billed in another currency in that currency
+- Stop losing log lines when the app and the `hopusage` command write the log at the same time
+- Find Copilot CLI sessions when `~/.copilot` is a symlink
+- Price fast model variants by the longest matching base, and refetch a pricing source whose cache can't be read
+- Save a refreshed Cursor, Grok, or Codex token only if the same login is still stored, and drop a result whose account changed mid-refresh
+- Stop OpenAI API usage from double counting on broken paging, keep partial Cursor days from replacing complete ones, and count only days inside Last 30 Days
+- Drop a refresh started with an old API key or period after a settings change; Reset All Settings also resets the Codex fallback model
+
 ## v0.7.22-fork.0.8.1-beta.3
 
 ### Fork
