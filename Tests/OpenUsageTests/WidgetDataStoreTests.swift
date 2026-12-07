@@ -104,7 +104,7 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertEqual(data.displayedValue, 58)
         XCTAssertEqual(data.valueText, "58%")
         XCTAssertEqual(data.boundedHeadline, "58% left")
-        XCTAssertEqual(data.boundedSubtitle?.hasPrefix("Resets in "), true)
+        XCTAssertEqual(data.boundedSubtitle?.hasPrefix("in "), true)
     }
 
     func testSoftWarningSurfacesOnHeaderWhilePartialDataStillLoads() async {
@@ -183,8 +183,8 @@ final class WidgetDataStoreTests: XCTestCase {
 
     func testRemainingProgressWithoutResetUsesPeriodDurationLabel() {
         for (period, expected) in [
-            (ClaudeUsageMapper.sessionPeriodMs, "Resets in 5h"),
-            (ClaudeUsageMapper.weeklyPeriodMs, "Resets in 7d 0h")
+            (ClaudeUsageMapper.sessionPeriodMs, "in 5h"),
+            (ClaudeUsageMapper.weeklyPeriodMs, "in 7d 0h")
         ] {
             let data = WidgetData(
                 title: "Usage", icon: .providerMark("claude"), kind: .percent,
@@ -228,7 +228,7 @@ final class WidgetDataStoreTests: XCTestCase {
             countSuffix: "requests",
             periodDurationMs: CursorUsageMapper.billingPeriodMs
         )
-        XCTAssertEqual(requests.boundedSubtitle, "Resets in 30d 0h")
+        XCTAssertEqual(requests.boundedSubtitle, "in 30d 0h")
     }
 
     func testCreditsRenderDollarAndCountCombinedInvariantToMeterStyle() async {

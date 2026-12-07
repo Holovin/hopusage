@@ -16,21 +16,23 @@ final class ResetDisplayTests: XCTestCase {
         let calendar = utcCalendar()
         let now = calendar.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12))! // noon, stable
 
-        XCTAssertTrue(Formatters.resetAbsoluteLabel(at: now.addingTimeInterval(2 * 3600),
-                                                    now: now, calendar: calendar)!.hasPrefix("Resets today at "))
+        // Fork: an exact time has no "at".
+        let laterToday = now.addingTimeInterval(2 * 3600)
+        XCTAssertEqual(Formatters.resetAbsoluteLabel(at: laterToday, now: now, calendar: calendar),
+                       "today \(TimeFormatSetting.current.shortTime(laterToday))")
 
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: now)!.addingTimeInterval(3600)
         XCTAssertTrue(Formatters.resetAbsoluteLabel(at: tomorrow,
-                                                    now: now, calendar: calendar)!.hasPrefix("Resets tomorrow at "))
+                                                    now: now, calendar: calendar)!.hasPrefix("tomorrow "))
 
         let later = calendar.date(byAdding: .day, value: 5, to: now)!
         let label = Formatters.resetAbsoluteLabel(at: later, now: now, calendar: calendar)!
-        XCTAssertTrue(label.hasPrefix("Resets ") && label.contains(" at "))
-        XCTAssertFalse(label.hasPrefix("Resets today"))
-        XCTAssertFalse(label.hasPrefix("Resets tomorrow"))
+        XCTAssertTrue(label.hasSuffix(" \(TimeFormatSetting.current.shortTime(later))"))
+        XCTAssertFalse(label.hasPrefix("today"))
+        XCTAssertFalse(label.hasPrefix("tomorrow"))
 
         XCTAssertEqual(Formatters.resetAbsoluteLabel(at: now.addingTimeInterval(-1),
-                                                     now: now, calendar: calendar), "Resets soon")
+                                                     now: now, calendar: calendar), "soon")
     }
 
     func testAbsoluteLabelUsesWeekdayUnderSevenDays() throws {
@@ -40,7 +42,7 @@ final class ResetDisplayTests: XCTestCase {
 
         func assertDay(_ date: Date, _ day: String, line: UInt = #line) {
             XCTAssertEqual(Formatters.resetAbsoluteLabel(at: date, now: now, calendar: calendar),
-                           "Resets \(day) at \(TimeFormatSetting.current.shortTime(date))", line: line)
+                           "\(day) \(TimeFormatSetting.current.shortTime(date))", line: line)
         }
 
         let twoDays = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: now))
@@ -59,12 +61,12 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertTrue(data.hasResetLabel())
 
         data.resetDisplayMode = .relative
-        XCTAssertEqual(data.boundedTrailingText()?.hasPrefix("Resets in "), true)
-        XCTAssertEqual(data.resetTooltip()?.hasPrefix("Resets "), true)         // opposite = absolute
+        XCTAssertEqual(data.boundedTrailingText()?.hasPrefix("in "), true)
+        XCTAssertEqual(data.resetTooltip()?.contains(":"), true)         // opposite = absolute
 
         data.resetDisplayMode = .absolute
-        XCTAssertEqual(data.boundedTrailingText()?.hasPrefix("Resets "), true)
-        XCTAssertEqual(data.resetTooltip()?.hasPrefix("Resets in "), true)      // opposite = relative
+        XCTAssertEqual(data.boundedTrailingText()?.contains(":"), true)
+        XCTAssertEqual(data.resetTooltip()?.hasPrefix("in "), true)      // opposite = relative
     }
 
     func testFreshSessionWindowShowsNotStartedAndSuppressesPacing() {
@@ -125,7 +127,7 @@ final class ResetDisplayTests: XCTestCase {
 
         XCTAssertFalse(data.isFreshSessionWindow(now: now))
         XCTAssertTrue(data.hasResetLabel(now: now))
-        XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("Resets in"), true)
+        XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("in "), true)
 
         // A genuinely fresh session carries no reset date — that is this signal's "Not started" state.
         data.resetsAt = nil
@@ -142,7 +144,7 @@ final class ResetDisplayTests: XCTestCase {
         data.resetsAt = now.addingTimeInterval(period / 2)
 
         XCTAssertFalse(data.isFreshSessionWindow(now: now))
-        XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("Resets"), true)
+        XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("in "), true)
     }
 
     func testExpiryTooltipSingleCreditFollowsTimeSetting() {
@@ -160,7 +162,7 @@ final class ResetDisplayTests: XCTestCase {
 
         data.resetDisplayMode = .absolute
         XCTAssertEqual(data.expiryTooltip?.hasPrefix("Reset expires "), true)
-        XCTAssertEqual(data.expiryTooltip?.contains(" at "), true)        // wall-clock, not "in"
+        XCTAssertEqual(data.expiryTooltip?.contains(":"), true)        // wall-clock, not "in"
     }
 
     func testExpiryTooltipMultipleCreditsIsNumberedList() {
@@ -232,7 +234,7 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(entries.map(\.number), [1, 2])
         XCTAssertEqual(entries[0].severity, .critical)   // soonest sorts first
         XCTAssertEqual(entries[1].severity, .normal)
-        XCTAssertEqual(entries[1].time.contains(" at "), true) // exact wall-clock time leads
+        XCTAssertEqual(entries[1].time.contains(":"), true) // exact wall-clock time leads
         XCTAssertEqual(entries[1].countdown, "12d 18h")        // countdown trails
     }
 
@@ -291,7 +293,7 @@ final class ResetDisplayTests: XCTestCase {
                                                 mode: .relative, now: now), "Runs out in 2h 6m")
         XCTAssertTrue(Formatters.deadlineLabel("Runs out", at: now.addingTimeInterval(2 * 3600),
                                                mode: .absolute, now: now, calendar: calendar)!
-            .hasPrefix("Runs out today at "))
+            .hasPrefix("Runs out today "))
         // Imminent deadlines collapse to "soon" in both modes, same as the reset label.
         XCTAssertEqual(Formatters.deadlineLabel("Runs out", at: now.addingTimeInterval(60),
                                                 mode: .relative, now: now), "Runs out soon")
@@ -324,8 +326,8 @@ final class ResetDisplayTests: XCTestCase {
         // Wall-clock reading ~34m out: "Limit today at …", or "Limit tomorrow at …" when the test runs
         // near local midnight (`WidgetData` evaluates against the real clock, so the bucket can roll).
         let absolute = runningOutEta(data)
-        XCTAssertEqual(absolute?.hasPrefix("Limit today at ") == true
-                        || absolute?.hasPrefix("Limit tomorrow at ") == true, true)
+        XCTAssertEqual(absolute?.hasPrefix("Limit today ") == true
+                        || absolute?.hasPrefix("Limit tomorrow ") == true, true)
     }
 
     func testNoResetLabelWithoutResetDate() {

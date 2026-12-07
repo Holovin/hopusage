@@ -37,9 +37,9 @@ enum Formatters {
     }
 
     /// The one mode-aware deadline phrase, shared by every "<verb> + when" label (reset countdowns,
-    /// run-out projections): `.relative` → "<prefix> in 2d 6h", `.absolute` → "<prefix> today at
-    /// 5:30 PM" / "<prefix> tomorrow at 9:00 AM" / "<prefix> Wed at 9:00 PM" (under 7 days out) /
-    /// "<prefix> Feb 15 at 3:45 PM" (ported from the original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
+    /// run-out projections): `.relative` → "<prefix> in 2d 6h", `.absolute` → "<prefix> today
+    /// 5:30 PM" / "<prefix> tomorrow 9:00 AM" / "<prefix> Wed 9:00 PM" (under 7 days out) /
+    /// "<prefix> Feb 15 3:45 PM" (ported from the original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
     /// imminent deadline (≤5 min out relative, past-due absolute) collapses to "<prefix> soon".
     static func deadlineLabel(
         _ prefix: String,
@@ -58,8 +58,8 @@ enum Formatters {
 
     /// The verb-less "when" phrase shared by `deadlineLabel` (which prefixes a verb) and the
     /// reset-credit tooltip (which lists bare entries): `.relative` → "2d 6h" / `imminent`;
-    /// `.absolute` → "today at 5:30 PM" / "tomorrow at 9:00 AM" / "Wed at 9:00 PM" (under 7 days out) /
-    /// "Feb 15 at 3:45 PM" / `imminent` (past-due). `nil` only when the duration is non-finite.
+    /// `.absolute` → "today 5:30 PM" / "tomorrow 9:00 AM" / "Wed 9:00 PM" (under 7 days out) /
+    /// "Feb 15 3:45 PM" / `imminent` (past-due). `nil` only when the duration is non-finite.
     static func whenLabel(
         at date: Date,
         mode: ResetDisplayMode,
@@ -80,14 +80,14 @@ enum Formatters {
             ).day ?? 0
             // The wall-clock part honors the user's Auto/12h/24h time-format setting.
             let time = TimeFormatSetting.current.shortTime(date)
-            if dayDiff <= 0 { return "today at \(time)" }
-            if dayDiff == 1 { return "tomorrow at \(time)" }
+            if dayDiff <= 0 { return "today \(time)" }
+            if dayDiff == 1 { return "tomorrow \(time)" }
             // Under 7 days the weekday is unambiguous: today's own name can only mean a week from now,
             // because a deadline later today reads "today".
             if let weekOut = calendar.date(byAdding: .day, value: 7, to: now), date < weekOut {
-                return "\(weekdayLabel(date)) at \(time)"
+                return "\(weekdayLabel(date)) \(time)"
             }
-            return "\(monthDayLabel(date)) at \(time)"
+            return "\(monthDayLabel(date)) \(time)"
         }
     }
 
@@ -103,12 +103,27 @@ enum Formatters {
     /// useful countdown. Shared so `deadlineLabel` and any bare-`whenLabel` caller agree on the wording.
     static let imminent = "soon"
 
+    /// Fork: a reset label carries no "Resets" verb — "in 4d 17h", "soon".
     static func resetRelativeLabel(until resetsAt: Date, now: Date = Date()) -> String? {
-        deadlineLabel("Resets", at: resetsAt, mode: .relative, now: now)
+        bareResetLabel(at: resetsAt, mode: .relative, now: now)
     }
 
+    /// Fork: a reset label carries no "Resets" verb and no "at" — "today 15:50", "Wed 21:00", "soon".
     static func resetAbsoluteLabel(at resetsAt: Date, now: Date = Date(), calendar: Calendar = .current) -> String? {
-        deadlineLabel("Resets", at: resetsAt, mode: .absolute, now: now, calendar: calendar)
+        bareResetLabel(at: resetsAt, mode: .absolute, now: now, calendar: calendar)
+    }
+
+    /// The reset phrase without a verb. Fork: an exact time reads as written ("today 15:50",
+    /// "Wed 11:11", "soon"), a countdown too, lowercase ("in 4d 17h").
+    private static func bareResetLabel(
+        at date: Date,
+        mode: ResetDisplayMode,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard let when = whenLabel(at: date, mode: mode, now: now, calendar: calendar) else { return nil }
+        guard mode == .relative else { return when }
+        return when == imminent ? when : "in \(when)"
     }
 
     /// Compact "Xd Yh" / "Xh Ym" / "Xm" duration. At the day scale it always shows two units — the

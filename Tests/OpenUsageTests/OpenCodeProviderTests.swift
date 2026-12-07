@@ -173,7 +173,7 @@ final class OpenCodeProviderTests: XCTestCase {
         XCTAssertEqual(data.used, 0)
         XCTAssertEqual(data.resetsAt, activeReset)
         XCTAssertFalse(data.isFreshSessionWindow(now: fixedNow))
-        XCTAssertEqual(data.boundedTrailingText(now: fixedNow)?.hasPrefix("Resets in"), true)
+        XCTAssertEqual(data.boundedTrailingText(now: fixedNow)?.hasPrefix("in "), true)
     }
 
     func testUntouchedSessionRendersNotStartedThroughProviderAndStore() async throws {

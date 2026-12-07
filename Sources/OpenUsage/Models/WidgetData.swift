@@ -291,7 +291,7 @@ struct WidgetData: Hashable {
         // Any cycle-based metric (e.g. requests) shows its reset cadence when no exact reset date exists.
         if let periodDurationMs,
            let duration = Formatters.compactDuration(TimeInterval(periodDurationMs) / 1000) {
-            return "Resets in \(duration)"
+            return "in \(duration)" // Fork: no "Resets" verb, like the reset labels
         }
         switch kind {
         case .percent:
