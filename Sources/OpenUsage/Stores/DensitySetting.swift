@@ -46,8 +46,8 @@ enum DensitySetting: String, Hashable, Sendable, CaseIterable {
 
     // MARK: - Dimensions (all on the 4pt grid or its 2pt half-steps)
 
-    /// Vertical padding on a bounded (meter) row: 20pt bar-to-bar in Default, 10pt in Compact.
-    var barRowPadding: CGFloat { self == .compact ? 5 : 10 }
+    /// Vertical padding on a bounded (meter) row: 16pt bar-to-bar in Default (fork: 8, was 10), 10pt in Compact.
+    var barRowPadding: CGFloat { self == .compact ? 5 : 8 }
 
     /// Capsule meter height — a thin hairline like Claude Code's usage bars (a 10pt bar read as a
     /// chunky slab next to them). Default's bar is one step taller to match its airier rhythm.
