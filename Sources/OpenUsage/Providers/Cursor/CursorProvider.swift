@@ -4,7 +4,7 @@ import Foundation
 final class CursorProvider: ProviderRuntime {
     let provider = Provider(
         id: "cursor",
-        displayName: "Cursor",
+        displayName: "Grok Build",
         icon: .providerMark("cursor"),
         links: [
             .init(label: "Status", url: "https://status.cursor.com/"),
@@ -39,7 +39,7 @@ final class CursorProvider: ProviderRuntime {
         [
             .percent(id: "cursor.usage", provider: provider, title: "Total Usage", metricLabel: "Total usage")
                 .exportingLimit("totalUsage", unit: "percent"),
-            .percent(id: "cursor.auto", provider: provider, title: "Cursor Models")
+            .percent(id: "cursor.auto", provider: provider, title: "Build Models", metricLabel: "Cursor Models")
                 .exportingLimit("autoUsage", unit: "percent"),
             .percent(id: "cursor.api", provider: provider, title: "Other Models")
                 .exportingLimit("apiUsage", unit: "percent"),
@@ -56,7 +56,7 @@ final class CursorProvider: ProviderRuntime {
                 .exportingHistory(
                     scope: .accountWide,
                     estimatedCost: true,
-                    sourceNote: "From your Cursor usage history"
+                    sourceNote: "From your Grok Build usage history"
                 )
         ] + WidgetDescriptor.spendTiles(
             provider: provider,
@@ -155,7 +155,7 @@ final class CursorProvider: ProviderRuntime {
                 var mapped = try await requestBasedResult(
                     accessToken: currentToken,
                     planName: displayPlanName ?? routingPlanName,
-                    unavailableMessage: "Cursor request-based usage data unavailable. Try again later."
+                    unavailableMessage: "Grok Build request-based usage data unavailable. Try again later."
                 )
                 await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
                 let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
@@ -256,7 +256,7 @@ final class CursorProvider: ProviderRuntime {
 
     /// Shown beside the spend rows while a day in the window has no fully read version yet.
     static let incompleteSpendHistoryWarning =
-        "Some days of Cursor usage history couldn't be fully read yet, so spend totals may be low. HopUsage asks again on the next refresh."
+        "Some days of Grok Build usage history couldn't be fully read yet, so spend totals may be low. HopUsage asks again on the next refresh."
 
     /// Spend history is best-effort and never affects the live Cursor usage mapping.
     private func appendSpendLines(to lines: inout [MetricLine], accessToken: String) async -> SpendHistory? {

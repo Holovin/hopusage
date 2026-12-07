@@ -83,7 +83,7 @@ final class CursorSpendRangeTests: XCTestCase {
         }
         XCTAssertEqual(label, "Usage Trend")
         // Cursor's tokens come from its server usage history, so the note names that source, not local logs.
-        XCTAssertEqual(note, "From your Cursor usage history")
+        XCTAssertEqual(note, "From your Grok Build usage history")
         XCTAssertEqual(points.count, 30, "one bar per calendar day across the 30-day window")
         XCTAssertEqual(points.last?.value, 100, "today's tokens land on the last bar")
         XCTAssertEqual(points[28].value, 200, "yesterday's tokens land on the second-to-last bar")
@@ -150,7 +150,7 @@ final class CursorSpendRangeTests: XCTestCase {
                        [MetricValue(number: 3.01, kind: .dollars, estimated: true), MetricValue(number: 300, kind: .count, label: "tokens")])
         XCTAssertEqual(unknown(lines, "Today"), ["unpriced-cursor-model"])
         let breakdown = try XCTUnwrap(modelBreakdown(lines, "Today"))
-        XCTAssertEqual(breakdown.sourceNote, "From your Cursor usage history")
+        XCTAssertEqual(breakdown.sourceNote, "From your Grok Build usage history")
         XCTAssertEqual(breakdown.models.map(\.model), ["gpt-5.5", "composer-1"])
         XCTAssertEqual(breakdown.models.map(\.totalTokens), [200, 100])
         XCTAssertEqual(breakdown.models[0].costUSD, 2.01, "model cost rounds once at the displayed aggregate")

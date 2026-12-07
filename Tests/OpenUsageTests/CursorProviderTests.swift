@@ -352,6 +352,7 @@ final class CursorProviderTests: XCTestCase {
     }
 
     func testModelCategoryDescriptorsMatchDashboardAndKeepStableIdentifiers() throws {
+        XCTAssertEqual(CursorProvider().provider.displayName, "Grok Build")
         let descriptors = CursorProvider().widgetDescriptors
         XCTAssertEqual(Array(descriptors.prefix(4).map(\.id)), [
             "cursor.usage", "cursor.auto", "cursor.api", "cursor.grokBot"
@@ -365,7 +366,7 @@ final class CursorProviderTests: XCTestCase {
         XCTAssertEqual(grokBot.limitResources.map(\.key), ["grokBot"])
 
         let cursorModels = try XCTUnwrap(descriptors.first { $0.id == "cursor.auto" })
-        XCTAssertEqual(cursorModels.title, "Cursor Models")
+        XCTAssertEqual(cursorModels.title, "Build Models")
         XCTAssertEqual(cursorModels.metricLabel, "Cursor Models")
         XCTAssertEqual(cursorModels.limitResources.map(\.key), ["autoUsage"])
 

@@ -60,7 +60,7 @@ clashing — but it doesn't see OpenUsage's data:
 
 - macOS asks again for access to each provider's Keychain login.
 - Settings, layout, and pinned metrics start from HopUsage's defaults.
-- Saved history (such as Cursor's spend history and the log-scan cache) starts empty. To keep it, quit
+- Saved history (such as Grok Build's spend history and the log-scan cache) starts empty. To keep it, quit
   both apps and copy the contents of `~/Library/Application Support/OpenUsage` into
   `~/Library/Application Support/HopUsage`. This works best from OpenUsage 0.7.x.
 

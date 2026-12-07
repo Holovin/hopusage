@@ -9,7 +9,7 @@ struct WidgetData: Hashable {
     /// Days), whose dollars are imputed from token counts rather than billed.
     static let localEstimateNote = "Estimated locally, so it may be off"
     /// Hover note for Cursor spend tiles, whose spend comes from Cursor's usage-history export.
-    static let cursorUsageHistoryNote = "From your Cursor usage history."
+    static let cursorUsageHistoryNote = "From your Grok Build usage history."
     /// Headline shown on a placed tile with no real backing metric (em dash, U+2014).
     static let noDataHeadline = "—"
     /// Subtitle shown on a placed tile with no real backing metric. Copy is intentionally exact.

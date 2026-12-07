@@ -22,13 +22,13 @@ enum CursorAuthError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notLoggedIn:
-            return "Not logged in. Sign in via Cursor app or run `agent login`."
+            return "Not logged in. Sign in via the Grok Build app or run `agent login`."
         case .sessionExpired:
-            return "Session expired. Sign in via Cursor app or run `agent login`."
+            return "Session expired. Sign in via the Grok Build app or run `agent login`."
         case .tokenExpired:
-            return "Token expired. Sign in via Cursor app or run `agent login`."
+            return "Token expired. Sign in via the Grok Build app or run `agent login`."
         case .credentialsChanged:
-            return "Cursor login changed during refresh. Refresh again."
+            return "Grok Build login changed during refresh. Refresh again."
         }
     }
 }
