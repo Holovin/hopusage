@@ -37,7 +37,7 @@ time; it also reports unavailable iCloud, loading, write, and malformed-file sta
 |---|---|---|
 | Show Usage As | Used / Left | Whether bounded metrics read "48% used" or "52% left" — same toggle as clicking a headline. Used by default. |
 | Reset Times | Countdown / Exact time | "in 3h 25m" vs "today 6:38 PM" — same toggle as clicking a reset label. Exact time by default. |
-| Always Show Pacing | Off / On | On by default. Off shows pacing only when a metric is close to or over its limit. On surfaces it on every metric with a reset window: on-track rows gain their projection ("~33% left at reset") and an even-pace tick marking where steady use would put you right now. Metrics without a reset window have no pace to show, and a metric with nothing used yet stays plain until something has been spent. |
+| Always Show Pacing | Off / On | On by default. Off shows pacing only when a metric is close to or over its limit. On surfaces it on every metric with a reset window: on-track rows gain an even-pace tick marking where steady use would put you right now; their projection ("~33% left at reset") shows when you hover the bar. Metrics without a reset window have no pace to show, and a metric with nothing used yet stays plain until something has been spent. |
 
 ## Notifications
 

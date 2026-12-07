@@ -627,6 +627,14 @@ extension WidgetData {
         hasData && isBounded && valueTextOverride == nil
     }
 
+    /// Fork: hover tooltip for the bar — the used reading on the first line ("12% used"), then the
+    /// pace projection at reset when there is one ("~84% left at reset"). `nil` without data.
+    func meterTooltip(for state: MeterState) -> String? {
+        guard hasData, isBounded, valueTextOverride == nil else { return state.tooltip }
+        let usedLine = "\((valuePrefix ?? "") + format(used)) \(WidgetDisplayMode.used.label.lowercased())"
+        return [usedLine, state.tooltip].compactMap { $0 }.joined(separator: "\n")
+    }
+
     /// Hover tooltip for the bounded headline: the *opposite* meter style from what's shown
     /// (e.g. headline "95% left" → tooltip "5% used"), mirroring `resetTooltip`'s flip pattern.
     var meterStyleTooltip: String? {

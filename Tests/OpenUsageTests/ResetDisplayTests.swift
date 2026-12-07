@@ -136,6 +136,14 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(data.resetTooltip(now: now), WidgetData.freshSessionTooltip)
     }
 
+    /// Fork: the bar tooltip leads with the used reading, then the pace projection at reset.
+    func testMeterTooltipShowsUsedThenProjection() {
+        let data = WidgetData(title: "Session", icon: .providerMark("claude"), kind: .percent,
+                              used: 12, limit: 100, displayMode: .remaining)
+        XCTAssertEqual(data.meterTooltip(for: .healthy(projectedFraction: 0.16)), "12% used\n~84% left at reset")
+        XCTAssertEqual(data.meterTooltip(for: .level(.normal)), "12% used")
+    }
+
     func testNonSessionWindowNeverReadsNotStarted() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let period: TimeInterval = 7 * 24 * 3600
