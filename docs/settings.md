@@ -14,6 +14,8 @@ Settings lives inside the popover — there is no separate window. Open it from 
 
 ## iCloud Sync
 
+> **Fork note:** this section is hidden in the fork, where iCloud Sync is switched off.
+
 **Sync Across Macs** is off by default. Turning it on shares normalized HopUsage history through the
 app's private iCloud container and combines machine-local tokens and spend across Macs signed into the
 same iCloud account. Settings shows the five-minute write cadence and each Mac's relative **Updated**

@@ -1,7 +1,7 @@
 # iCloud Sync
 
 > **Fork note:** iCloud Sync is switched off in this fork (`ICloudUsageSyncStore.isAvailableInThisBuild`),
-> and its Settings switch is disabled. A saved "on" choice is turned off at launch before anything is read:
+> and its Settings section is hidden. A saved "on" choice is turned off at launch before anything is read:
 > the sync device ID isn't read from or created in the Keychain, and no iCloud file is read, written, or
 > deleted. The rest of this page describes the original behavior.
 

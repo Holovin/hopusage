@@ -54,7 +54,10 @@ struct SettingsScreen: View {
         // Same section rhythm as the dashboard and Customize (all read the density setting).
         VStack(alignment: .leading, spacing: density.sectionSpacing) {
             generalSection
-            ICloudSyncSettingsSection(sync: container.iCloudSync)
+            // Fork: iCloud Sync is switched off, so its section is hidden rather than shown disabled.
+            if ICloudUsageSyncStore.isAvailableInThisBuild {
+                ICloudSyncSettingsSection(sync: container.iCloudSync)
+            }
             appearanceSection
             usageDisplaySection
             notificationsSection
