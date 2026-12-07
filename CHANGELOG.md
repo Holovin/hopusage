@@ -4,6 +4,16 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.23-fork.0.8.2-beta.2
+
+### Fork
+- Show reset times without "Resets" or "at", lowercase: `today 15:50`, `Wed 11:11`, `in 4h 10m`; exact times elsewhere drop "at" too
+- Stop printing `~N% left at reset` next to on-track metrics; hover the bar for the used reading and the projection at reset
+- Remove the flame icon and the `Limit reached` label; a spent bar stays red and says it in its tooltip
+- Show `No data` in gray instead of white
+- Tighten the padding around metric bars
+- Hide the iCloud Sync section in Settings, since iCloud Sync is switched off in the fork
+
 ## v0.7.22-fork.0.8.2-beta.2
 
 ### Backported
