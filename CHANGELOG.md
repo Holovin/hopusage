@@ -4,6 +4,20 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.22-fork.0.8.2-beta.2
+
+### Backported
+- Show the Cursor provider as Grok Build, the app Cursor became, and title its included-models pool Build Models ([98d82435](https://github.com/robinebers/openusage/commit/98d82435))
+
+### Fork
+- Retry OpenAI API usage after a rate limit once OpenAI allows it, and keep the shown result through a single rate limit
+- Warn when some days of Grok Build usage history couldn't be fully read yet, so spend totals may be low
+- Include today in Usage Trend
+- Keep a card's Customize choices while the card is missing, such as after signing out
+- Never show a result under a different account, or a result fetched before a setting changed
+- Save a renewed Grok Build or Codex login only if the stored one is still the same, including long Keychain values
+- Harden the local HTTP server further, and treat an empty pricing catalog as missing
+
 ## v0.7.22-fork.0.8.1
 
 ### Fork
