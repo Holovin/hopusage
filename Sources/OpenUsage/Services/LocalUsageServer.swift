@@ -1,6 +1,29 @@
 import Foundation
 import Network
 
+/// The parts of a connection the server uses. `NWConnection` in the app; a fake in tests, so the
+/// slot accounting can be checked against a send that completes late.
+protocol LocalUsageConnection: AnyObject, Sendable {
+    func start(queue: DispatchQueue)
+    /// `failed` is true when the read ended with an error.
+    func receive(maximumLength: Int, completion: @escaping @Sendable (_ data: Data?, _ isComplete: Bool, _ failed: Bool) -> Void)
+    /// `completion` runs once the data is handed to the network, or the send failed or was cancelled.
+    func send(_ data: Data, completion: @escaping @Sendable () -> Void)
+    func cancel()
+}
+
+extension NWConnection: LocalUsageConnection {
+    func receive(maximumLength: Int, completion: @escaping @Sendable (Data?, Bool, Bool) -> Void) {
+        receive(minimumIncompleteLength: 1, maximumLength: maximumLength) { data, _, isComplete, error in
+            completion(data, isComplete, error != nil)
+        }
+    }
+
+    func send(_ data: Data, completion: @escaping @Sendable () -> Void) {
+        send(content: data, completion: .contentProcessed { _ in completion() })
+    }
+}
+
 /// Loopback-only HTTP/1.1 listener for the read-only usage API on `127.0.0.1:6736`. Starts with
 /// the app; when the port is already taken the feature is silently disabled for the session
 /// (matching the original app). At most 16 requests are served concurrently — beyond that a
@@ -17,7 +40,13 @@ final class LocalUsageServer {
     private let state: @MainActor () -> LocalUsageAPI.State
     private let queue = DispatchQueue(label: "openusage.local-api")
     private var listener: NWListener?
-    private var slots = LocalUsageConnectionSlots(capacity: LocalUsageServer.maxConcurrentConnections)
+    private(set) var slots = LocalUsageConnectionSlots(capacity: LocalUsageServer.maxConcurrentConnections)
+    /// Slots whose response is being sent. They stay held until the send completes, fails or is
+    /// cancelled, so a client that reads slowly can't free its slot early (re-review #8).
+    private var responding: Set<LocalUsageConnectionSlots.Slot> = []
+    /// A client that stops reading would keep a sending slot forever; past this the connection is
+    /// cancelled, which completes the send.
+    static let sendTimeout: TimeInterval = 5
 
     init(state: @escaping @MainActor () -> LocalUsageAPI.State) {
         self.state = state
@@ -44,7 +73,7 @@ final class LocalUsageServer {
                 AppLog.info(.localAPI, "disabled: \(error.localizedDescription)")
             }
         }
-        listener.newConnectionHandler = { connection in
+        listener.newConnectionHandler = { (connection: NWConnection) in
             Task { @MainActor [weak self] in
                 self?.accept(connection)
             }
@@ -53,16 +82,17 @@ final class LocalUsageServer {
         self.listener = listener
     }
 
-    private func accept(_ connection: NWConnection) {
+    /// Internal for tests, which pass a fake connection.
+    func accept(_ connection: any LocalUsageConnection) {
         connection.start(queue: queue)
         guard let slot = slots.acquire() else {
-            Self.send(LocalUsageAPI.busy, over: connection)
+            Self.send(LocalUsageAPI.busy, over: connection) {}
             return
         }
         receiveHead(connection, slot: slot, buffered: Data())
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.headTimeout))
-            guard let self, self.slots.isHeld(slot) else { return }
+            guard let self, self.slots.isHeld(slot), !self.responding.contains(slot) else { return }
             AppLog.debug(.localAPI, "request head not received within \(Int(Self.headTimeout))s; closing")
             self.finish(connection, slot: slot, with: nil)
         }
@@ -70,15 +100,15 @@ final class LocalUsageServer {
 
     /// Reads until the end of the request head (`\r\n\r\n`). GET/OPTIONS bodies are irrelevant,
     /// so the head is all the router needs.
-    private func receiveHead(_ connection: NWConnection, slot: LocalUsageConnectionSlots.Slot, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.headLimit) { data, _, isComplete, error in
+    private func receiveHead(_ connection: any LocalUsageConnection, slot: LocalUsageConnectionSlots.Slot, buffered: Data) {
+        connection.receive(maximumLength: Self.headLimit) { data, isComplete, failed in
             Task { @MainActor [weak self] in
                 guard let self else {
                     connection.cancel()
                     return
                 }
                 // Timed out (or already answered) while this read was pending: the slot is gone.
-                guard self.slots.isHeld(slot) else { return }
+                guard self.slots.isHeld(slot), !self.responding.contains(slot) else { return }
                 var buffered = buffered
                 if let data {
                     buffered.append(data)
@@ -86,7 +116,7 @@ final class LocalUsageServer {
                 if let headEnd = buffered.range(of: Data("\r\n\r\n".utf8)) {
                     let head = String(data: buffered[..<headEnd.lowerBound], encoding: .utf8) ?? ""
                     self.finish(connection, slot: slot, with: self.route(head: head))
-                } else if error != nil || isComplete || buffered.count >= Self.headLimit {
+                } else if failed || isComplete || buffered.count >= Self.headLimit {
                     self.finish(connection, slot: slot, with: nil)
                 } else {
                     self.receiveHead(connection, slot: slot, buffered: buffered)
@@ -117,17 +147,37 @@ final class LocalUsageServer {
         return (method, path)
     }
 
-    private func finish(_ connection: NWConnection, slot: LocalUsageConnectionSlots.Slot, with response: LocalUsageAPI.Response?) {
+    private func finish(_ connection: any LocalUsageConnection, slot: LocalUsageConnectionSlots.Slot, with response: LocalUsageAPI.Response?) {
         // The head timeout and the read completion can both try to finish; only the first one counts.
-        guard slots.release(slot) else { return }
-        if let response {
-            Self.send(response, over: connection)
-        } else {
+        guard slots.isHeld(slot), responding.insert(slot).inserted else { return }
+        guard let response else {
             connection.cancel()
+            release(slot)
+            return
+        }
+        Self.send(response, over: connection) {
+            Task { @MainActor [weak self] in self?.release(slot) }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.sendTimeout))
+            guard let self, self.slots.isHeld(slot) else { return }
+            AppLog.debug(.localAPI, "response not taken within \(Int(Self.sendTimeout))s; closing")
+            connection.cancel()
+            self.release(slot)
         }
     }
 
-    private nonisolated static func send(_ response: LocalUsageAPI.Response, over connection: NWConnection) {
+    private func release(_ slot: LocalUsageConnectionSlots.Slot) {
+        guard slots.release(slot) else { return }
+        responding.remove(slot)
+    }
+
+    /// Sends the response and closes the connection; `sent` runs once the send has completed,
+    /// failed or been cancelled.
+    private nonisolated static func send(
+        _ response: LocalUsageAPI.Response, over connection: any LocalUsageConnection,
+        sent: @escaping @Sendable () -> Void
+    ) {
         let reason: String = switch response.status {
         case 200: "OK"
         case 204: "No Content"
@@ -144,14 +194,10 @@ final class LocalUsageServer {
         if let body = response.body {
             head += "Content-Type: application/json\r\n"
             head += "Content-Length: \(body.count)\r\n\r\n"
-            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            connection.send(Data(head.utf8) + body) { connection.cancel(); sent() }
         } else {
             head += "Content-Length: 0\r\n\r\n"
-            connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            connection.send(Data(head.utf8)) { connection.cancel(); sent() }
         }
     }
 }

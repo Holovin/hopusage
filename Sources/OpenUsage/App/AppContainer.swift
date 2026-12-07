@@ -95,7 +95,10 @@ final class AppContainer {
             orderedDescriptors: { [layout] in layout.visiblePlaced.compactMap { layout.descriptor(for: $0) } },
             notificationSettings: { notificationSettings },
             providerIdentityKeys: accountAssembly.identityKeysByCard,
-            currentIdentityKey: ProviderOwnerResolver.live(identityKeysByCard: accountAssembly.identityKeysByCard)
+            currentIdentityKey: ProviderOwnerResolver.live(
+                identityKeysByCard: accountAssembly.identityKeysByCard,
+                followsDefaultHome: accountAssembly.cardsFollowingDefaultHome
+            )
         )
         let iCloudSync = ICloudUsageSyncStore.forApp(dataStore: dataStore)
         // Re-enabling a provider should fetch it promptly, so clear any leftover failure backoff before

@@ -92,9 +92,40 @@ struct OpenAIAPIUsageClient: Sendable {
         }
         if response.statusCode == 401 || response.statusCode == 403 { throw OpenAIAPIAuthError.invalidKey }
         guard (200..<300).contains(response.statusCode) else {
+            let failure = Self.failureDetails(response)
+            // OpenAI's error message can name the organization, so only its code and type are logged.
+            AppLog.warn(LogTag.plugin("openai-api"), "OpenAI \(path) answered HTTP \(response.statusCode)"
+                + " (code \(failure.code ?? "none"), type \(failure.type ?? "none")"
+                + ", Retry-After \(response.header("retry-after") ?? "none"))")
+            if response.statusCode == 429 {
+                // A rate limit (`rate_limit_exceeded`) and an exhausted quota (`insufficient_quota`)
+                // both arrive as 429; the code tells them apart.
+                throw OpenAIAPIUsageError.rateLimited(code: failure.code, retryAfter: failure.retryAfter)
+            }
             throw OpenAIAPIUsageError.requestFailed(response.statusCode)
         }
         return response.body
+    }
+
+    /// The `error.code` / `error.type` of an OpenAI error body, and `Retry-After` in seconds (given as
+    /// seconds or as an HTTP date).
+    static func failureDetails(_ response: HTTPResponse, now: Date = Date()) -> (code: String?, type: String?, retryAfter: TimeInterval?) {
+        let error = ProviderParse.jsonObject(response.body)?["error"] as? [String: Any]
+        let code = (error?["code"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let type = (error?["type"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        var retryAfter: TimeInterval?
+        if let raw = response.header("retry-after")?.trimmingCharacters(in: .whitespaces) {
+            if let seconds = TimeInterval(raw), seconds.isFinite, seconds >= 0 {
+                retryAfter = seconds
+            } else {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(identifier: "GMT")
+                formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                retryAfter = formatter.date(from: raw).map { max(0, $0.timeIntervalSince(now)) }
+            }
+        }
+        return (code, type, retryAfter)
     }
 }
 
@@ -102,6 +133,8 @@ enum OpenAIAPIUsageError: Error, LocalizedError, Equatable {
     case connectionFailed
     case invalidResponse
     case requestFailed(Int)
+    /// HTTP 429. `code` is OpenAI's error code (`rate_limit_exceeded`, `insufficient_quota`, …).
+    case rateLimited(code: String?, retryAfter: TimeInterval?)
     case incompleteResults
 
     var errorDescription: String? {
@@ -112,6 +145,8 @@ enum OpenAIAPIUsageError: Error, LocalizedError, Equatable {
             return "OpenAI usage data unavailable. Try again later."
         case .requestFailed(let status):
             return "OpenAI request failed (HTTP \(status))."
+        case .rateLimited(let code, _):
+            return code.map { "OpenAI request failed (HTTP 429, \($0))." } ?? "OpenAI request failed (HTTP 429)."
         case .incompleteResults:
             return "OpenAI returned incomplete usage data. Try again later."
         }

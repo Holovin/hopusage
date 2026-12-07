@@ -109,6 +109,8 @@ final class LayoutStore {
     private let defaultExpandedMetricIDs: [String]
     var defaultExpandedOnEnableIDs: Set<String>
     let isProviderEnabled: @MainActor (String) -> Bool
+    /// Saved settings of cards missing on this launch, written back with every save (re-review #22).
+    private var dormant: DormantLayout
 
     init(
         registry: WidgetRegistry,
@@ -146,6 +148,7 @@ final class LayoutStore {
         expandedProviderIDs = initial.expandedProviderIDs
         defaultExpandedOnEnableIDs = initial.defaultExpandedOnEnableIDs
         menuBarStyle = initial.menuBarStyle
+        dormant = initial.dormant
 
         if initial.shouldPersistExpandOnEnable { persistExpandOnEnable() }
         if initial.shouldPersistExpanded { persistExpanded() }
@@ -343,11 +346,11 @@ final class LayoutStore {
     }
 
     func persistPins() {
-        persistence.savePins(pinnedMetricIDs)
+        persistence.savePins(pinnedMetricIDs.union(dormant.pinnedMetricIDs))
     }
 
     func persistExpanded() {
-        persistence.saveExpandedMetrics(expandedMetricIDs)
+        persistence.saveExpandedMetrics(expandedMetricIDs.union(dormant.expandedMetricIDs))
     }
 
     func persistExpandOnEnable() {
@@ -380,6 +383,8 @@ final class LayoutStore {
         // Reset is its own deliberate action, not an undoable layout edit; the recorded snapshots
         // describe the pre-reset layout, so the undo stack is dropped wholesale here.
         undoHistory.clear()
+        // Reset All covers missing cards too: their saved settings return to defaults with the rest.
+        dormant = DormantLayout()
         placed = defaultMetricIDs
             .filter { registry.descriptor(id: $0) != nil }
             .map { PlacedWidget(descriptorID: $0) }
@@ -452,7 +457,7 @@ final class LayoutStore {
     }
 
     func persist() {
-        persistence.savePlaced(placed)
+        persistence.savePlaced(placed + dormant.placed)
     }
 
     func persistProviderOrder() {
@@ -460,7 +465,7 @@ final class LayoutStore {
     }
 
     func persistMetricOrder() {
-        persistence.saveMetricOrder(metricOrderByProvider)
+        persistence.saveMetricOrder(metricOrderByProvider.merging(dormant.metricOrderByProvider) { current, _ in current })
     }
 
     private func persistSeededDefaults(_ ids: Set<String>) {

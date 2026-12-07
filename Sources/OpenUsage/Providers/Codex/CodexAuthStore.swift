@@ -179,16 +179,17 @@ struct CodexAuthStore: Sendable {
     func save(_ state: CodexAuthState, replacing onDisk: CodexAuthState? = nil) throws {
         guard !state.readOnly else { throw CodexAuthError.tokenConflict }
 
-        let current: String?
-        switch state.source {
-        case .file(let path):
-            if let onDisk, loadAuth(at: path) != onDisk { throw CodexAuthError.tokenConflict }
-            current = files.exists(path) ? try files.readText(path) : nil
-        case .keychain(let account):
-            if let onDisk, loadKeychainAuth(account: account) != onDisk { throw CodexAuthError.tokenConflict }
-            current = try keychain.readGenericPassword(service: Self.keychainService, account: account)
-        case .pi:
-            throw CodexAuthError.tokenConflict
+        // One read is both checked and rewritten: checking one read and editing another would let a
+        // switch between them put this login's tokens into the next login's document.
+        let current = try readStoredText(state.source)
+        if let onDisk {
+            // Judged exactly as `loadAuth(at:)` / `loadKeychainAuth(account:)` judge a source, so a
+            // read-only or scoped view compares like for like.
+            guard let current, let parsed = Self.parseAuth(current), Self.hasTokenLikeAuth(parsed),
+                  scoped(CodexAuthState(auth: parsed, source: state.source)) == onDisk
+            else {
+                throw CodexAuthError.tokenConflict
+            }
         }
 
         var document: [String: Any]
@@ -215,11 +216,25 @@ struct CodexAuthStore: Sendable {
         let data = try JSONSerialization.data(withJSONObject: document, options: options)
         guard let text = String(data: data, encoding: .utf8) else { throw CodexAuthError.invalidAuthPayload }
 
+        // Neither a file nor a Keychain item offers compare-and-swap. Re-reading right before the
+        // write narrows the window to the write itself: a change since the check is never overwritten.
+        guard try readStoredText(state.source) == current else { throw CodexAuthError.tokenConflict }
         switch state.source {
         case .file(let path):
             try files.writeText(path, text)
         case .keychain(let account):
             try keychain.writeGenericPassword(service: Self.keychainService, account: account, value: text)
+        case .pi:
+            throw CodexAuthError.tokenConflict
+        }
+    }
+
+    private func readStoredText(_ source: CodexAuthState.Source) throws -> String? {
+        switch source {
+        case .file(let path):
+            return files.exists(path) ? try files.readText(path) : nil
+        case .keychain(let account):
+            return try keychain.readGenericPassword(service: Self.keychainService, account: account)
         case .pi:
             throw CodexAuthError.tokenConflict
         }

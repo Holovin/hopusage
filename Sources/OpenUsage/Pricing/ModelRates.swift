@@ -63,8 +63,12 @@ struct TokenBreakdown: Codable, Sendable, Equatable {
 
     /// Input that determines whether the request crosses the long-context threshold. Output does not
     /// select the tier, but it is billed at the selected tier once the prompt crosses the threshold.
-    var promptTokens: Int { input + cacheWrite5m + cacheWrite1h + cacheRead }
-    var totalTokens: Int { input + cacheWrite5m + cacheWrite1h + cacheRead + output }
+    /// Each field comes from a log or an API and is in range on its own; their sum clamps at `Int.max`
+    /// instead of trapping.
+    var promptTokens: Int {
+        input.addingSaturated(cacheWrite5m).addingSaturated(cacheWrite1h).addingSaturated(cacheRead)
+    }
+    var totalTokens: Int { promptTokens.addingSaturated(output) }
 }
 
 extension ModelRates {

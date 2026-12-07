@@ -334,3 +334,57 @@ final class SpendTileWindowTests: XCTestCase {
         XCTAssertEqual(points.reduce(0) { $0 + $1.value }, 1_000)
     }
 }
+
+/// Re-review of item 12: history that only has days before the window must not draw a chart of zero bars.
+final class UsageTrendStaleHistoryTests: XCTestCase {
+    func testOnlyDaysBeforeTheWindowLeaveNoChart() {
+        let now = Date()
+        let stale = DailyUsageAccumulator.dayKey(from: now.addingTimeInterval(-40 * 86_400))
+        var lines: [MetricLine] = []
+
+        SpendTileMapper.appendUsageTrend(
+            DailyUsageSeries(daily: [DailyUsageEntry(date: stale, totalTokens: 5_000, costUSD: 1)]),
+            to: &lines, now: now, note: "note"
+        )
+
+        XCTAssertTrue(lines.isEmpty, "a window with no usage shows No data, not 30 empty bars")
+    }
+}
+
+/// Owner decision on the 30/31 window: "Last 30 Days" and Usage Trend cover exactly 30 calendar days,
+/// today included. The day 30 days back is already outside.
+final class UsageHistoryWindowLengthTests: XCTestCase {
+    private func key(_ daysBack: Int, from now: Date) -> String {
+        DailyUsageAccumulator.dayKey(from: Calendar.current.date(byAdding: .day, value: -daysBack, to: now)!)
+    }
+
+    func testWindowIsThirtyDaysIncludingToday() {
+        let now = Date()
+        let window = UsageHistoryWindow.dayKeys(through: now)
+        XCTAssertEqual(window.count, 30)
+        XCTAssertTrue(window.contains(key(0, from: now)))
+        XCTAssertTrue(window.contains(key(29, from: now)))
+        XCTAssertFalse(window.contains(key(30, from: now)))
+    }
+
+    func testLast30DaysAndTrendLeaveOutTheDayThirtyDaysBack() {
+        let now = Date()
+        let series = DailyUsageSeries(daily: [
+            DailyUsageEntry(date: key(29, from: now), totalTokens: 100, costUSD: 1),
+            DailyUsageEntry(date: key(30, from: now), totalTokens: 5_000, costUSD: 50),
+        ])
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendTokenUsage(series, to: &lines, now: now)
+        SpendTileMapper.appendUsageTrend(series, to: &lines, now: now, note: "note")
+
+        guard case .values(_, let values, _, _, _, _)? = lines.first(where: { $0.label == "Last 30 Days" }) else {
+            return XCTFail("expected Last 30 Days")
+        }
+        XCTAssertEqual(values.first { $0.kind == .count }?.number, 100)
+        guard case .chart(_, let points, _)? = lines.first(where: { $0.label == "Usage Trend" }) else {
+            return XCTFail("expected Usage Trend")
+        }
+        XCTAssertEqual(points.count, 30)
+        XCTAssertEqual(points.reduce(0) { $0 + $1.value }, 100)
+    }
+}

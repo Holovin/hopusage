@@ -88,7 +88,7 @@ enum UsageHistoryAggregator {
                     fallbackModelsByDay[day.date, default: []].formUnion(fallbackModels)
                 }
                 var value = days[day.date] ?? (0, nil, false)
-                value.tokens += day.totalTokens
+                value.tokens = value.tokens.addingSaturated(day.totalTokens)
                 if let cost = day.costUSD {
                     value.cost = (value.cost ?? 0) + cost
                     value.sawCost = true
@@ -138,7 +138,7 @@ enum UsageHistoryAggregator {
 
         mutating func add(_ model: ModelUsageEntry) {
             if displayName.isEmpty { displayName = model.model }
-            tokens += model.totalTokens
+            tokens = tokens.addingSaturated(model.totalTokens)
             if let value = model.costUSD {
                 cost = (cost ?? 0) + value
                 sawCost = true
@@ -168,7 +168,7 @@ enum UsageHistoryAggregator {
         var sawCost = false
 
         mutating func add(_ variant: ModelUsageVariant) {
-            tokens += variant.totalTokens
+            tokens = tokens.addingSaturated(variant.totalTokens)
             if let value = variant.costUSD {
                 cost = (cost ?? 0) + value
                 sawCost = true

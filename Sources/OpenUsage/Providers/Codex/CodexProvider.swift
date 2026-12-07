@@ -12,7 +12,7 @@ final class CodexProvider: ProviderRuntime {
     let provider: Provider
     let historyScope: CodexHistoryScope
 
-    private let localHistory = CodexHistoryRefresh<CodexLocalHistory>()
+    private let localHistory = CodexHistoryRefresh<CodexLocalHistory, String?>()
     let localHistoryWait: Duration
 
     let authStore: CodexAuthStore
@@ -189,13 +189,15 @@ final class CodexProvider: ProviderRuntime {
         var mapped = initial
         // pi logs name a provider family, not an account card.
         let piCardID = ProviderAccountID.family(of: provider.id)
-        let history = await localHistory.value(wait: localHistoryWait) {
-            [pricing, fallbackModel, historyScope, authStore, logUsageScanner, piUsageScanner,
+        // The scan prices with the Fallback Model chosen now; a scan for an earlier choice is dropped.
+        let selectedFallbackModel = fallbackModel()
+        let history = await localHistory.value(wait: localHistoryWait, key: selectedFallbackModel) {
+            [pricing, historyScope, authStore, logUsageScanner, piUsageScanner,
              openCodeUsageScanner, now] in
             let claims = await Self.historyClaims(scope: historyScope, authStore: authStore,
                                                   logUsageScanner: logUsageScanner)
             return await Self.scanLocalHistory(
-                claims: claims, claimsPiUsage: historyScope.claimsPiUsage, piCardID: piCardID, pricing: pricing, fallbackModel: fallbackModel, logUsageScanner: logUsageScanner,
+                claims: claims, claimsPiUsage: historyScope.claimsPiUsage, piCardID: piCardID, pricing: pricing, fallbackModel: selectedFallbackModel, logUsageScanner: logUsageScanner,
                 piUsageScanner: piUsageScanner, openCodeUsageScanner: openCodeUsageScanner, now: now
             )
         }
@@ -251,7 +253,7 @@ final class CodexProvider: ProviderRuntime {
         claimsPiUsage: Bool,
         piCardID: String,
         pricing: @Sendable () async -> ModelPricing,
-        fallbackModel: @MainActor () -> String?,
+        fallbackModel selectedFallbackModel: String?,
         logUsageScanner: CodexLogUsageScanner,
         piUsageScanner: PiUsageScanner,
         openCodeUsageScanner: OpenCodeCodexUsageScanner,
@@ -260,7 +262,6 @@ final class CodexProvider: ProviderRuntime {
         let pricing = await pricing()
         // Three independent local sources: reading rollout files, pi's JSONL, and OpenCode's SQLite
         // concurrently keeps the slowest one — not their sum — on the background scan's path.
-        let selectedFallbackModel = fallbackModel()
         async let native = logUsageScanner.scan(
             homes: claims.logHomes, now: now(), pricing: pricing, fallbackModel: selectedFallbackModel
         )

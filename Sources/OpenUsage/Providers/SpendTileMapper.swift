@@ -59,7 +59,7 @@ enum SpendTileMapper {
         // reuses the last good series), so the period only counts days in the current window.
         let window = UsageHistoryWindow.dayKeys(through: now)
         let windowDaily = usage.daily.filter { dayKey(fromUsageDate: $0.date).map(window.contains) ?? false }
-        let totalTokens = windowDaily.reduce(0) { $0 + $1.totalTokens }
+        let totalTokens = windowDaily.reduce(0) { $0.addingSaturated($1.totalTokens) }
         let costSamples = windowDaily.compactMap(\.costUSD)
         let totalCost = costSamples.isEmpty ? nil : costSamples.reduce(0, +)
         if totalTokens > 0 || (totalCost ?? 0) > 0 {
@@ -96,7 +96,7 @@ enum SpendTileMapper {
         modelUsage: ModelUsageSeries? = nil,
         modelSourceNote: String? = nil
     ) {
-        let totalTokens = usage.daily.reduce(0) { $0 + $1.totalTokens }
+        let totalTokens = usage.daily.reduce(0) { $0.addingSaturated($1.totalTokens) }
         let costSamples = usage.daily.compactMap(\.costUSD)
         let totalCost = costSamples.isEmpty ? nil : costSamples.reduce(0, +)
         guard totalTokens > 0 || (totalCost ?? 0) > 0 else { return }
@@ -128,7 +128,7 @@ enum SpendTileMapper {
         lines.append(.chart(label: "Usage Trend", points: points, note: sourceNote))
     }
 
-    /// Per-day token points across the queried window (today + the previous 30 days), oldest first.
+    /// Per-day token points across the queried window (today + the previous 29 days), oldest first.
     /// Tokens are summed per calendar day, so two source rows that normalize to the same date (mixed
     /// formats) become one bar carrying their total rather than two bars splitting it. Idle days are
     /// zero-filled, not dropped, so the sparkline stays calendar-true: a gap shows as a short bar in
@@ -142,12 +142,15 @@ enum SpendTileMapper {
             guard tokens.isFinite, tokens >= 0, let key = dayKey(fromUsageDate: day.date) else { continue }
             tokensByDay[key, default: 0] += tokens
         }
-        guard tokensByDay.values.contains(where: { $0 > 0 }) else { return [] }
-
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
-        return (0...UsageHistoryWindow.previousDays).reversed().compactMap { offset -> MetricChartPoint? in
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+        let windowDays = (0...UsageHistoryWindow.previousDays).reversed().compactMap {
+            calendar.date(byAdding: .day, value: -$0, to: today)
+        }
+        // Only usage inside the window counts: stale days alone leave "No data", not empty bars.
+        guard windowDays.contains(where: { (tokensByDay[dayKey(from: $0)] ?? 0) > 0 }) else { return [] }
+
+        return windowDays.map { day -> MetricChartPoint in
             let key = dayKey(from: day)
             let tokens = tokensByDay[key] ?? 0
             return MetricChartPoint(
@@ -237,7 +240,7 @@ enum SpendTileMapper {
 
         mutating func note(_ spelling: String, weight: Int) {
             // Zero-token entries (cost-only lines) still get a say.
-            tokensBySpelling[spelling, default: 0] += max(weight, 1)
+            tokensBySpelling[spelling, default: 0] = tokensBySpelling[spelling, default: 0].addingSaturated(max(weight, 1))
         }
 
         var best: String? {
@@ -274,7 +277,7 @@ enum SpendTileMapper {
         /// its tooltip lists models, not their raw effort slugs. The Other row's own name is fixed, so
         /// folded spellings only vote inside the variant lines.
         mutating func fold(_ entry: ModelUsageEntry) {
-            tokens += entry.totalTokens
+            tokens = tokens.addingSaturated(entry.totalTokens)
             if let cost = entry.costUSD {
                 costUSD = (costUSD ?? 0) + cost
             }
@@ -282,7 +285,7 @@ enum SpendTileMapper {
         }
 
         private mutating func addTotals(of entry: ModelUsageEntry, spelledAs name: String) {
-            tokens += entry.totalTokens
+            tokens = tokens.addingSaturated(entry.totalTokens)
             if let cost = entry.costUSD {
                 costUSD = (costUSD ?? 0) + cost
             }
@@ -292,7 +295,7 @@ enum SpendTileMapper {
         private mutating func mergeVariant(_ model: String, tokens: Int, costUSD: Double?) {
             let key = model.lowercased()
             var existing = variants[key] ?? (0, nil, SpellingVote())
-            existing.tokens += tokens
+            existing.tokens = existing.tokens.addingSaturated(tokens)
             existing.costUSD = costUSD.map { (existing.costUSD ?? 0) + $0 } ?? existing.costUSD
             existing.vote.note(model, weight: tokens)
             variants[key] = existing
@@ -376,7 +379,7 @@ enum SpendTileMapper {
         // model could have displayed as 5%+.
         let allPriced = entries.allSatisfy { $0.costUSD != nil }
         let costTotal = entries.reduce(0.0) { $0 + ($1.costUSD ?? 0) }
-        let tokenTotal = entries.reduce(0) { $0 + $1.totalTokens }
+        let tokenTotal = entries.reduce(0) { $0.addingSaturated($1.totalTokens) }
         func share(_ entry: ModelUsageEntry) -> Double {
             if allPriced, costTotal > 0 { return (entry.costUSD ?? 0) / costTotal }
             guard tokenTotal > 0 else { return 0 }

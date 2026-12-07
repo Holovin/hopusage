@@ -253,7 +253,8 @@ actor ModelPricingStore {
     private func hasUsableCache(_ source: SourceID) -> Bool {
         guard let data = readCache(source) else { return false }
         switch source {
-        case .litellm, .modelsDev: return (try? PricingCatalogCodecs.catalogFromCompact(data)) != nil
+        // A catalog that decodes but holds no models can't price anything: treat it as missing.
+        case .litellm, .modelsDev: return (try? PricingCatalogCodecs.catalogFromCompact(data))?.entries.isEmpty == false
         case .supplement: return (try? PricingSupplement.decode(from: data)) != nil
         }
     }

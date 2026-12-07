@@ -182,6 +182,7 @@ final class ProviderOwnerResolverTests: XCTestCase {
         )
         let resolve = ProviderOwnerResolver.live(
             identityKeysByCard: ["codex": "workspace-a", "codex-card": "workspace-c|c@example.com"],
+            followsDefaultHome: ["codex"],
             observer: observer
         )
 

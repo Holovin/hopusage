@@ -37,3 +37,89 @@ final class LocalUsageConnectionSlotsTests: XCTestCase {
         XCTAssertFalse(slots.isHeld(first))
     }
 }
+
+/// Re-review of item 8: a connection keeps its slot until its response has actually gone out (or the
+/// send failed or was cancelled), so 16 slow readers can't stack up unlimited pending responses.
+@MainActor
+final class LocalUsageServerSendSlotTests: XCTestCase {
+    final class SlowConnection: LocalUsageConnection, @unchecked Sendable {
+        private let lock = NSLock()
+        private var pendingSend: (@Sendable () -> Void)?
+        private(set) var sendCount = 0
+        private(set) var cancelCount = 0
+
+        func start(queue: DispatchQueue) {}
+        func receive(maximumLength: Int, completion: @escaping @Sendable (Data?, Bool, Bool) -> Void) {
+            completion(Data("GET /v1/usage HTTP/1.1\r\nHost: x\r\n\r\n".utf8), false, false)
+        }
+        func send(_ data: Data, completion: @escaping @Sendable () -> Void) {
+            lock.withLock { sendCount += 1; pendingSend = completion }
+        }
+        func cancel() { lock.withLock { cancelCount += 1 } }
+        var isSending: Bool { lock.withLock { pendingSend != nil } }
+        /// Lets the delayed send finish, as `.contentProcessed` would.
+        func completeSend() {
+            let completion = lock.withLock { () -> (@Sendable () -> Void)? in
+                defer { pendingSend = nil }
+                return pendingSend
+            }
+            completion?()
+        }
+    }
+
+    private func settle(until condition: @MainActor () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    func testTheSlotIsHeldUntilTheSendCompletesAndReleasedOnce() async {
+        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let connection = SlowConnection()
+
+        server.accept(connection)
+        await settle { connection.isSending }
+        XCTAssertTrue(connection.isSending, "precondition: the response is being sent")
+        XCTAssertEqual(server.slots.inUse, 1, "a response still being sent keeps its slot")
+
+        connection.completeSend()
+        await settle { server.slots.inUse == 0 }
+        XCTAssertEqual(server.slots.inUse, 0, "the slot is released once the send finished")
+        XCTAssertEqual(connection.cancelCount, 1)
+
+        // The head timeout firing later finds nothing to release.
+        try? await Task.sleep(for: .seconds(LocalUsageServer.headTimeout + 0.2))
+        XCTAssertEqual(server.slots.inUse, 0)
+        XCTAssertEqual(connection.sendCount, 1)
+    }
+
+    func testAFullServerStaysBusyWhileResponsesAreStillBeingSent() async {
+        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let slow = (0..<16).map { _ in SlowConnection() }
+        for connection in slow { server.accept(connection) }
+        await settle { slow.allSatisfy(\.isSending) }
+
+        let extra = SlowConnection()
+        server.accept(extra)
+        XCTAssertEqual(server.slots.inUse, 16)
+        XCTAssertEqual(extra.sendCount, 1, "the 17th connection gets the busy answer")
+
+        for connection in slow { connection.completeSend() }
+        await settle { server.slots.inUse == 0 }
+        XCTAssertEqual(server.slots.inUse, 0)
+    }
+
+    func testAClientThatNeverReadsLosesItsSlotAfterTheSendTimeout() async throws {
+        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let connection = SlowConnection()
+        server.accept(connection)
+        await settle { connection.isSending }
+
+        try await Task.sleep(for: .seconds(LocalUsageServer.sendTimeout + 0.3))
+
+        XCTAssertEqual(server.slots.inUse, 0)
+        XCTAssertEqual(connection.cancelCount, 1)
+        // NWConnection completes a cancelled send; that late completion releases nothing more.
+        connection.completeSend()
+        await settle { false }
+        XCTAssertEqual(server.slots.inUse, 0)
+    }
+}

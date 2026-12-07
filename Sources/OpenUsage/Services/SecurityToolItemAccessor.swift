@@ -16,6 +16,20 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     /// so this only guards against a hung process.
     static let popupWait: TimeInterval = 10 * 60
 
+    /// `security -i` reads one command per line and cuts a line at 4095 characters; the rest runs as
+    /// a separate command (checked against `/usr/bin/security` with a harmless lookup).
+    static let interactiveLineLimit = 4095
+
+    static func maxSavableBytes(service: String, account: String?) -> Int {
+        guard let command = saveCommand(service: service, account: account, hex: "") else { return 0 }
+        return max(0, (interactiveLineLimit - command.utf8.count) / 2)
+    }
+
+    private static func saveCommand(service: String, account: String?, hex: String) -> String? {
+        guard let account = quoted(account ?? ""), let service = quoted(service) else { return nil }
+        return "add-generic-password -U -a \(account) -s \(service) -X \(hex)"
+    }
+
     static func handles(service: String) -> Bool {
         service.hasPrefix(ClaudeAuthStore.keychainServicePrefix)
             || service.hasSuffix(KeychainICloudDeviceIDStore.serviceSuffix)
@@ -45,18 +59,29 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     /// would be readable by every local process through `ps`. It is still `security` that saves the
     /// item, so the item's access list stays exactly as it was.
     func updateGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
-        guard let account = Self.quoted(account ?? ""), let quotedService = Self.quoted(service) else {
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        guard let command = Self.saveCommand(service: service, account: account, hex: hex) else {
             AppLog.error(.keychain, "security cannot save '\(service)': account or service holds a line break")
             return errSecParam
         }
-        let hex = data.map { String(format: "%02x", $0) }.joined()
-        let command = "add-generic-password -U -a \(account) -s \(quotedService) -X \(hex)\n"
-        let result = run(["-i"], service: service, standardInput: Data(command.utf8))
+        // A longer line would be cut: the first part would save a truncated credential and the rest
+        // would run as a command of its own. Refuse the whole save before anything runs, so the stored
+        // item stays exactly as it was.
+        guard command.utf8.count <= Self.interactiveLineLimit else {
+            AppLog.error(.keychain, "security cannot save '\(service)': \(data.count) bytes is over the \(Self.maxSavableBytes(service: service, account: account)) bytes one `security -i` command can carry; the stored item was left unchanged")
+            return errSecParam
+        }
+        let result = run(["-i"], service: service, standardInput: Data((command + "\n").utf8), logsOutput: false)
         guard result.status == errSecSuccess else { return result.status }
         // Interactive mode exits 0 even when the command fails, and reports `<command>: returned <status>`.
+        // Its stderr can quote the command (and so the secret's hex): only the status is logged.
         if let status = Self.interactiveFailure(in: result.stderr) {
             AppLog.warn(.keychain, "security could not save '\(service)' (status \(status))")
             return status
+        }
+        if result.stderr.contains("unknown command") {
+            AppLog.error(.keychain, "security could not save '\(service)': it read more than one command")
+            return errSecInternalComponent
         }
         return errSecSuccess
     }
@@ -87,7 +112,7 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     }
 
     private func run(
-        _ arguments: [String], service: String, standardInput: Data? = nil
+        _ arguments: [String], service: String, standardInput: Data? = nil, logsOutput: Bool = true
     ) -> (status: OSStatus, output: String, stderr: String) {
         let result: ProcessResult
         do {
@@ -104,7 +129,7 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
         }
         if result.succeeded { return (errSecSuccess, result.stdout, result.stderr) }
         if let status = Self.statusByExitCode[result.exitCode] { return (status, "", result.stderr) }
-        AppLog.warn(.keychain, "security exited \(result.exitCode) for '\(service)': \(result.stderr)")
+        AppLog.warn(.keychain, "security exited \(result.exitCode) for '\(service)'" + (logsOutput ? ": \(result.stderr)" : ""))
         return (errSecInternalComponent, "", result.stderr)
     }
 

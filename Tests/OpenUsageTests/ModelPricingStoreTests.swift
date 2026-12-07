@@ -222,6 +222,33 @@ final class ModelPricingStoreTests: XCTestCase {
         XCTAssertEqual(pricing.resolve(model: "auto")?.inputPerMillion, 9, "supplement body restored")
     }
 
+    /// Re-review of item 14: a cache that decodes but holds no models (`{"models":{}}`) can't price
+    /// anything, so it is refetched in full like a missing one; a non-empty cache still revalidates.
+    func testEmptyCatalogCacheIsRefetchedInFullDespiteItsETag() async throws {
+        let (store, _) = makeStore(handler: { Self.respond(to: $0) })
+        await store.refreshNow()
+        try Data(#"{"models":{}}"#.utf8).write(to: tempDir.appendingPathComponent("litellm.json"))
+
+        let later = Date().addingTimeInterval(2 * 60 * 60)
+        let (aged, http) = makeStore(
+            handler: { request in
+                if request.headers["If-None-Match"] == "\"v1\"" {
+                    return HTTPResponse(statusCode: 304, headers: [:], body: Data())
+                }
+                return Self.respond(to: request)
+            },
+            now: { later }
+        )
+        await aged.refreshNow()
+
+        let conditional = http.requests.filter { $0.headers["If-None-Match"] != nil }.map(\.url.absoluteString)
+        XCTAssertFalse(conditional.contains { $0.contains("litellm") || $0.contains("BerriAI") },
+                       "the empty LiteLLM cache must not be revalidated: \(conditional)")
+        XCTAssertTrue(conditional.contains { $0.contains("models.dev") }, "the non-empty cache still revalidates")
+        let pricing = await aged.current()
+        XCTAssertEqual(pricing.resolve(model: "fetched-model")?.inputPerMillion, 5, "LiteLLM body restored")
+    }
+
     func testFetchFailureKeepsServingCachedData() async throws {
         let (store, _) = makeStore(handler: { Self.respond(to: $0) })
         await store.refreshNow()

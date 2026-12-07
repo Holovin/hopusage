@@ -118,25 +118,33 @@ struct CursorAuthStore: Sendable {
     /// Persist a rotated access token only while the login it was minted for is still in place.
     /// The refresh token identifies that login: if it is gone (signed out) or different (another
     /// account signed in) while the request was in flight, nothing is written and `false` is
-    /// returned. Cursor's stores offer no compare-and-swap, so a write racing the check is still
-    /// possible, but a late answer no longer revives or overwrites a login.
+    /// returned.
+    ///
+    /// The state database gets the check and the write as one SQL statement, so the condition and
+    /// the write see the same row under SQLite's write lock: a switch lands either before it (nothing
+    /// is written) or after it (the new login replaces the token). The Keychain offers no
+    /// compare-and-swap; there the check is re-read right before the write, which narrows the window
+    /// to that one write but can't close it.
     func saveAccessToken(
         _ accessToken: String,
         source: CursorAuthState.Source,
         ifRefreshTokenIs expectedRefreshToken: String
     ) throws -> Bool {
-        let currentRefreshToken: String?
+        let expected = expectedRefreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
         switch source {
         case .sqlite:
-            currentRefreshToken = readStateValue(Self.refreshTokenKey)
+            let sql = """
+            INSERT OR REPLACE INTO ItemTable (key, value) \
+            SELECT '\(Self.sqlEscaped(Self.accessTokenKey))', '\(Self.sqlEscaped(accessToken))' \
+            WHERE EXISTS (SELECT 1 FROM ItemTable WHERE key = '\(Self.sqlEscaped(Self.refreshTokenKey))' \
+            AND trim(CAST(value AS TEXT), char(32,9,10,13)) = '\(Self.sqlEscaped(expected))');
+            """
+            return try sqlite.executeCountingChanges(path: Self.stateDBPath, sql: sql) > 0
         case .keychain:
-            currentRefreshToken = readKeychainValue(Self.keychainRefreshTokenService)
+            guard readKeychainValue(Self.keychainRefreshTokenService) == expected else { return false }
+            try keychain.writeGenericPassword(service: Self.keychainAccessTokenService, value: accessToken)
+            return true
         }
-        guard currentRefreshToken == expectedRefreshToken.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return false
-        }
-        try saveAccessToken(accessToken, source: source)
-        return true
     }
 
     func saveAccessToken(_ accessToken: String, source: CursorAuthState.Source) throws {

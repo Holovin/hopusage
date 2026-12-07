@@ -14,6 +14,9 @@ final class OpenAIAPIUsage {
         var warning: String?
     }
 
+    /// After a rate limit without `Retry-After`, ask again this soon rather than after the full interval.
+    static let rateLimitRetryDelay: TimeInterval = 15 * 60
+
     /// Project names rarely change; refetch them at most once a day.
     static let projectNamesTTL: TimeInterval = 24 * 60 * 60
 
@@ -30,6 +33,10 @@ final class OpenAIAPIUsage {
         var at: Date
         var line: MetricLine?
         var warning: String?
+        /// Set after a rate limit: ask again from then on instead of after the full interval.
+        var retryAt: Date?
+        /// Rate limits in a row for this key and period.
+        var rateLimitStreak = 0
     }
 
     private var lastFetch: Fetch?
@@ -73,7 +80,7 @@ final class OpenAIAPIUsage {
         }
         let start = OpenAIAPIPeriod.start(day: periodStartDay(), now: now())
         if let last = lastFetch, last.apiKey == auth.apiKey, last.periodStart == start,
-           now().timeIntervalSince(last.at) < refreshInterval() {
+           now() < (last.retryAt ?? last.at.addingTimeInterval(refreshInterval())) {
             return Result(line: last.line, warning: last.warning)
         }
 
@@ -84,9 +91,22 @@ final class OpenAIAPIUsage {
         } catch {
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
             // Keep showing the last good row for the same key and period, flagged by the warning.
-            let previous = lastFetch.flatMap { $0.apiKey == auth.apiKey && $0.periodStart == start ? $0.line : nil }
-            fetch = Fetch(apiKey: auth.apiKey, periodStart: start, at: now(), line: previous,
-                          warning: "API Usage: \(error.localizedDescription)")
+            let same = lastFetch.flatMap { $0.apiKey == auth.apiKey && $0.periodStart == start ? $0 : nil }
+            let previous = same?.line
+            var failed = Fetch(apiKey: auth.apiKey, periodStart: start, at: now(), line: previous,
+                               warning: "API Usage: \(error.localizedDescription)")
+            if case OpenAIAPIUsageError.rateLimited(let code, let retryAfter) = error {
+                failed.rateLimitStreak = (same?.rateLimitStreak ?? 0) + 1
+                let delay = min(max(retryAfter ?? Self.rateLimitRetryDelay, 0), refreshInterval())
+                failed.retryAt = now().addingTimeInterval(delay)
+                // One rate limit over a good row is usually gone by the next try: log it, don't flag
+                // the card. A repeat, an empty row, or an exhausted quota still warns.
+                if previous != nil, failed.rateLimitStreak == 1, code != "insufficient_quota" {
+                    failed.warning = nil
+                    AppLog.info(logTag, "API usage rate limited once; keeping the last row and retrying in \(Int(delay))s")
+                }
+            }
+            fetch = failed
         }
         lastFetch = fetch
         return Result(line: fetch.line, warning: fetch.warning)

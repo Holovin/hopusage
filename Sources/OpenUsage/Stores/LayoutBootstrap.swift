@@ -24,6 +24,34 @@ struct LayoutInitialState {
     let shouldPersistExpanded: Bool
     let shouldPersistExpandOnEnable: Bool
     let seededDefaultsToPersist: Set<String>?
+    let dormant: DormantLayout
+}
+
+/// Saved settings of cards that are missing on this launch (signed out, discovery skipped). They are
+/// not shown, but every rewrite of the layout keeps them, so the card returns as the user left it.
+/// Only ids no present provider owns count: a retired metric of a present card is still dropped.
+struct DormantLayout: Equatable {
+    var placed: [PlacedWidget] = []
+    var pinnedMetricIDs: Set<String> = []
+    var expandedMetricIDs: Set<String> = []
+    var metricOrderByProvider: [String: [String]] = [:]
+
+    static func isDormant(_ descriptorID: String, registry: WidgetRegistry) -> Bool {
+        registry.descriptor(id: descriptorID) == nil
+            && !registry.providers.contains { descriptorID.hasPrefix($0.id + ".") }
+    }
+
+    @MainActor
+    static func load(from persistence: LayoutPersistence, registry: WidgetRegistry) -> DormantLayout {
+        let dormant = { (id: String) in isDormant(id, registry: registry) }
+        let present = Set(registry.providers.map(\.id))
+        return DormantLayout(
+            placed: persistence.loadPlaced()?.filter { dormant($0.descriptorID) } ?? [],
+            pinnedMetricIDs: Set(persistence.loadPins()?.filter(dormant) ?? []),
+            expandedMetricIDs: Set(persistence.loadExpandedMetrics()?.filter(dormant) ?? []),
+            metricOrderByProvider: (persistence.loadMetricOrder() ?? [:]).filter { !present.contains($0.key) }
+        )
+    }
 }
 
 /// Loads a layout for a fresh install or an existing user. This keeps startup/default-upgrade policy in
@@ -122,7 +150,8 @@ enum LayoutBootstrap {
             shouldPersistExpandOnEnable: savedOnEnable == nil || !promotedQueuedIDs.isEmpty,
             seededDefaultsToPersist: seededResult.shouldPersistSeededDefaults
                 ? seededResult.seededDefaults
-                : nil
+                : nil,
+            dormant: DormantLayout.load(from: persistence, registry: registry)
         )
     }
 

@@ -365,7 +365,7 @@ enum CursorUsageMapper {
                 continue
             }
             costByDay[day, default: 0] += cost
-            tokensByDay[day, default: 0] += row.tokens.totalTokens
+            tokensByDay[day, default: 0] = tokensByDay[day, default: 0].addingSaturated(row.tokens.totalTokens)
             let modelName = model.isEmpty ? ModelUsageEntry.unattributedModelName : model
             // `-fast` folds into the base family (`gpt-5.5-extra-high-fast` -> `gpt-5.5-fast` -> `gpt-5.5`).
             let family = model.isEmpty ? modelName : pricing.familyName(for: model, stripping: ["-fast"])
@@ -415,7 +415,7 @@ enum CursorUsageMapper {
         var variants: [String: (tokens: Int, costUSD: Double?)] = [:]
 
         mutating func add(variant: String, tokens: Int, costUSD: Double?) {
-            self.tokens += tokens
+            self.tokens = self.tokens.addingSaturated(tokens)
             if let costUSD {
                 self.costUSD = (self.costUSD ?? 0) + costUSD
             }

@@ -136,7 +136,7 @@ enum OpenAIAPIUsageMapper {
         (result["project_id"] as? String) ?? ""
     }
 
-    private static func periodLabel(_ date: Date) -> String {
+    static func periodLabel(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.setLocalizedDateFormatFromTemplate("MMM d")

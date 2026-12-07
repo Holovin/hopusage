@@ -24,6 +24,16 @@ struct ProviderAccountAssembly {
     var claudeCards: [ClaudeAccountCard] = []
     var codex = CodexAccountDiscovery()
     var codexCards: [CodexAccountCard] { codex.cards }
+    /// Card ids that follow whatever login sits at the family's default home: the plain `claude` and
+    /// `codex` cards when no account cards were built. An account card is pinned to its identity even
+    /// when it carries the bare family id (the first card of a family does), so a switch at the default
+    /// home never changes who owns its snapshots.
+    var cardsFollowingDefaultHome: Set<String> {
+        var ids = Set<String>()
+        if claudeCards.isEmpty, identityKeysByCard["claude"] != nil { ids.insert("claude") }
+        if codex.cards.isEmpty, identityKeysByCard["codex"] != nil { ids.insert("codex") }
+        return ids
+    }
 
     /// `waitsForLoginShell`: true for the menu-bar app (a Finder/Dock launch inherits no shell
     /// exports, so the pass leans on the login-shell layers), false for the one-shot CLI (a terminal

@@ -136,7 +136,10 @@ public struct UsageReader {
                 // The CLI shares the app's snapshot cache, so its writes must carry the same account
                 // stamp — an unstamped claude/codex entry would be discarded at the app's next launch.
                 providerIdentityKeys: accountAssembly.identityKeysByCard,
-                currentIdentityKey: ProviderOwnerResolver.live(identityKeysByCard: accountAssembly.identityKeysByCard)
+                currentIdentityKey: ProviderOwnerResolver.live(
+                    identityKeysByCard: accountAssembly.identityKeysByCard,
+                    followsDefaultHome: accountAssembly.cardsFollowingDefaultHome
+                )
             )
             if let matchedIDs {
                 for providerID in orderedIDs.filter(matchedIDs.contains) {

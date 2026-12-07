@@ -116,6 +116,7 @@ struct CursorSpendHistoryFetcher: Sendable {
                     // fully read version of the day stays, and either way the day is asked for again.
                     if cached[key] == nil {
                         day.isComplete = false
+                        day.isPartial = true
                         cached[key] = day
                         successfulDays += 1
                     } else if cached[key]?.isComplete == true {

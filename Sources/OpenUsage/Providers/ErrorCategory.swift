@@ -225,6 +225,7 @@ extension OpenAIAPIUsageError: CategorizedError {
         case .connectionFailed: .network
         case .invalidResponse, .incompleteResults: .decoding
         case .requestFailed(let status): ErrorCategory.http(status)
+        case .rateLimited: ErrorCategory.http(429)
         }
     }
 }

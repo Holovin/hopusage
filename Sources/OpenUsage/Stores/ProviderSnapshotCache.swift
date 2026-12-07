@@ -88,11 +88,23 @@ struct ProviderSnapshotCache {
         self.allowsPersistedFreshness = allowsPersistedFreshness
         self.lockURL = lockURL
         self.now = now
+        // Milliseconds, not whole seconds: the app and the CLI can both write within one second, and
+        // `mergeIntoStore` orders their entries by `refreshedAt`. A v9 payload written with whole
+        // seconds still decodes.
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(date.formatted(Self.fractionalDateStyle))
+        }
         self.encoder = encoder
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            if let date = try? Date(text, strategy: Self.fractionalDateStyle) { return date }
+            if let date = try? Date(text, strategy: .iso8601) { return date }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an ISO 8601 date: \(text)")
+        }
         self.decoder = decoder
     }
 
@@ -127,10 +139,15 @@ struct ProviderSnapshotCache {
 
     /// `producedByIdentityKey` is the account identity that produced this snapshot (the card's identity
     /// at write time); `nil` for providers without account identity, or when the identity is unresolved.
-    func store(_ snapshot: ProviderSnapshot, producedByIdentityKey: String? = nil, persist: Bool = true) {
+    ///
+    /// Returns the entry the cache now holds for this provider: the given snapshot, or a newer one
+    /// another process stored meanwhile (its stamp is then `producedByIdentityKey(providerID:)`).
+    /// `nil` for an error snapshot, which is never stored.
+    @discardableResult
+    func store(_ snapshot: ProviderSnapshot, producedByIdentityKey: String? = nil, persist: Bool = true) -> ProviderSnapshot? {
         guard !snapshot.lines.contains(where: \.isError) else {
             AppLog.debug(.cache, "skip write \(snapshot.providerID) (error snapshot)")
-            return
+            return nil
         }
         AppLog.debug(.cache, "write \(snapshot.providerID)")
         // Mark this provider as written *this session* so its snapshot now satisfies the freshness gate
@@ -143,19 +160,23 @@ struct ProviderSnapshotCache {
             let updated = payload
             memo.withLock { $0 = updated }
             deferredProviderIDs.withLock { $0.insert(snapshot.providerID) }
-            return
+            return snapshot
         }
-        mergeIntoStore([(snapshot, producedByIdentityKey)])
+        let keptNewer = mergeIntoStore([(snapshot, producedByIdentityKey)])
+        return keptNewer.contains(snapshot.providerID) ? loadPayload().snapshots[snapshot.providerID] : snapshot
     }
 
-    func persistPending() {
+    /// Merges the batched writes to disk. Returns the providers whose newer stored entry won over this
+    /// process's write, so the caller can show that entry instead.
+    @discardableResult
+    func persistPending() -> Set<String> {
         let providerIDs = deferredProviderIDs.withLock { pending in
             defer { pending = [] }
             return pending
         }
-        guard !providerIDs.isEmpty else { return }
+        guard !providerIDs.isEmpty else { return [] }
         let payload = loadPayload()
-        mergeIntoStore(providerIDs.sorted().compactMap { providerID in
+        return mergeIntoStore(providerIDs.sorted().compactMap { providerID in
             payload.snapshots[providerID].map { ($0, payload.producedByIdentityKeys[providerID]) }
         })
     }
@@ -163,13 +184,16 @@ struct ProviderSnapshotCache {
     /// Re-read the stored blob under the cross-process lock, lay these entries over it, write it back,
     /// and adopt the merged result as this process's view. An entry older than the one already stored
     /// for the same provider loses: a slow refresh finishing late never replaces a newer reading.
-    private func mergeIntoStore(_ entries: [(ProviderSnapshot, String?)]) {
+    @discardableResult
+    private func mergeIntoStore(_ entries: [(ProviderSnapshot, String?)]) -> Set<String> {
+        var keptNewer = Set<String>()
         withWriteLock {
             userDefaults.synchronize()
             var payload = decodeStoredPayload()
             for (snapshot, stamp) in entries {
                 if let stored = payload.snapshots[snapshot.providerID], stored.refreshedAt > snapshot.refreshedAt {
                     AppLog.debug(.cache, "keep newer stored \(snapshot.providerID) over a late write")
+                    keptNewer.insert(snapshot.providerID)
                     continue
                 }
                 Self.apply(snapshot, stamp: stamp, to: &payload)
@@ -177,6 +201,7 @@ struct ProviderSnapshotCache {
             save(payload)
             userDefaults.synchronize()
         }
+        return keptNewer
     }
 
     private static func apply(_ snapshot: ProviderSnapshot, stamp: String?, to payload: inout Payload) {
@@ -258,6 +283,8 @@ struct ProviderSnapshotCache {
             return Payload(snapshots: [:], producedByIdentityKeys: [:])
         }
     }
+
+    private static let fractionalDateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     private func save(_ payload: Payload) {
         // Update the in-memory mirror first so subsequent reads see this write even if the encode

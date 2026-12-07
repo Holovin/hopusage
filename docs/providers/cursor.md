@@ -39,7 +39,7 @@ Just be signed into the Cursor app. HopUsage reads Cursor's local state database
 
 ## Spend history
 
-Today, Yesterday, Last 30 Days, and Usage Trend come from Cursor's usage history—the same data shown on Cursor's Usage page. HopUsage keeps each day on your Mac, separately for each Cursor account, and re-checks today and yesterday on every refresh. It fills in missing older days in the background within 20 seconds per refresh. A failed or short download never erases stored days. A day whose download had unreadable rows is kept as incomplete: it fills a day that has nothing yet, never replaces a complete one, and is fetched again later. The chart appears once all 30 days are stored; heavy accounts may take a couple of refreshes the first time.
+Today, Yesterday, Last 30 Days, and Usage Trend come from Cursor's usage history—the same data shown on Cursor's Usage page. HopUsage keeps each day on your Mac, separately for each Cursor account, and re-checks today and yesterday on every refresh. It fills in missing older days in the background within 20 seconds per refresh. A failed or short download never erases stored days. A day whose download had unreadable rows is kept as incomplete: it fills a day that has nothing yet, never replaces a complete one, and is fetched again later. While any such day is shown, the card notes that spend totals may be low. After an update from an older version, every stored day is downloaded once more, because older versions could store an incomplete day as complete. The chart appears once all 30 days are stored; heavy accounts may take a couple of refreshes the first time.
 
 ## Troubleshooting
 

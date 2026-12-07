@@ -125,6 +125,9 @@ final class WidgetDataStore {
     @ObservationIgnored private var peerHistoryDocuments: [UsageHistoryDocument] = []
     @ObservationIgnored private var snapshotRebuildDeferrals = 0
     @ObservationIgnored private var pendingSnapshotRebuild = false
+    /// The owner each batched write was stamped with, to adopt a newer stored entry only when the
+    /// same account produced it.
+    @ObservationIgnored private var deferredOwners: [String: String?] = [:]
     @ObservationIgnored private var coalescedRebuildTask: Task<Void, Never>?
 
     /// Global meter style: whether every bounded tile (and the menu-bar value) renders as "used" or
@@ -379,6 +382,7 @@ final class WidgetDataStore {
             return .skipped
         }
         guard var snapshot = fetched else {
+            dropSnapshotOfAnotherAccount(providerID, owner: ownerBefore)
             providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
             AppLog.warn(.refresh, "\(providerID) timed out after \(Int(providerRefreshTimeout))s")
@@ -400,7 +404,10 @@ final class WidgetDataStore {
         }
         if let message = Self.errorMessage(in: snapshot) {
             // Failed refresh: surface the error but keep the last good snapshot on screen rather than
-            // collapsing every row to "No data". The provider error string is already user-safe.
+            // collapsing every row to "No data". The provider error string is already user-safe. The
+            // exception is a last-good snapshot another account produced (a switch since it was
+            // fetched): it is not this login's data, so the card shows the error without it.
+            dropSnapshotOfAnotherAccount(providerID, owner: ownerBefore)
             providerErrors[providerID] = message
             // Negative-cache the failure so a wake burst can't re-probe this provider in a tight loop.
             failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
@@ -417,6 +424,13 @@ final class WidgetDataStore {
         let ownerAfter = await resolveOwner(providerID)
         guard ownerAfter == ownerBefore else {
             AppLog.info(.refresh, "\(providerID) account changed during refresh; result dropped")
+            dropSnapshotOfAnotherAccount(providerID, owner: ownerAfter)
+            return .skipped
+        }
+        // Resolving the owner suspends too: a key or period change during that wait also makes this
+        // answer the old value's.
+        guard settingsGenerations[providerID] == settingsGeneration else {
+            AppLog.info(.refresh, "\(providerID) settings changed during refresh; result dropped")
             return .skipped
         }
         // Recovered: drop any backoff so the provider resumes the normal cadence immediately.
@@ -425,7 +439,10 @@ final class WidgetDataStore {
         // produces no result. Keep only the last-good normalized history in that case; the new plan,
         // limits, warnings, and timestamp still win. A non-nil empty history remains authoritative and
         // clears the old rows, because it proves the scan completed and found no usage.
+        // The history is carried only when the same account produced it: the stamp of the stored
+        // snapshot (claude/codex cards) and the token subject a provider records itself (Cursor).
         if snapshot.usageHistory == nil,
+           cache.producedByIdentityKey(providerID: providerID) == ownerAfter,
            localSnapshots[providerID]?.producedByAccount == snapshot.producedByAccount,
            let history = localSnapshots[providerID]?.usageHistory,
            let descriptor = registry.historyDescriptorsByProvider[providerID]
@@ -440,19 +457,35 @@ final class WidgetDataStore {
             )
             AppLog.debug(.refresh, "preserved last-good history for \(providerID) after scan miss")
         }
-        localSnapshots[providerID] = snapshot
         // Stamp the write with the account that was current for the whole fetch; nil (no stamp) for
         // non-account providers and for cards whose identity is unresolved.
-        cache.store(
-            snapshot,
-            producedByIdentityKey: ownerAfter,
-            persist: snapshotRebuildDeferrals == 0
-        )
+        let persistNow = snapshotRebuildDeferrals == 0
+        let kept = cache.store(snapshot, producedByIdentityKey: ownerAfter, persist: persistNow)
+        // The other process (the app or the CLI) stored a newer reading for the same account while this
+        // one was in flight: show what the cache kept, not the older answer.
+        if let kept, kept != snapshot, cache.producedByIdentityKey(providerID: providerID) == ownerAfter {
+            AppLog.debug(.refresh, "\(providerID) newer cached reading kept over this refresh")
+            localSnapshots[providerID] = kept
+        } else {
+            localSnapshots[providerID] = snapshot
+        }
+        if !persistNow { deferredOwners[providerID] = ownerAfter }
         requestSnapshotRebuild()
         if notifyHistoryChange { onLocalHistoryChanged?() }
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         onRefreshOutcome?(providerID, .refreshed, nil, force)
         return .refreshed
+    }
+
+    /// A card whose current owner is known must not keep painting a snapshot another account
+    /// produced (the account changed at the default home since that snapshot was stored).
+    private func dropSnapshotOfAnotherAccount(_ providerID: String, owner: String?) {
+        guard owner != nil, localSnapshots[providerID] != nil,
+              cache.hasStaleAccountStamp(providerID: providerID, currentIdentityKey: owner)
+        else { return }
+        AppLog.info(.refresh, "\(providerID) last-good snapshot belongs to another account; hidden")
+        localSnapshots[providerID] = nil
+        requestSnapshotRebuild()
     }
 
     private func resolveOwner(_ providerID: String) async -> String? {
@@ -597,7 +630,19 @@ final class WidgetDataStore {
             pendingSnapshotRebuild = false
             rebuildRenderedSnapshots()
         }
-        cache.persistPending()
+        let keptNewer = cache.persistPending()
+        let owners = deferredOwners
+        deferredOwners = [:]
+        let stored = keptNewer.isEmpty ? [:] : cache.loadSnapshots(providerIDs: Array(keptNewer))
+        var adopted = false
+        for providerID in keptNewer.sorted() {
+            guard let newer = stored[providerID],
+                  cache.producedByIdentityKey(providerID: providerID) == owners[providerID] ?? nil
+            else { continue }
+            localSnapshots[providerID] = newer
+            adopted = true
+        }
+        if adopted { rebuildRenderedSnapshots() }
     }
 
     private func rebuildRenderedSnapshots() {

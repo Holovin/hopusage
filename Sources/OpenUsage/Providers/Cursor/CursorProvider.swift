@@ -254,8 +254,12 @@ final class CursorProvider: ProviderRuntime {
         lines.append(line)
     }
 
+    /// Shown beside the spend rows while a day in the window has no fully read version yet.
+    static let incompleteSpendHistoryWarning =
+        "Some days of Cursor usage history couldn't be fully read yet, so spend totals may be low. HopUsage asks again on the next refresh."
+
     /// Spend history is best-effort and never affects the live Cursor usage mapping.
-    private func appendSpendLines(to lines: inout [MetricLine], accessToken: String) async -> ProviderUsageHistory? {
+    private func appendSpendLines(to lines: inout [MetricLine], accessToken: String) async -> SpendHistory? {
         guard let session = CursorUsageClient.session(from: accessToken) else {
             AppLog.warn(LogTag.plugin("cursor"), "usage events could not be prepared from the current session")
             return nil
@@ -288,7 +292,17 @@ final class CursorProvider: ProviderRuntime {
                 )
             }
         }
-        return CursorUsageMapper.appendSpendLines(rows: rows, now: currentTime, pricing: pricing, to: &lines)
+        let history = CursorUsageMapper.appendSpendLines(rows: rows, now: currentTime, pricing: pricing, to: &lines)
+        let partialDays = days.filter { $0.day.isPartial }.count
+        if partialDays > 0 {
+            AppLog.info(LogTag.plugin("cursor"), "spend history: \(partialDays) day\(partialDays == 1 ? "" : "s") without a full version yet")
+        }
+        return SpendHistory(usage: history, hasPartialDays: partialDays > 0)
+    }
+
+    struct SpendHistory {
+        var usage: ProviderUsageHistory
+        var hasPartialDays: Bool
     }
 
     private func fetchUsageWithRetry(accessToken: String, authState: inout CursorAuthState) async throws -> HTTPResponse {
@@ -484,7 +498,7 @@ final class CursorProvider: ProviderRuntime {
 
     private func snapshot(
         _ mapped: CursorMappedUsage,
-        usageHistory: ProviderUsageHistory? = nil,
+        usageHistory: SpendHistory? = nil,
         accessToken: String
     ) -> ProviderSnapshot {
         var snapshot = ProviderSnapshot.make(
@@ -492,7 +506,8 @@ final class CursorProvider: ProviderRuntime {
             plan: mapped.plan,
             lines: mapped.lines,
             refreshedAt: now(),
-            usageHistory: usageHistory
+            usageHistory: usageHistory?.usage,
+            warning: usageHistory?.hasPartialDays == true ? Self.incompleteSpendHistoryWarning : nil
         )
         snapshot.lineTitles = mapped.lineTitles.isEmpty ? nil : mapped.lineTitles
         // Which Cursor user this reading belongs to (hashed, never the raw subject), so last-good

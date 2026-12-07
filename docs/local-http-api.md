@@ -51,7 +51,7 @@ Works for disabled providers too.
 
 ### Everything else
 
-Methods other than `GET`/`OPTIONS` return **405**; unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503** — back off and retry. A request target that isn't a path (an absolute URL, `*`, or an empty target) gets **400**, and a connection that doesn't finish sending its request headers within 5 seconds is closed.
+Methods other than `GET`/`OPTIONS` return **405**; unknown routes return **404**. When the server is already handling its maximum of 16 concurrent connections, requests get **503** — back off and retry. A request target that isn't a path (an absolute URL, `*`, or an empty target) gets **400**, and a connection that doesn't finish sending its request headers within 5 seconds is closed. A connection counts toward the 16 until its response has been sent; a client that stops reading the response is closed after 5 seconds.
 
 ## Limits response shape
 

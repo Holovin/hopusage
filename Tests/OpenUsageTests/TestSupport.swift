@@ -548,6 +548,20 @@ final class KeyValueSQLite: SQLiteAccessing, @unchecked Sendable {
         writtenValues[key] = value
     }
 
+    /// The conditional write `CursorAuthStore` issues: `... SELECT '<key>', '<value>' WHERE EXISTS
+    /// (... key = '<guard key>' AND trim(value, ...) = '<expected>')`.
+    func executeCountingChanges(path: String, sql: String) throws -> Int {
+        guard let key = sqlValue(after: "SELECT '", in: sql),
+              let value = sqlValue(after: "', '", in: sql),
+              let guardKey = sqlValue(after: "WHERE key = '", in: sql),
+              let expected = sqlValue(after: ")) = '", in: sql)
+        else { return 0 }
+        guard values[guardKey]?.trimmingCharacters(in: .whitespacesAndNewlines) == expected else { return 0 }
+        writtenValues[key] = value
+        values[key] = value
+        return 1
+    }
+
     private func sqlValue(after marker: String, in sql: String) -> String? {
         guard let start = sql.range(of: marker)?.upperBound,
               let end = sql[start...].range(of: "'")?.lowerBound

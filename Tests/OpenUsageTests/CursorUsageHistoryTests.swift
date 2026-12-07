@@ -610,3 +610,97 @@ private enum CursorHistoryTestData {
         )
     }
 }
+
+/// Re-review of item 11: a v2 cache could mark a day complete after some of its events were dropped.
+/// After the upgrade, every cached day in the window is checked once more, history stays on screen
+/// meanwhile, and a day with no full version yet is flagged next to the spend rows.
+extension CursorUsageHistoryTests {
+    private func writeV2Cache(_ days: [String: CursorUsageDay], directory: URL) throws {
+        struct V2File: Encodable {
+            var schemaVersion = 2
+            var userID: String
+            var timeZone: String
+            var days: [String: CursorUsageDay]
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = V2File(userID: userID, timeZone: Calendar.current.timeZone.identifier, days: days)
+        try JSONEncoder().encode(file).write(
+            to: directory.appendingPathComponent("\(JSONLScanCachePaths.stableFingerprint(userID)).json")
+        )
+    }
+
+    private nonisolated static func partlyUnreadable(_ params: CursorHistoryRequest) throws -> HTTPResponse {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "totalUsageEventsCount": 2,
+            "usageEventsDisplay": [
+                ["timestamp": String(Int(params.start.timeIntervalSince1970 * 1000)), "model": "composer-1",
+                 "tokenUsage": ["inputTokens": 10]],
+                ["model": "composer-1", "tokenUsage": ["inputTokens": 5_000]],
+            ],
+        ])
+        return HTTPResponse(statusCode: 200, headers: [:], body: body)
+    }
+
+    func testV2DaysAreCheckedOnceMoreAfterTheUpgradeAndCorrected() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let days = dayStarts(now: now)
+        let wrong = days[5]
+        try writeV2Cache(cachedHistory(now: now), directory: directory)
+        let http = historyHTTP { request in
+            guard let params = CursorHistoryTestData.parameters(request) else { return CursorHistoryTestData.invalidRequest }
+            guard params.startKey == wrong.key, params.page == 1 else { return try CursorHistoryTestData.page(total: 0, events: []) }
+            return try CursorHistoryTestData.page(total: 1, events: [
+                CursorHistoryTestData.event(on: params.start, model: "composer-1", input: 50)
+            ])
+        }
+        let fetcher = makeFetcher(http: http, store: store)
+
+        let first = await fetcher.refresh(accessToken: token, userID: userID, now: now)
+
+        XCTAssertEqual(Set(http.requests.compactMap { CursorHistoryTestData.parameters($0)?.startKey }), Set(days.map(\.key)),
+                       "every day of a v2 cache is asked for once more")
+        XCTAssertEqual(first?.first { $0.dayStart == wrong.start }?.day.models["composer-1"]?.input, 50)
+        let requestsAfterFirst = http.requests.count
+
+        _ = await fetcher.refresh(accessToken: token, userID: userID, now: now)
+
+        XCTAssertEqual(http.requests.count - requestsAfterFirst, 2, "the re-check runs once; then only today and yesterday")
+    }
+
+    func testDayWithoutAFullVersionYetIsFlaggedNextToTheSpendRows() async throws {
+        let (store, directory) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let days = dayStarts(now: now)
+        let unreadable = days[5]
+        try writeV2Cache(cachedHistory(now: now), directory: directory)
+        let serverFixed = OSAllocatedFlag()
+        let http = historyHTTP { request in
+            guard let params = CursorHistoryTestData.parameters(request) else { return CursorHistoryTestData.invalidRequest }
+            guard params.startKey == unreadable.key, !serverFixed.value else {
+                return try CursorHistoryTestData.page(total: 0, events: [])
+            }
+            return try Self.partlyUnreadable(params)
+        }
+        let provider = makeProvider(http: http, store: store, now: now)
+
+        let flagged = await provider.refresh()
+
+        XCTAssertNotNil(values(flagged.lines, "Last 30 Days"), "history stays on screen meanwhile")
+        XCTAssertEqual(flagged.warning, CursorProvider.incompleteSpendHistoryWarning)
+
+        serverFixed.value = true
+        let fixed = await provider.refresh()
+
+        XCTAssertNil(fixed.warning)
+    }
+}
+
+private final class OSAllocatedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = false
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}

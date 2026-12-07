@@ -4,31 +4,31 @@ import XCTest
 @MainActor
 final class CodexHistoryRefreshTests: XCTestCase {
     func testSlowScanDoesNotBlockOrRestartAndCompletedResultIsCollected() async {
-        let refresh = CodexHistoryRefresh<Int>()
+        let refresh = CodexHistoryRefresh<Int, Int>()
         var continuation: CheckedContinuation<Int, Never>?
         var starts = 0
         let operation: @MainActor () async -> Int = {
             starts += 1
             return await withCheckedContinuation { continuation = $0 }
         }
-        let first = await refresh.value(wait: .zero, operation: operation)
+        let first = await refresh.value(wait: .zero, key: 0, operation: operation)
         XCTAssertNil(first)
         while continuation == nil { await Task.yield() }
-        let second = await refresh.value(wait: .zero, operation: operation)
+        let second = await refresh.value(wait: .zero, key: 0, operation: operation)
         XCTAssertNil(second)
         XCTAssertEqual(starts, 1)
         continuation?.resume(returning: 42)
-        let completed = await refresh.value(wait: .seconds(1), operation: operation)
+        let completed = await refresh.value(wait: .seconds(1), key: 0, operation: operation)
         XCTAssertEqual(completed, 42)
         XCTAssertEqual(starts, 1)
-        let next = await refresh.value(wait: .seconds(1)) { 43 }
+        let next = await refresh.value(wait: .seconds(1), key: 0) { 43 }
         XCTAssertEqual(next, 43)
     }
 
     func testCancelledWaitDoesNotDiscardInFlightScan() async {
-        let refresh = CodexHistoryRefresh<Int>()
+        let refresh = CodexHistoryRefresh<Int, Int>()
         var release: CheckedContinuation<Int, Never>?
-        let waiter = Task { await refresh.value(wait: .seconds(30)) {
+        let waiter = Task { await refresh.value(wait: .seconds(30), key: 0) {
             await withCheckedContinuation { release = $0 }
         } }
         while release == nil { await Task.yield() }
@@ -36,31 +36,31 @@ final class CodexHistoryRefreshTests: XCTestCase {
         let cancelled = await waiter.value
         XCTAssertNil(cancelled)
         release?.resume(returning: 9)
-        let recovered = await refresh.value(wait: .seconds(1)) { XCTFail("Duplicate scan"); return 0 }
+        let recovered = await refresh.value(wait: .seconds(1), key: 0) { XCTFail("Duplicate scan"); return 0 }
         XCTAssertEqual(recovered, 9)
     }
 
     func testPositiveBudgetReturnsWithoutWaitingForNonCooperativeScan() async {
-        let refresh = CodexHistoryRefresh<Int>()
+        let refresh = CodexHistoryRefresh<Int, Int>()
         var release: CheckedContinuation<Int, Never>?
         let clock = ContinuousClock()
         let start = clock.now
-        let value = await refresh.value(wait: .milliseconds(20)) {
+        let value = await refresh.value(wait: .milliseconds(20), key: 0) {
             await withCheckedContinuation { release = $0 }
         }
         XCTAssertNil(value)
         XCTAssertLessThan(start.duration(to: clock.now), .seconds(1))
         release?.resume(returning: 4)
-        let completed = await refresh.value(wait: .seconds(1)) { XCTFail("Duplicate scan"); return 0 }
+        let completed = await refresh.value(wait: .seconds(1), key: 0) { XCTFail("Duplicate scan"); return 0 }
         XCTAssertEqual(completed, 4)
     }
 
     func testReleasingOwnerCancelsBackgroundWork() async {
-        var refresh: CodexHistoryRefresh<Int>? = CodexHistoryRefresh()
+        var refresh: CodexHistoryRefresh<Int, Int>? = CodexHistoryRefresh()
         weak var weakRefresh = refresh
         let started = expectation(description: "started")
         let cancelled = expectation(description: "cancelled")
-        _ = await refresh?.value(wait: .zero) {
+        _ = await refresh?.value(wait: .zero, key: 0) {
             started.fulfill()
             do { try await Task.sleep(for: .seconds(30)) }
             catch { cancelled.fulfill() }
@@ -73,8 +73,17 @@ final class CodexHistoryRefreshTests: XCTestCase {
     }
 
     func testFastScanIsIncludedInSameRefresh() async {
-        let refresh = CodexHistoryRefresh<Int>()
-        let value = await refresh.value(wait: .seconds(1)) { 7 }
+        let refresh = CodexHistoryRefresh<Int, Int>()
+        let value = await refresh.value(wait: .seconds(1), key: 0) { 7 }
         XCTAssertEqual(value, 7)
+    }
+
+    /// A scan finished for another key (an earlier Fallback Model) is dropped, not returned.
+    func testScanForAnotherKeyIsDroppedAndRestarted() async {
+        let refresh = CodexHistoryRefresh<Int, String?>()
+        _ = await refresh.value(wait: .zero, key: "sol") { 1 }
+        try? await Task.sleep(for: .milliseconds(100))
+        let afterReset = await refresh.value(wait: .seconds(1), key: nil) { 2 }
+        XCTAssertEqual(afterReset, 2)
     }
 }

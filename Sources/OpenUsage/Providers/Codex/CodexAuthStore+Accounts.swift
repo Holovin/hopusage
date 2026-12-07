@@ -12,11 +12,7 @@ extension CodexAuthStore {
             // Account assembly already proved this home independent of xswap (`writableAuthHomes`
             // excludes every xswap-managed home).
             return candidate
-        } else if !isDiscovered(candidate.source),
-                  CodexSwapAccount.managedHomes(environment: environment, files: files,
-            home: FileManager.default.homeDirectoryForCurrentUser).isEmpty {
-            // Any readable xswap registry counts, even one whose slots carry no usable identity:
-            // xswap still owns its main home and rotates that token itself.
+        } else if !isDiscovered(candidate.source), !isManagedBySwap(candidate.source) {
             return candidate
         }
         // A first Finder launch can defer account assembly until shell discovery completes.
@@ -25,6 +21,23 @@ extension CodexAuthStore {
         candidate.auth.tokens?.refreshToken = nil
         candidate.readOnly = true
         return candidate
+    }
+
+    /// Whether xswap owns this source and rotates its token itself. Ownership is by path: the homes a
+    /// readable registry names (its main home and every slot home, even slots without a recognised
+    /// identity). A Codex home the registry doesn't name stays the user's own. The Keychain item has no
+    /// home path here, so any readable registry keeps it read-only, as before.
+    private func isManagedBySwap(_ source: CodexAuthState.Source) -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let managed = CodexSwapAccount.managedHomes(environment: environment, files: files, home: home)
+        guard !managed.isEmpty else { return false }
+        switch source {
+        case .file(let path):
+            let candidateHome = CodexHomeScanner.canonicalHome((path as NSString).deletingLastPathComponent, homeDirectory: home)
+            return managed.contains { CodexHomeScanner.canonicalHome($0, homeDirectory: home) == candidateHome }
+        case .keychain, .pi:
+            return true
+        }
     }
 
     /// Sibling homes and pi entries reach the plain card only through account discovery, which keeps

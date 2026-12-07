@@ -66,7 +66,7 @@ A card renews the token in its own Codex homes the way the plain Codex card does
 only use through a second home keeps working between sessions; the plain card does the same for a
 lone sibling home. Logins that belong to xswap, pi, or the Keychain are read as they are: HopUsage
 never rotates those tokens, even when `CODEX_HOME` is a link to a home xswap manages or points at an
-xswap slot that names no account. Every source is re-read on each refresh, a login another tool
+xswap slot that names no account. A `CODEX_HOME` outside xswap's homes renews like any other own home. Every source is re-read on each refresh, a login another tool
 changed mid-refresh is left untouched (a renewed token that could not be saved still serves that
 refresh), and each card tries every matching login. If a read-only login has expired, use that
 account once in xswap or pi so the tool renews its own token, then refresh HopUsage.
@@ -128,6 +128,11 @@ the rest as Other). The dollars are OpenAI's own billed amounts, not an estimate
   in the log. If tokens or project names can't be read, the row still shows dollars, or project ids. A
   page list that repeats a cursor, stops without one, or runs past the page limit counts as a failed fetch
   rather than a partial or double-counted total.
+- **Rate limits:** when OpenAI answers 429, the log records OpenAI's error code (`rate_limit_exceeded`
+  for a rate limit, `insufficient_quota` for an exhausted quota) and its `Retry-After`, never the error
+  message. The row is asked for again after `Retry-After`, or 15 minutes without one, instead of waiting
+  out the refresh interval. A single rate limit while a result is on screen keeps that result without a
+  warning; a second one in a row, a 429 with nothing to show yet, or an exhausted quota shows the warning.
 
 Calls, each with the Admin key against `https://api.openai.com/v1/organization` and following the page
 cursor: `GET /costs` and `GET /usage/completions` (both `bucket_width=1d&group_by=project_id`, since the

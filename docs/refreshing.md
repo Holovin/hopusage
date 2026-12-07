@@ -21,10 +21,13 @@ signed in at the provider's default home between launches, the previous account'
 discarded at the next launch (the card starts empty and fills on its first fetch) instead of briefly
 showing the old account's limits and plan under the new login. The same holds while the app runs: if the
 account changes while a fetch is in flight, that result is dropped, and the spend history kept from an
-earlier fetch is reused only when the same account produced it.
+earlier fetch is reused only when the same account produced it. A result whose account can't be confirmed
+is not shown under the current card, and a fetch started before a setting changed (such as a period start
+or a Fallback Model) is never published after the change.
 
 The app and the `hopusage` command share this cache. Each write takes a file lock, re-reads the stored
-cache, and keeps the newer result per provider, so one process never overwrites the other's fresher data.
+cache, and keeps the newer result per provider (to the millisecond), so one process never overwrites the
+other's fresher data, and the dashboard shows the newer result the cache kept.
 
 A cached value only counts as *fresh* (skip-a-refresh fresh) when it was fetched **during the current running session**. So a value cached in an earlier session always re-fetches on the first pass after launch — you still see it instantly, but the app never waits out the old interval before getting live numbers. This matters after an update: a new app version refreshes right away instead of showing the previous version's data until its interval lapses. Within a session, a freshly fetched value then counts as fresh for one refresh interval before the next pass re-fetches it.
 
@@ -65,6 +68,7 @@ Some logins live in your macOS Keychain, and macOS asks before HopUsage can read
 - Choose **Always Allow** so later refreshes stay quiet.
 - Each login shows one request at a time, and HopUsage waits for your answer.
 - If you choose **Deny**, HopUsage stops asking for that login until you refresh manually.
+- A renewed login is saved back only if it still matches what is stored, so a login another tool just changed is left alone. A renewed Keychain login too long to save in one piece (about 2 KB) is not saved at all; the error is logged and the stored login stays as it was.
 
 ## Stale data
 

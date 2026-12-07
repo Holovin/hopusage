@@ -84,9 +84,9 @@ final class CursorSpendRangeTests: XCTestCase {
         XCTAssertEqual(label, "Usage Trend")
         // Cursor's tokens come from its server usage history, so the note names that source, not local logs.
         XCTAssertEqual(note, "From your Cursor usage history")
-        XCTAssertEqual(points.count, 31, "one bar per calendar day across the 31-day window")
+        XCTAssertEqual(points.count, 30, "one bar per calendar day across the 30-day window")
         XCTAssertEqual(points.last?.value, 100, "today's tokens land on the last bar")
-        XCTAssertEqual(points[29].value, 200, "yesterday's tokens land on the second-to-last bar")
+        XCTAssertEqual(points[28].value, 200, "yesterday's tokens land on the second-to-last bar")
     }
 
     func testEmptyHistoryLeavesSpendTilesAndUsageTrendUnbacked() {

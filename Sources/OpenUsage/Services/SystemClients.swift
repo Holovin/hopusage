@@ -159,6 +159,15 @@ struct LocalTextFileAccessor: TextFileAccessing {
 protocol SQLiteAccessing: Sendable {
     func queryValue(path: String, sql: String) throws -> String?
     func execute(path: String, sql: String) throws
+    /// Runs one write statement and returns how many rows it changed (`changes()` on the same
+    /// connection), so a conditional write can tell whether its condition held.
+    func executeCountingChanges(path: String, sql: String) throws -> Int
+}
+
+extension SQLiteAccessing {
+    func executeCountingChanges(path: String, sql: String) throws -> Int {
+        throw SQLiteError.queryFailed("This SQLite accessor can't report changed rows.")
+    }
 }
 
 struct SQLiteCLIAccessor: SQLiteAccessing {
@@ -191,6 +200,19 @@ struct SQLiteCLIAccessor: SQLiteAccessing {
         guard result.succeeded else {
             throw SQLiteError.queryFailed(Self.safeErrorText(result.stderr, sql: sql, exitCode: result.exitCode))
         }
+    }
+
+    func executeCountingChanges(path: String, sql: String) throws -> Int {
+        let statement = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = try run(path: path, sql: statement + "\nSELECT changes();")
+        guard result.succeeded else {
+            throw SQLiteError.queryFailed(Self.safeErrorText(result.stderr, sql: sql, exitCode: result.exitCode))
+        }
+        let lastLine = result.stdout.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        guard let count = Int(lastLine.trimmingCharacters(in: .whitespaces)) else {
+            throw SQLiteError.queryFailed("sqlite3 did not report how many rows changed.")
+        }
+        return count
     }
 
     /// sqlite3 quotes the failing statement in its error output, and a write statement may carry a
