@@ -50,7 +50,11 @@ final class ResetDisplayTests: XCTestCase {
         // Just under a week lands on today's weekday, which still can't be mistaken for today.
         let almostWeek = week.addingTimeInterval(-60)
         assertDay(almostWeek, almostWeek.formatted(.dateTime.weekday(.abbreviated)))
-        assertDay(week, week.formatted(.dateTime.month(.abbreviated).day()))
+        assertDay(week, Formatters.monthDayLabel(week, calendar: calendar))
+        // Fork: day first, then the month ("8 Jun"), whatever the locale's order.
+        XCTAssertEqual(Formatters.monthDayLabel(week, calendar: calendar),
+                       "\(calendar.component(.day, from: week)) \(week.formatted(.dateTime.month(.abbreviated)))")
+        XCTAssertTrue(Formatters.monthDayLabel(week, calendar: calendar).first?.isNumber == true)
     }
 
     func testWidgetDataTrailingAndTooltipHonorMode() {

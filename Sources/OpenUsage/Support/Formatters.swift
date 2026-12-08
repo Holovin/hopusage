@@ -25,10 +25,12 @@ enum Formatters {
         return f.currencySymbol ?? currencyCode.uppercased()
     }
 
-    /// The app's compact month/day, e.g. "Jun 21" — localized, no year. Shared so every short calendar
-    /// date (reset deadlines, the Usage Trend axis) reads the same and changes in one place.
-    static func monthDayLabel(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.abbreviated).day())
+    /// The app's compact day/month, e.g. "21 Jun" — no year. Fork: the day always comes first, whatever
+    /// the locale's order (the US "Jun 21" read oddly); the month name stays localized. Shared so every
+    /// short calendar date (reset deadlines, the Usage Trend axis) reads the same and changes in one place.
+    static func monthDayLabel(_ date: Date, calendar: Calendar = .current) -> String {
+        let month = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated))
+        return "\(calendar.component(.day, from: date)) \(month)"
     }
 
     /// The short weekday, e.g. "Wed" — localized.
@@ -39,7 +41,7 @@ enum Formatters {
     /// The one mode-aware deadline phrase, shared by every "<verb> + when" label (reset countdowns,
     /// run-out projections): `.relative` → "<prefix> in 2d 6h", `.absolute` → "<prefix> today
     /// 5:30 PM" / "<prefix> tomorrow 9:00 AM" / "<prefix> Wed 9:00 PM" (under 7 days out) /
-    /// "<prefix> Feb 15 3:45 PM" (ported from the original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
+    /// "<prefix> 15 Feb 3:45 PM" (ported from the original's `formatResetAbsoluteLabel`; time uses the locale's 12/24-hour convention). An
     /// imminent deadline (≤5 min out relative, past-due absolute) collapses to "<prefix> soon".
     static func deadlineLabel(
         _ prefix: String,
@@ -59,7 +61,7 @@ enum Formatters {
     /// The verb-less "when" phrase shared by `deadlineLabel` (which prefixes a verb) and the
     /// reset-credit tooltip (which lists bare entries): `.relative` → "2d 6h" / `imminent`;
     /// `.absolute` → "today 5:30 PM" / "tomorrow 9:00 AM" / "Wed 9:00 PM" (under 7 days out) /
-    /// "Feb 15 3:45 PM" / `imminent` (past-due). `nil` only when the duration is non-finite.
+    /// "15 Feb 3:45 PM" / `imminent` (past-due). `nil` only when the duration is non-finite.
     static func whenLabel(
         at date: Date,
         mode: ResetDisplayMode,
@@ -87,7 +89,7 @@ enum Formatters {
             if let weekOut = calendar.date(byAdding: .day, value: 7, to: now), date < weekOut {
                 return "\(weekdayLabel(date)) \(time)"
             }
-            return "\(monthDayLabel(date)) \(time)"
+            return "\(monthDayLabel(date, calendar: calendar)) \(time)"
         }
     }
 
