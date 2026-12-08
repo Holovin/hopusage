@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Fork: one Codex card's API Usage settings in Customize, under its OpenAI Admin Key — the day the
+/// Fork: one Codex or Claude card's API Usage settings in Customize, under its Admin Key — the day the
 /// usage period starts and how often the row fetches. Both are stored per card.
 struct CodexAPIUsageSection: View {
     let providerID: String
@@ -31,7 +31,7 @@ struct CodexAPIUsageSection: View {
                 row("Refresh Every") {
                     picker($refreshInterval, options: APIProviderRefreshSetting.allCases, label: \.label)
                 }
-                Text("Spend counts from this day each month, e.g. when the credit grant renews. OpenAI reports it daily, so it's fetched at most once per interval.")
+                Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -45,6 +45,11 @@ struct CodexAPIUsageSection: View {
             // in flight for the old period is dropped, and quick picker changes share one refresh.
             dataStore.refreshAfterSettingsChange(providerID: providerID)
         }
+    }
+
+    private var note: String {
+        let reporter = ProviderAccountID.family(of: providerID) == "claude" ? "Anthropic" : "OpenAI"
+        return "Spend counts from this day each month, e.g. when the credit grant renews. \(reporter) reports it daily, so it's fetched at most once per interval."
     }
 
     private func row(_ label: String, @ViewBuilder control: () -> some View) -> some View {

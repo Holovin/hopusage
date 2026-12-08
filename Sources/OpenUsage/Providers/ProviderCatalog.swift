@@ -14,7 +14,7 @@ enum ProviderCatalog {
         // then every other provider alphabetically by display name.
         var providers: [ProviderRuntime]
         if claudeCards.isEmpty {
-            providers = [ClaudeProvider()]
+            providers = [ClaudeProvider(apiUsage: ClaudeAPIUsage(cardID: "claude", defaults: defaults))]
         } else {
             providers = claudeCards.map { card in
                 let identity = claudeIdentityKeys[card.id] ?? card.identityKey
@@ -38,7 +38,8 @@ enum ProviderCatalog {
                             && card.organizationID != nil && !card.usesDesktopCredentials
                     ),
                     logUsageScanner: scanner,
-                    allowsUnattributedPiUsage: card.allowsUnattributedPiUsage
+                    allowsUnattributedPiUsage: card.allowsUnattributedPiUsage,
+                    apiUsage: ClaudeAPIUsage(cardID: card.id, defaults: defaults)
                 )
             }
         }

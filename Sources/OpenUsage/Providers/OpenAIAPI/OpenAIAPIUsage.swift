@@ -64,7 +64,7 @@ final class OpenAIAPIUsage {
 
     /// A row source with no key store behind it: it never reads a saved key, so it never calls OpenAI.
     static func inert(cardID: String) -> OpenAIAPIUsage {
-        OpenAIAPIUsage(cardID: cardID, authStore: OpenAIAPIAuthStore(cardID: cardID, files: NoTextFiles()))
+        OpenAIAPIUsage(cardID: cardID, authStore: OpenAIAPIAuthStore(cardID: cardID, files: EmptyTextFiles()))
     }
 
     /// Forget the last fetch, so the next refresh asks OpenAI again (after the key changed).
@@ -148,8 +148,9 @@ final class OpenAIAPIUsage {
     }
 }
 
-/// A file store that holds nothing and accepts nothing — the key store of an inert `OpenAIAPIUsage`.
-private struct NoTextFiles: TextFileAccessing {
+/// A file store that holds nothing and accepts nothing — the key store of an inert `OpenAIAPIUsage`
+/// or `ClaudeAPIUsage`.
+struct EmptyTextFiles: TextFileAccessing {
     struct Unavailable: Error {}
 
     func exists(_ path: String) -> Bool { false }

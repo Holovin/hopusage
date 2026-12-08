@@ -22,6 +22,8 @@ final class ClaudeProvider: ProviderRuntime {
     let allowsUnattributedPiUsage: Bool
     let now: @Sendable () -> Date
     let pricing: @Sendable () async -> ModelPricing
+    /// Fork: this account's Anthropic API billing (the API Usage row), read with its own Admin key.
+    let apiUsage: ClaudeAPIUsage
 
     /// Last successful live-usage result and a rate-limit cooldown, carried across refreshes (the provider
     /// is a long-lived singleton). `/api/oauth/usage` rate-limits aggressively, so on a 429 we serve the
@@ -65,7 +67,8 @@ final class ClaudeProvider: ProviderRuntime {
         logUsageScanner: ClaudeLogUsageScanner = ClaudeLogUsageScanner(),
         allowsUnattributedPiUsage: Bool = true,
         now: @escaping @Sendable () -> Date = Date.init,
-        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() }
+        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() },
+        apiUsage: ClaudeAPIUsage? = nil
     ) {
         self.provider = provider
         self.authStore = authStore
@@ -74,6 +77,9 @@ final class ClaudeProvider: ProviderRuntime {
         self.allowsUnattributedPiUsage = allowsUnattributedPiUsage
         self.now = now
         self.pricing = pricing
+        // The app's catalog passes the card's real key store; any other construction (tests, previews)
+        // gets an inert one that never reads a saved key or calls Anthropic.
+        self.apiUsage = apiUsage ?? ClaudeAPIUsage.inert(cardID: provider.id)
     }
 
     var widgetDescriptors: [WidgetDescriptor] {
@@ -96,7 +102,11 @@ final class ClaudeProvider: ProviderRuntime {
                     estimatedCost: true,
                     sourceNote: "From your Claude usage history (estimated)"
                 )
-        ] + WidgetDescriptor.spendTiles(provider: provider)
+        ] + WidgetDescriptor.spendTiles(provider: provider) + [
+            // Fork: the account's Anthropic API spend, with the per-model breakdown on hover.
+            .combined(id: "\(provider.id).apiUsage", provider: provider, title: ClaudeAPIUsageMapper.label,
+                      isUsagePeriod: true)
+        ]
     }
 
     func adoptLaunchSnapshot(_ snapshot: ProviderSnapshot) {
@@ -338,13 +348,16 @@ final class ClaudeProvider: ProviderRuntime {
         }
 
         MetricLine.appendNoDataIfNeeded(&mapped.lines)
+        let api = await apiUsage.current()
+        if let line = api.line { mapped.lines.append(line) }
+        let warnings = [warning, api.warning].compactMap { $0 }
         var snapshot = ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,
             lines: mapped.lines,
             refreshedAt: now(),
             usageHistory: usageHistory,
-            warning: warning
+            warning: warnings.isEmpty ? nil : warnings.joined(separator: " ")
         )
         let titles = ClaudeUsageMapper.lineTitles(plan: mapped.plan)
         snapshot.lineTitles = titles.isEmpty ? nil : titles

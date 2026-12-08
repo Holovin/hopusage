@@ -230,6 +230,27 @@ extension OpenAIAPIUsageError: CategorizedError {
     }
 }
 
+extension ClaudeAPIAuthError: CategorizedError {
+    var errorCategory: ErrorCategory {
+        switch self {
+        case .missingKey: .notLoggedIn
+        case .invalidKey: .authInvalid
+        case .saveFailed, .deleteFailed: .other
+        }
+    }
+}
+
+extension ClaudeAPIUsageError: CategorizedError {
+    var errorCategory: ErrorCategory {
+        switch self {
+        case .connectionFailed: .network
+        case .invalidResponse, .incompleteResults: .decoding
+        case .requestFailed(let status): ErrorCategory.http(status)
+        case .rateLimited: ErrorCategory.http(429)
+        }
+    }
+}
+
 extension OpenRouterAuthError: CategorizedError {
     var errorCategory: ErrorCategory {
         switch self {

@@ -674,6 +674,7 @@ final class LayoutStoreTests: XCTestCase {
         ]))
         XCTAssertTrue(store.isMetricEnabled("claude.fable"))
         XCTAssertFalse(store.isPinned("claude.fable"))
+        XCTAssertFalse(store.isMetricEnabled("claude.apiUsage"))
         XCTAssertTrue(store.isMetricEnabled("codex.session"))
         XCTAssertFalse(store.isPinned("codex.session"))
         XCTAssertFalse(store.isPinned("codex.weekly"))
@@ -690,9 +691,9 @@ final class LayoutStoreTests: XCTestCase {
         })
 
         // Claude's core meters keep Fable directly below Weekly; reset grants and spend-history rows go
-        // below the caret.
+        // below the caret. Fork: API Usage (off by default) stays above the fold, last.
         XCTAssertEqual(primaryByProvider["claude"], [
-            "claude.session", "claude.weekly", "claude.fable", "claude.extra", "claude.trend"
+            "claude.session", "claude.weekly", "claude.fable", "claude.extra", "claude.trend", "claude.apiUsage"
         ])
         XCTAssertEqual(expandedByProvider["claude"], [
             "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30"
