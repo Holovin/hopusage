@@ -81,8 +81,12 @@ enum DensitySetting: String, Hashable, Sendable, CaseIterable {
     /// Vertical padding on a Customize / Settings control row (toggles, pickers).
     var controlRowPadding: CGFloat { self == .compact ? 6 : 9 }
 
-    /// Top padding above the dashboard list.
-    var contentTopPadding: CGFloat { self == .compact ? 10 : 14 }
+    /// Fork: gap between dashboard cards (provider cards, Total Spend, banners). Settings and
+    /// Customize keep `sectionSpacing`.
+    var dashboardCardSpacing: CGFloat { self == .compact ? 6 : 10 }
+
+    /// Top padding above the dashboard list. Fork: tightened from 14 / 10.
+    var contentTopPadding: CGFloat { self == .compact ? 8 : 10 }
 
     /// Estimated Customize control-row height for the pre-measurement height seed
     /// (row content ≈ 24pt + `controlRowPadding` × 2).

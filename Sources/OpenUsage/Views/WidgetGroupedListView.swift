@@ -33,7 +33,7 @@ struct WidgetGroupedListView: View {
     var body: some View {
         // Provider-section spacing is noticeably wider than the in-card row rhythm (so groups
         // still read as groups); the exact step comes from the density setting.
-        VStack(alignment: .leading, spacing: density.sectionSpacing) {
+        VStack(alignment: .leading, spacing: density.dashboardCardSpacing) {
             ForEach(layout.displayGroups) { group in
                 section(group)
             }

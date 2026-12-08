@@ -31,6 +31,11 @@ struct PopoverScrollView<Content: View>: View {
                 )
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Fork: with "Show scroll bars: Always", SwiftUI otherwise reserves a 15 pt legacy-scroller
+        // gutter for a page it lays out in place (Settings from the footer menu), leaving a wider right
+        // margin until the first scroll. `invisibleOverlayScroller()` restores the hidden overlay
+        // scroller that the scroll edge effect needs.
+        .scrollIndicators(.never)
     }
 }
 

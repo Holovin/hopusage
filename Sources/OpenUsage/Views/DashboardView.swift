@@ -54,11 +54,13 @@ struct DashboardView: View {
     /// click on its buttons can't be misread as an outside click that dismisses the popover.
     @State private var isPresentingResetAllConfirm = false
     /// Shared horizontal inset for dashboard content and fixed chrome.
-    private static let outerPadding: CGFloat = 14
+    /// Fork: tightened from 14. Shared by every screen (dashboard, Customize, Settings) and the pinned
+    /// top bar and footer, so all edges line up.
+    static let outerPadding: CGFloat = 10
     /// Breathing room between the bottom of the scrolling content and the pinned footer. Kept small
     /// because the native scroll edge effect — not whitespace — provides the visual separation.
-    private static let contentBottomGap: CGFloat = 12
-    /// Footer content starts at the same standard padding as the provider containers.
+    static let contentBottomGap: CGFloat = 10
+    /// Footer content starts at the same padding as the screens' content.
     private static let footerHorizontalPadding: CGFloat = outerPadding
     private static let reorderSpace = "popoverReorderSpace"
     /// One width across both densities — switching density shouldn't move the popover's left edge.

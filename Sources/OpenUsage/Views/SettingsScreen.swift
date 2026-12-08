@@ -73,8 +73,13 @@ struct SettingsScreen: View {
                 destination: .customize
             )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        // Fill the page width: without it the stack takes its widest section's natural width and the
+        // cards stop short of the right edge.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Fork: the dashboard's insets, so switching screens doesn't shift the edges.
+        .padding(.horizontal, DashboardView.outerPadding)
+        .padding(.top, density.contentTopPadding)
+        .padding(.bottom, DashboardView.contentBottomGap)
         .task { await refreshNotificationsAuth() }
         .onChange(of: layout.screen, initial: true) { _, screen in
             if screen == .settings {
