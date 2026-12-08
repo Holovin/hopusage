@@ -4,6 +4,19 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.24-fork.0.8.2-beta.2
+
+### Fork
+- Move the provider header inside its card: name on the left, plan and mark on the right; hovering it swaps the mark for the copy-screenshot button
+- Drop the Session / Weekly titles above Claude, Codex, Antigravity, and Copilot bars; hover a bar for `Session: 18% used`, the run-out time, and the projection, left-aligned
+- Move the run-out time and the spare cushion off the row into the bar tooltip
+- Show far-off dates day first: `1 Jan 10:00`
+- Tighten the popover's margins to 10 pt on every screen, and stop Settings opened from the footer from leaving a wider right margin
+- Add a Server Resets notification for a limit reset to 0% ahead of schedule, and a Send Test Alert button on the Notifications header
+- Show the time left after a yellow or red reset-credit dot: `● 2d 21h · 1 available`
+- Replace the footer's Options button and countdown with one line: `Last updated 3m ago` and the version; Options items now sit in every right-click menu
+- Make provider screenshots match the dashboard card
+
 ## v0.7.23-fork.0.8.2-beta.2
 
 ### Fork
