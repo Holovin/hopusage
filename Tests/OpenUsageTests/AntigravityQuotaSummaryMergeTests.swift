@@ -15,7 +15,7 @@ final class AntigravityQuotaSummaryMergeTests: XCTestCase {
         let first = #"{"groups":[{"buckets":[{"bucketId":"gemini-5h"},{"bucketId":"3p-5h","remainingFraction":0.5}]}]}"#
         let second = #"{"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.75},{"bucketId":"3p-5h","remainingFraction":0.1}]}]}"#
         let lines = AntigravityUsageMapper.parseQuotaSummaries([Data(first.utf8), Data("not json".utf8), Data(second.utf8)])
-        XCTAssertEqual(lines?.map(\.label), ["Session", "Claude and GPT"])
+        XCTAssertEqual(lines?.map(\.label), ["Session", "Other"])
         XCTAssertEqual(lines?.map { used($0) }, [25, 50])
         XCTAssertNil(AntigravityUsageMapper.parseQuotaSummaries([Data("{}".utf8)]))
     }
@@ -25,7 +25,7 @@ final class AntigravityQuotaSummaryMergeTests: XCTestCase {
         // group must not surface a meter of its own.
         let body = #"{"groups":[{"displayName":"Gemini 4 Argon","buckets":[{"bucketId":"gemini-argon-wtu-weekly","window":"weekly","remainingFraction":0.6}]},{"displayName":"Claude and GPT models","buckets":[{"bucketId":"3p-5h","remainingFraction":0.5}]}]}"#
         let lines = AntigravityUsageMapper.parseQuotaSummaries([Data(body.utf8)])
-        XCTAssertEqual(lines?.map(\.label), ["Claude and GPT"])
+        XCTAssertEqual(lines?.map(\.label), ["Other"])
     }
 
     func testIsCompleteSummaryNeedsAllFourUsableBuckets() {

@@ -10,14 +10,14 @@ Antigravity reports two shared quota pools, each with a rolling 5-hour and a wee
 |---|---|
 | Session | The shared Gemini pool, rolling 5-hour window |
 | Weekly | The same Gemini pool's weekly window |
-| Claude and GPT | The shared non-Gemini pool (Claude, GPT-OSS, …), rolling 5-hour window |
-| Claude and GPT Weekly | The same non-Gemini pool's weekly window |
+| Other | The shared non-Gemini pool (Claude, GPT-OSS, …), rolling 5-hour window |
+| Other Weekly | The same non-Gemini pool's weekly window |
 | Usage Trend | Daily token usage from local Antigravity conversations |
 | Today / Yesterday / Last 30 Days | Local token usage and estimated API-equivalent spend |
 
 When Antigravity reports your subscription tier (such as `Pro` or `Ultra`), HopUsage shows it beside the provider name.
 
-The shared Gemini pool is named Session and Weekly to match the other providers' rows. Every Gemini model, including Gemini 4 Argon, Neon, Hydrogen, and Carbon, draws from it; Antigravity no longer reports a separate Argon quota. The shared non-Gemini pool is named after Antigravity's own "Claude and GPT models" group. The quota API reports fractions, while token usage and estimated spend come separately from local conversation databases.
+The shared Gemini pool is named Session and Weekly to match the other providers' rows. Every Gemini model, including Gemini 4 Argon, Neon, Hydrogen, and Carbon, draws from it; Antigravity no longer reports a separate Argon quota. The shared non-Gemini pool — Antigravity's own "Claude and GPT models" group — is named Other and Other Weekly. The quota API reports fractions, while token usage and estimated spend come separately from local conversation databases.
 
 While a pool's rolling 5-hour window has no usage yet, that meter reads **Not started** on the trailing label instead of a reset countdown; hover explains that the session begins after your first message. The weekly meters always show a normal reset countdown.
 
@@ -61,7 +61,7 @@ The transcript logs don't include token accounting, so they aren't used. Missing
 
 Best source first: the local language server discovered by scanning for the `language_server` / `agy` process and reading its CSRF token and listening ports; then Google Cloud Code using the Keychain token, refreshed via Google OAuth when needed. HopUsage binds its short-lived refreshed-token cache to a one-way fingerprint of the current Keychain refresh credential. Logout, account changes, legacy caches, and expired or malformed entries cannot reuse a previous account's access token. On each source HopUsage asks the quota-summary endpoint first (`RetrieveUserQuotaSummary` on the language server, `v1internal:retrieveUserQuotaSummary` on Cloud Code).
 
-For the quota summary, Cloud Code asks the daily host (`daily-cloudcode-pa`) first, because production (`cloudcode-pa`) can report a Gemini window as untouched while the daily host has the live counter. When the daily answer has all four shared-pool windows, that answer is used and production isn't asked. Otherwise, including when the daily host fails or rejects the sign-in, HopUsage also asks production and combines the two answers, because one host can leave out a whole pool (for example, return only the Claude and GPT meters). The daily answer wins where both report the same window. Usage is kept to a fraction of a percent, so a lightly used window doesn't read as untouched. A window neither host reports shows **No data** for that refresh. Other Cloud Code requests try production first, then the daily endpoint after a network error or an error response other than a sign-in rejection.
+For the quota summary, Cloud Code asks the daily host (`daily-cloudcode-pa`) first, because production (`cloudcode-pa`) can report a Gemini window as untouched while the daily host has the live counter. When the daily answer has all four shared-pool windows, that answer is used and production isn't asked. Otherwise, including when the daily host fails or rejects the sign-in, HopUsage also asks production and combines the two answers, because one host can leave out a whole pool (for example, return only the Other meters). The daily answer wins where both report the same window. Usage is kept to a fraction of a percent, so a lightly used window doesn't read as untouched. A window neither host reports shows **No data** for that refresh. Other Cloud Code requests try production first, then the daily endpoint after a network error or an error response other than a sign-in rejection.
 
 The four shared-pool windows use their known bucket IDs; any other bucket is skipped with a warning.
 

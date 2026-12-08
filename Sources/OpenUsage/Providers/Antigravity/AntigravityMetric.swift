@@ -6,8 +6,9 @@ import Foundation
 /// come from one place — label drift there is a silent "No data" failure.
 ///
 /// The shared Gemini and non-Gemini (Claude, GPT-OSS) pools each have a rolling 5-hour window plus a
-/// weekly window. The shared Gemini pair is titled "Session" / "Weekly"; the non-Gemini pool is titled
-/// after Antigravity's own "Claude and GPT models" group. The `claude*` IDs keep their historical raw
+/// weekly window. The shared Gemini pair is titled "Session" / "Weekly"; the non-Gemini pool (Antigravity's
+/// own "Claude and GPT models" group) is titled "Other" / "Other Weekly", as in the original since
+/// v0.8.2-beta.3. The `claude*` IDs keep their historical raw
 /// values, and `geminiID` keeps `antigravity.geminiPro`, so existing users' layout state
 /// (enabled/pin/order) carries over with zero migration.
 enum AntigravityMetric {
@@ -18,6 +19,6 @@ enum AntigravityMetric {
 
     static let sessionLabel = "Session"
     static let weeklyLabel = "Weekly"
-    static let claudeLabel = "Claude and GPT"
-    static let claudeWeeklyLabel = "Claude and GPT Weekly"
+    static let claudeLabel = "Other"
+    static let claudeWeeklyLabel = "Other Weekly"
 }

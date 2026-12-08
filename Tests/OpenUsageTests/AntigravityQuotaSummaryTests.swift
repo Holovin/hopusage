@@ -52,7 +52,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         XCTAssertEqual(bare, wrapped)
 
         guard let lines = bare else { return XCTFail("full summary did not parse") }
-        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         XCTAssertEqual(lines.map { used($0) }, [25, 10, 60, 0])
         XCTAssertEqual(resetsAt(lines[0]), OpenUsageISO8601.date(from: "2026-07-02T16:00:00Z"))
         XCTAssertEqual(resetsAt(lines[2]), OpenUsageISO8601.date(from: "2026-07-02T15:30:00Z"))
@@ -123,7 +123,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         ]}]}}
         """
         let weeklyLines = AntigravityUsageMapper.parseQuotaSummary(Data(weeklyOnly.utf8))
-        XCTAssertEqual(weeklyLines?.map(\.label), ["Weekly", "Claude and GPT Weekly"])
+        XCTAssertEqual(weeklyLines?.map(\.label), ["Weekly", "Other Weekly"])
         XCTAssertEqual(weeklyLines?.compactMap { periodMs($0) }, [MetricPeriod.weekMs, MetricPeriod.weekMs])
 
         let sessionOnly = """
@@ -133,7 +133,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         ]}]}
         """
         let sessionLines = AntigravityUsageMapper.parseQuotaSummary(Data(sessionOnly.utf8))
-        XCTAssertEqual(sessionLines?.map(\.label), ["Session", "Claude and GPT"])
+        XCTAssertEqual(sessionLines?.map(\.label), ["Session", "Other"])
         XCTAssertEqual(sessionLines?.compactMap { periodMs($0) }, [MetricPeriod.sessionMs, MetricPeriod.sessionMs])
     }
 
@@ -172,7 +172,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
             AntigravityModelConfig(label: "Gemini 3 Pro", modelID: "a", remainingFraction: 1, resetTime: nil),
             AntigravityModelConfig(label: "Claude Opus", modelID: "b", remainingFraction: 1, resetTime: nil)
         ]).map(\.label))
-        XCTAssertEqual(legacyLabels, ["Session", "Claude and GPT"])
+        XCTAssertEqual(legacyLabels, ["Session", "Other"])
         XCTAssertTrue(legacyLabels.isSubset(of: descriptorLabels))
     }
 
@@ -216,7 +216,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
 
         let snapshot = await provider.refresh()
         XCTAssertEqual(snapshot.plan, "Pro")
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         XCTAssertEqual(snapshot.lines.map { used($0) }, [25, 10, 60, 0])
         assertSummaryRequests(routing, hosts: ["daily-cloudcode-pa.googleapis.com"])
         XCTAssertFalse(routing.requests.contains {
@@ -258,7 +258,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
 
         let snapshot = await makeCloudCodeProvider(routing: routing).refresh()
         XCTAssertNil(snapshot.errorCategory)
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Claude and GPT", "Claude and GPT Weekly"],
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Other", "Other Weekly"],
                        "Gemini rows must stay absent when the fallback has no data for them")
         XCTAssertEqual(snapshot.lines.map { used($0) }, [60, 0])
         assertSummaryRequests(routing, hosts: ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"])
@@ -283,7 +283,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
 
         let snapshot = await makeCloudCodeProvider(routing: routing).refresh()
         XCTAssertNil(snapshot.errorCategory)
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         XCTAssertEqual(snapshot.lines.map { used($0) }, [25, 10, 60, 0])
         assertSummaryRequests(routing, hosts: ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"])
     }
@@ -343,7 +343,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         let provider = makeCloudCodeProvider(routing: routing)
 
         let snapshot = await provider.refresh()
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         // Claude buckets come from the daily host (first wins); Gemini from the production host.
         XCTAssertEqual(snapshot.lines.map { used($0) }, [25, 10, 0, 20])
         assertSummaryRequests(routing, hosts: ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com"])
@@ -366,7 +366,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         let start = Date()
         let snapshot = await provider.refresh()
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         assertSummaryRequests(routing, hosts: ["daily-cloudcode-pa.googleapis.com"])
     }
 
@@ -386,7 +386,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
 
         let snapshot = await provider.refresh()
         XCTAssertNil(snapshot.errorCategory)
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
     }
 
     // MARK: - Provider integration: language-server transport
@@ -425,7 +425,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
 
         let snapshot = await provider.refresh()
         // Summary values win — not the single 1%-used line the legacy GetUserStatus configs would pool to.
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Claude and GPT", "Claude and GPT Weekly"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Weekly", "Other", "Other Weekly"])
         XCTAssertEqual(snapshot.lines.map { used($0) }, [25, 10, 60, 0])
         XCTAssertEqual(snapshot.plan, "Pro")
         XCTAssertFalse(routing.requests.contains { $0.url.path.hasSuffix("/GetCommandModelConfigs") })
@@ -477,7 +477,7 @@ final class AntigravityQuotaSummaryTests: XCTestCase {
         let snapshot = await provider.refresh()
         // Argon now draws from the shared Gemini pool, so it pools into Session: its 0.2 is the worst
         // fraction there and wins over Gemini 3 Pro's 0.5.
-        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Claude and GPT"])
+        XCTAssertEqual(snapshot.lines.map(\.label), ["Session", "Other"])
         XCTAssertEqual(snapshot.lines.map { used($0) }, [80, 20])
         XCTAssertEqual(snapshot.plan, "Pro")
     }

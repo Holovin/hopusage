@@ -15,7 +15,7 @@ struct AntigravityModelConfig: Sendable, Equatable {
 /// The authoritative source is the `RetrieveUserQuotaSummary` RPC (`parseQuotaSummary`): the shared
 /// Gemini and non-Gemini pools each have rolling 5-hour and weekly windows. Builds without that RPC
 /// fall back to the legacy per-model endpoints, whose fine-grained models collapse into the two 5h
-/// pool meters ("Session", "Claude and GPT"), each keeping the worst (lowest) remaining fraction in
+/// pool meters ("Session", "Other"), each keeping the worst (lowest) remaining fraction in
 /// its pool; the legacy data is 5h-only, so the weekly meters read "No data" there.
 enum AntigravityUsageMapper {
     /// Internal/duplicate model IDs that should never surface as a meter. Matched against the model ID
@@ -39,8 +39,8 @@ enum AntigravityUsageMapper {
         ("3p-weekly", AntigravityMetric.claudeWeeklyLabel, MetricPeriod.weekMs)
     ]
 
-    /// `RetrieveUserQuotaSummary` → up to four meters, ordered Session, Weekly, Claude and GPT,
-    /// Claude and GPT Weekly. Accepts both the LS envelope (`{"response": {"groups": …}}`) and the bare remote
+    /// `RetrieveUserQuotaSummary` → up to four meters, ordered Session, Weekly, Other,
+    /// Other Weekly. Accepts both the LS envelope (`{"response": {"groups": …}}`) and the bare remote
     /// payload (`{"groups": …}`).
     ///
     /// Nil means "not a summary" (undecodable body / no `groups` anywhere) and the caller may fall back
@@ -192,7 +192,7 @@ enum AntigravityUsageMapper {
     // MARK: - Line building (legacy pooling)
 
     /// Collapse model configs into the two quota-pool meters, keeping the worst fraction per pool and
-    /// ordering the Gemini pool ("Session") before Claude and GPT. Blacklisted and empty-label models are dropped.
+    /// ordering the Gemini pool ("Session") before the Other pool. Blacklisted and empty-label models are dropped.
     static func buildLines(_ configs: [AntigravityModelConfig]) -> [MetricLine] {
         var pooled: [String: (fraction: Double, resetTime: Date?)] = [:]
         for config in configs {
@@ -249,7 +249,7 @@ enum AntigravityUsageMapper {
     }
 
     static func sortKey(_ poolLabel: String) -> String {
-        // The Gemini pool ("Session") before Claude and GPT, matching the widget declaration order.
+        // The Gemini pool ("Session") before the Other pool, matching the widget declaration order.
         poolLabel == AntigravityMetric.sessionLabel ? "0_\(poolLabel)" : "1_\(poolLabel)"
     }
 
