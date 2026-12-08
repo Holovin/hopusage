@@ -47,6 +47,7 @@ final class QuotaNotificationEvaluator {
                 state: state,
                 fraction: data.remainingFraction,
                 resetsAt: data.resetsAt,
+                period: data.periodDurationMs.map { TimeInterval($0) / 1000 },
                 previous: previous,
                 toggles: toggles,
                 now: now
@@ -62,15 +63,26 @@ final class QuotaNotificationEvaluator {
             var next = result.newState
             var paceDelivered = false
             var underDelivered = false
+            var serverResetDelivered = false
             for milestone in result.fire {
                 let delivered = await deliver(milestone, data: data, providerID: metric.providerID,
                                               providerName: providerName, post: post)
                 if delivered {
-                    if milestone == .underTenPercent { underDelivered = true } else { paceDelivered = true }
+                    switch milestone {
+                    case .underTenPercent: underDelivered = true
+                    case .serverReset: serverResetDelivered = true
+                    case .healthyToClose, .closeToRunningOut: paceDelivered = true
+                    }
                     next.firedMilestones.insert(milestone)
                 }
             }
-            if result.fire.contains(where: { $0 != .underTenPercent }) && !paceDelivered {
+            // Fork: an undelivered early-reset alert keeps the old reading, so the next pass sees the
+            // same drop and retries.
+            if result.fire.contains(.serverReset) && !serverResetDelivered {
+                next.previousUsedFraction = previous.previousUsedFraction
+                next.resetsAt = previous.resetsAt
+            }
+            if result.fire.contains(where: { $0 == .healthyToClose || $0 == .closeToRunningOut }) && !paceDelivered {
                 next.previousBucket = previous.previousBucket
             }
             if result.fire.contains(.underTenPercent) && !underDelivered {
@@ -132,7 +144,7 @@ final class QuotaNotificationEvaluator {
     }
 
     private static func toggleDescription(_ toggles: PaceNotificationToggles) -> String {
-        "under10=\(toggles.underTenPercent),close=\(toggles.healthyToClose),runOut=\(toggles.closeToRunningOut)"
+        "under10=\(toggles.underTenPercent),close=\(toggles.healthyToClose),runOut=\(toggles.closeToRunningOut),serverReset=\(toggles.serverReset)"
     }
 
     private static func milestoneDescription(_ milestones: Set<PaceMilestone>) -> String {

@@ -15,6 +15,7 @@ final class NotificationSettingsStore {
     private static let underTenKey = "openusage.notifications.underTenPercent"
     private static let healthyToCloseKey = "openusage.notifications.healthyToClose"
     private static let closeToRunningOutKey = "openusage.notifications.closeToRunningOut"
+    private static let serverResetKey = "openusage.notifications.serverReset"
 
     /// Alert the first time a metric drops under 10% remaining for the period.
     var underTenPercent: Bool {
@@ -31,11 +32,17 @@ final class NotificationSettingsStore {
         didSet { defaults.set(closeToRunningOut, forKey: Self.closeToRunningOutKey) }
     }
 
+    /// Fork: alert when a provider resets a limit to 0% ahead of schedule.
+    var serverReset: Bool {
+        didSet { defaults.set(serverReset, forKey: Self.serverResetKey) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.underTenPercent = defaults.bool(forKey: Self.underTenKey, default: false)
         self.healthyToClose = defaults.bool(forKey: Self.healthyToCloseKey, default: false)
         self.closeToRunningOut = defaults.bool(forKey: Self.closeToRunningOutKey, default: false)
+        self.serverReset = defaults.bool(forKey: Self.serverResetKey, default: false)
     }
 
     /// The per-milestone toggles as the pure logic consumes them.
@@ -43,19 +50,21 @@ final class NotificationSettingsStore {
         PaceNotificationToggles(
             underTenPercent: underTenPercent,
             healthyToClose: healthyToClose,
-            closeToRunningOut: closeToRunningOut
+            closeToRunningOut: closeToRunningOut,
+            serverReset: serverReset
         )
     }
 
     /// True when at least one trigger is on — used to decide whether to request authorization (when the
     /// first trigger is turned on) and whether the Settings permission notice should show. Turning all
     /// three off silences everything.
-    var anyEnabled: Bool { underTenPercent || healthyToClose || closeToRunningOut }
+    var anyEnabled: Bool { underTenPercent || healthyToClose || closeToRunningOut || serverReset }
 
     /// Restores all three triggers to their default (off) — the Settings "Reset All Settings" path.
     func resetToDefaults() {
         underTenPercent = false
         healthyToClose = false
         closeToRunningOut = false
+        serverReset = false
     }
 }

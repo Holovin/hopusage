@@ -9,6 +9,9 @@ enum PaceMilestone: String, CaseIterable, Hashable, Sendable {
     case healthyToClose
     /// Pace verdict worsened from close-to-limit (yellow) to running-out (red).
     case closeToRunningOut
+    /// Fork: the provider reset the limit early — usage dropped to 0% well before the scheduled reset
+    /// and a fresh full-length window started (see `PaceNotificationLogic.isEarlyServerReset`).
+    case serverReset
 }
 
 extension PaceMilestone {
@@ -18,6 +21,7 @@ extension PaceMilestone {
         case .underTenPercent: return "Almost Out"
         case .healthyToClose: return "Cutting It Close"
         case .closeToRunningOut: return "Will Run Out"
+        case .serverReset: return "Server Resets"
         }
     }
 
@@ -31,6 +35,7 @@ extension PaceMilestone {
         case .underTenPercent: return "Under 10% usage remaining for this window."
         case .healthyToClose: return "Projected to finish close to your limit."
         case .closeToRunningOut: return "Projected to finish before the limit resets."
+        case .serverReset: return "Usage was reset to 0% ahead of schedule."
         }
     }
 
@@ -40,6 +45,7 @@ extension PaceMilestone {
         case .underTenPercent: return "Alert when a limit drops below 10% remaining."
         case .healthyToClose: return "Alert when a limit is projected to finish with little left."
         case .closeToRunningOut: return "Alert when a limit is projected to finish before it resets."
+        case .serverReset: return "Alert when a provider resets a limit to 0% before its scheduled reset."
         }
     }
 }
@@ -75,6 +81,9 @@ struct NotificationState: Equatable, Sendable {
     /// True once the first real (non-untracked) observation has been recorded as the baseline. Until
     /// then, an already-bad metric at launch is recorded without firing; after, worsening edges fire.
     var primed: Bool = false
+    /// Fork: the used share (0...1) on the previous observation with data, so an early drop to 0% can
+    /// be told apart from a metric that was already at 0%.
+    var previousUsedFraction: Double?
 }
 
 /// Which of the three independent per-milestone toggles are currently on.
@@ -82,12 +91,14 @@ struct PaceNotificationToggles: Sendable {
     var underTenPercent: Bool
     var healthyToClose: Bool
     var closeToRunningOut: Bool
+    var serverReset: Bool = false
 
     func isOn(_ milestone: PaceMilestone) -> Bool {
         switch milestone {
         case .underTenPercent: return underTenPercent
         case .healthyToClose: return healthyToClose
         case .closeToRunningOut: return closeToRunningOut
+        case .serverReset: return serverReset
         }
     }
 }
@@ -135,15 +146,28 @@ enum PaceNotificationLogic {
         /// (callers pass `WidgetData.remainingFraction`, not the display-mode-dependent `fraction`).
         fraction: Double,
         resetsAt: Date?,
+        /// The window's standard length, for the early-reset check. `nil` turns that check off.
+        period: TimeInterval? = nil,
         previous: NotificationState,
         toggles: PaceNotificationToggles,
         now: Date
     ) -> Transition {
         var next = previous
 
+        // Fork: an early server reset also starts a new window, though the old reset is still ahead.
+        let earlyReset = state != .noData && isEarlyServerReset(
+            usedFraction: 1 - fraction,
+            resetsAt: resetsAt,
+            previousUsedFraction: previous.previousUsedFraction,
+            previousReset: previous.resetsAt,
+            period: period,
+            now: now
+        )
+        if state != .noData { next.previousUsedFraction = 1 - fraction }
+
         // New window: reset dedup. A nil-or-equal reset keeps the window; a reset appearing where there
         // was none or moving later by more than the jitter tolerance starts fresh.
-        if resetWindowAdvanced(resetsAt: resetsAt, previousReset: previous.resetsAt, now: now) {
+        if earlyReset || resetWindowAdvanced(resetsAt: resetsAt, previousReset: previous.resetsAt, now: now) {
             next.firedMilestones = []
             next.wasUnderTenPercent = false
             next.previousBucket = .untracked
@@ -173,6 +197,10 @@ enum PaceNotificationLogic {
         }
 
         var fire: [PaceMilestone] = []
+
+        if earlyReset {
+            maybeFire(.serverReset, into: &fire, state: &next, toggles: toggles)
+        }
 
         // Pace-verdict edges — only for live-pace states (`.level` has no pace projection, so no pace
         // milestones for it). Severity order: untracked(-1) < healthy(0) < close(1) < runningOut(2).
@@ -248,6 +276,32 @@ enum PaceNotificationLogic {
         case .close: return 1
         case .runningOut: return 2
         }
+    }
+
+    /// Fork: how far from the scheduled reset a drop to 0% still counts as that reset (clock skew and
+    /// refresh lag), and how far the new reset may sit from "now + window length" (providers round it,
+    /// and the reset may have happened up to a refresh interval before we saw it).
+    static let scheduledResetTolerance: TimeInterval = 5 * 60
+    static let newWindowTolerance: TimeInterval = 60 * 60
+
+    /// Fork: an unscheduled reset by the provider. All must hold:
+    /// - something was used on the previous observation, and now 0% is used;
+    /// - the scheduled reset is still more than 5 minutes away (a drop around it is the normal reset);
+    /// - the new reset sits about one full window from now ("now + 7 days" for a weekly limit).
+    static func isEarlyServerReset(
+        usedFraction: Double,
+        resetsAt: Date?,
+        previousUsedFraction: Double?,
+        previousReset: Date?,
+        period: TimeInterval?,
+        now: Date
+    ) -> Bool {
+        let zero = 0.005 // rounds to "0%"
+        guard let previousUsedFraction, previousUsedFraction >= zero, usedFraction < zero,
+              let resetsAt, let previousReset, let period, period > 0 else { return false }
+        guard previousReset.timeIntervalSince(now) > scheduledResetTolerance else { return false }
+        let expected = now.addingTimeInterval(period)
+        return abs(resetsAt.timeIntervalSince(expected)) <= newWindowTolerance
     }
 
     /// Reset timestamps can carry provider-side millisecond jitter. For notification dedupe, only a

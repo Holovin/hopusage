@@ -34,6 +34,8 @@ struct SettingsScreen: View {
     /// Gates the destructive Reset All Settings action behind a confirmation alert. Settings remains
     /// mounted after its first visit, so leaving the screen must explicitly dismiss a pending alert.
     @State private var isPresentingResetConfirm = false
+    /// Fork: reveals the "Send Test Alert" button in the Notifications header.
+    @State private var isNotificationsHeaderHovered = false
     /// Remounts `ShortcutRecorderField` after a reset. The field seeds its chip from the
     /// KeyboardShortcuts store only on appear (the store isn't observable), so without a fresh
     /// identity the still-mounted Settings screen would keep showing the cleared shortcut.
@@ -297,12 +299,24 @@ struct SettingsScreen: View {
                             ? "Notifications are turned off for HopUsage. Enable them in System Settings."
                             : "HopUsage needs permission to send alerts.")
                 }
+                Spacer(minLength: 8)
+                // Fork: a hover-revealed button that posts one test alert, to check macOS shows them.
+                Button("Send Test Alert") { sendTestAlert() }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .opacity(isNotificationsHeaderHovered ? 1 : 0)
+                    .allowsHitTesting(isNotificationsHeaderHovered)
+                    .animation(.easeOut(duration: 0.12), value: isNotificationsHeaderHovered)
             }
             .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .onHover { isNotificationsHeaderHovered = $0 }
             VStack(spacing: 0) {
                 notifToggleRow(.underTenPercent, isOn: $notifications.underTenPercent)
                 notifToggleRow(.healthyToClose, isOn: $notifications.healthyToClose)
                 notifToggleRow(.closeToRunningOut, isOn: $notifications.closeToRunningOut)
+                notifToggleRow(.serverReset, isOn: $notifications.serverReset)
                 if needsAttention {
                     notificationsActionRow
                 }
@@ -317,6 +331,20 @@ struct SettingsScreen: View {
                 AppNotifications.shared.requestAuthorization()
                 Task { await refreshNotificationsAuth() }
             }
+        }
+    }
+
+    /// Fork: posts one test alert (asking for permission first if it's still undecided), then refreshes
+    /// the permission notice.
+    private func sendTestAlert() {
+        Task {
+            _ = await AppNotifications.shared.post(
+                idPrefix: "test",
+                title: "Test Alert",
+                subtitle: "HopUsage",
+                body: "Notifications are working."
+            )
+            await refreshNotificationsAuth()
         }
     }
 
