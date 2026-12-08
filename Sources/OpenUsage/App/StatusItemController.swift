@@ -12,9 +12,17 @@ import SwiftUI
 /// whose `canBecomeKey` is `true` becomes key the instant it's ordered front, *without* activating the
 /// app, so keyboard input (Esc/Return navigation, the Settings shortcut recorder) works on the first
 /// try. (The pattern keyboard-first menu-bar apps use; cross-checked via GitHits.)
-final class MenuBarPanel: NSPanel {
+class MenuBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let configuredLevel = level
+        super.makeKeyAndOrderFront(sender)
+        // AppKit can reset the panel to the normal window level on macOS 27, so it opens behind other
+        // apps' windows. Put the configured level back.
+        level = configuredLevel
+    }
 }
 
 /// Owns the menu-bar status item and the panel that shows the dashboard.
