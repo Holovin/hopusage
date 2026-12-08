@@ -15,10 +15,19 @@ struct PopoverFooter: View {
             if screen == .customize {
                 EmptyView()
             } else {
-                HStack(alignment: .center, spacing: 8) {
-                    footerIdentity
+                // Fork: one line — refresh status on the left, the version on the right. The Options
+                // button is switched off (`showsOptionsButton`); its items live in the metric rows'
+                // right-click menu, and its shortcuts (⌘, ⏎ ⌘Q) still work.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    footerStatus
                     Spacer(minLength: 8)
-                    HeaderView(screen: screen)
+                    Text("v\(AppInfo.version)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if Self.showsOptionsButton {
+                        HeaderView(screen: screen)
+                    }
                 }
             }
         }
@@ -48,9 +57,11 @@ struct PopoverFooter: View {
         )
     }
 
-    private var footerIdentity: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("v\(AppInfo.version)")
+    /// Fork: the footer's Options menu button is switched off. Flip it to bring it back.
+    private static let showsOptionsButton = false
+
+    private var footerStatus: some View {
+        Group {
             if let notice = layout.pinLimitNotice {
                 Text(notice)
                     .foregroundStyle(Theme.notice)
@@ -64,11 +75,12 @@ struct PopoverFooter: View {
         .animation(Motion.spring, value: layout.pinLimitNotice)
     }
 
+    /// Fork: reads "Last updated 3m ago"; the countdown to the next pass moved into its tooltip.
     private var nextUpdateButton: some View {
-        Button {
-            refreshNow()
-        } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Button {
+                refreshNow()
+            } label: {
                 HStack(spacing: 5) {
                     Text(updateStatusText(now: context.date))
                         .monospacedDigit()
@@ -77,13 +89,13 @@ struct PopoverFooter: View {
                         MotionAwareProgressView(controlSize: .mini)
                     }
                 }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .keyboardShortcut("r", modifiers: .command)
+            .hoverTooltip("\(Self.nextUpdateText(dataStore: dataStore, now: context.date))\nRefresh now (⌘R)")
+            .disabled(isUpdating)
         }
-        .buttonStyle(.plain)
-        .keyboardShortcut("r", modifiers: .command)
-        .hoverTooltip("Refresh now (⌘R)")
-        .disabled(isUpdating)
     }
 
     private var isUpdating: Bool {
@@ -97,7 +109,17 @@ struct PopoverFooter: View {
 
     private func updateStatusText(now: Date) -> String {
         if isUpdating { return "Updating…" }
-        return Self.nextUpdateText(dataStore: dataStore, now: now)
+        return Self.lastUpdateText(lastRefreshAt: dataStore.lastRefreshAt, now: now)
+    }
+
+    /// Fork: how long ago the last refresh pass finished — "Last updated just now" under a minute,
+    /// then "3m ago" / "2h 5m ago".
+    static func lastUpdateText(lastRefreshAt: Date?, now: Date) -> String {
+        guard let lastRefreshAt else { return "Not updated yet" }
+        let minutes = Int(max(0, now.timeIntervalSince(lastRefreshAt)) / 60)
+        if minutes < 1 { return "Last updated just now" }
+        if minutes < 60 { return "Last updated \(minutes)m ago" }
+        return "Last updated \(minutes / 60)h \(minutes % 60)m ago"
     }
 
     /// Counts down to the scheduler's next pass. Before the loop's first sleep (or without a loop, as

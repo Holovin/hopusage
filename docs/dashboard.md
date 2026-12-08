@@ -56,22 +56,25 @@ Rows with a reset date tick every 30 seconds, so countdowns and pace stay live b
 
 ## Right-click menus
 
-Every row: **Hide · Star for menu bar / Unstar · Refresh \<provider\> · Customize…** (Customize opens straight to that provider's metrics.)
-Provider headers: **Hide \<provider\> · Refresh \<provider\> · Customize…** (Hide turns the whole provider off; turn it back on in Customize. Customize opens straight to that provider's metrics.) plus **Share Screenshot** (see below).
+Every row: **Hide · Star for menu bar / Unstar · Refresh \<provider\> · Customize…** (Customize opens straight to that provider's metrics.) Below them, the same items as the footer's **Options** menu: **Settings · Share Screenshot ▸ · About HopUsage · Quit HopUsage**.
+Provider headers: **Hide \<provider\> · Refresh \<provider\> · Customize…** (Hide turns the whole provider off; turn it back on in Customize. Customize opens straight to that provider's metrics.). Below them, the same Options items as the rows: **Settings · Share Screenshot ▸ · About HopUsage · Quit HopUsage**.
 
 ## Share
 
 Copy a clean, branded PNG of one provider's usage to your clipboard, ready to paste into a chat, a tweet, or a doc. There are two ways to reach it:
 
-- Right-click a provider header and choose **Share Screenshot**.
+- Right-click a provider header or any metric row and choose **Share Screenshot** ▸ *\<provider\>*.
 - Open the footer's **Options** menu and choose **Share Screenshot** ▸ *\<provider\>*. The submenu lists every provider currently showing on the dashboard.
 
 The image is a flexible-height PNG using the app's look — the provider's mark and name up top, the metric rows you currently see for that provider, and a small HopUsage mark centered at the bottom. It follows your Light/Dark appearance and shows everything on the card as-is (nothing is hidden or blurred).
 
 ## Footer
 
-> **Fork note:** the Options menu has no **Check for Updates…** (the updater is switched off) and no
-> **Report an Issue…** item. The paragraph below describes the original menu.
+> **Fork note:** the footer is one line: **Last updated 3m ago** on the left (click it or press **⌘R** to
+> refresh; hover for the countdown to the next update) and the app version on the right. The Options
+> button is switched off (`PopoverFooter.showsOptionsButton`); its items — Settings, Share Screenshot,
+> About, Quit — are in every metric row's right-click menu, without **Check for Updates…** (the updater
+> is switched off) or **Report an Issue…**. The paragraph below describes the original footer.
 
 The bar pinned to the bottom of the popover. On the left: the app version, and a live "Next update in …" countdown you can click (or press **⌘R**) to refresh right away. On the right: an **Options** menu button. It holds everything in one place — **Customize**, **Settings**, **Share Screenshot** (submenu of providers), **Check for Updates…**, **Report an Issue…**, **About HopUsage**, and **Quit HopUsage**. **Report an Issue…** opens GitHub's issue chooser in your browser.
 

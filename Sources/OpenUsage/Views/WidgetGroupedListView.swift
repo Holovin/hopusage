@@ -78,7 +78,9 @@ struct WidgetGroupedListView: View {
                 openCustomize(for: group.provider.id)
             }
             Divider()
-            Button("Share Screenshot") { _ = shareCard(group) }
+            OptionsMenuItems(includesCustomize: false)
+            // Fork: the footer's Options items, the same block as the metric rows' menu (the Options
+            // button is switched off). Its Share Screenshot submenu replaces the header's own item.
         }
     }
 
@@ -285,6 +287,9 @@ struct WidgetGroupedListView: View {
     private func openCustomize(for providerID: String) {
         withAnimation(Motion.modeSwitch) {
             layout.customizeProviderID = providerID
+        // Fork: the footer's Options items too, so everything is one right-click away.
+        Divider()
+        OptionsMenuItems(includesCustomize: false)
             layout.isEditing = true
         }
     }
