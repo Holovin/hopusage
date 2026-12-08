@@ -244,7 +244,7 @@ struct ClaudeAuthStore: Sendable {
         return true
     }
 
-    /// Why the live-usage endpoint (`/api/oauth/usage`, which backs Session / Weekly / Sonnet / Extra
+    /// Why the live-usage endpoint (`/api/oauth/usage`, which backs Session / Weekly / Fable / Extra
     /// Usage) can or can't be called for a credential. Reading usage requires the `user:profile` scope,
     /// so a token that only carries `user:inference` (e.g. one minted by `claude setup-token`) can't —
     /// and the provider surfaces that as a friendly "re-login" notice instead of silently blank bars.

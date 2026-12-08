@@ -81,7 +81,7 @@ enum DefaultLayout {
     static let pinnedMetricIDs: [String] = []
 
     /// Metrics placed in the per-provider On Demand section on a fresh install. This is
-    /// membership, not enablement: optional disabled rows like Sonnet or Cursor Requests/Credits are
+    /// membership, not enablement: optional disabled rows like Cursor Requests/Credits are
     /// listed here so if the user enables them later they appear below the caret by default.
     /// Filtered to the active registry by `LayoutStore`, and only seeded on a genuinely fresh launch
     /// (existing layouts keep everything always-shown unless they reset customization).
@@ -91,8 +91,8 @@ enum DefaultLayout {
         "antigravity.claude", "antigravity.claudeWeekly",
         "antigravity.today", "antigravity.yesterday", "antigravity.last30",
         // Claude's core meters (Session, Weekly, Fable, Extra, Usage Trend) stay above the fold;
-        // optional Sonnet, reset grants, and spend-history rows sit below the caret.
-        "claude.sonnet", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
+        // reset grants and spend-history rows sit below the caret.
+        "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
         // Codex's core Session/Weekly meters and Usage Trend stay above the fold; Spark (the optional
         // model-specific limits), credits, reset details, and spend rows sit below the caret.
         "codex.spark", "codex.sparkWeekly",

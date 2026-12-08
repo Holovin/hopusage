@@ -26,7 +26,6 @@ enum ClaudeUsageMapper {
         var lines: [MetricLine] = []
         appendUsageWindow(body["five_hour"], label: "Session", periodDurationMs: sessionPeriodMs, to: &lines)
         appendUsageWindow(body["seven_day"], label: "Weekly", periodDurationMs: weeklyPeriodMs, to: &lines)
-        appendUsageWindow(body["seven_day_sonnet"], label: "Sonnet", periodDurationMs: weeklyPeriodMs, to: &lines)
         appendScopedWeeklyLimit(body["limits"], modelName: "Fable", label: "Fable", to: &lines)
         appendExtraUsage(body["extra_usage"], to: &lines)
 
@@ -76,7 +75,7 @@ enum ClaudeUsageMapper {
     /// Labels of the lines `mapUsageResponse` produces from the live usage endpoint (everything else on a
     /// Claude snapshot is recomputed locally or is a rate-limit notice).
     static let liveLimitLabels: Set<String> = [
-        "Session", "Weekly", "Sonnet", "Fable", "Extra usage spent", "Rate Limit Resets"
+        "Session", "Weekly", "Fable", "Extra usage spent", "Rate Limit Resets"
     ]
 
     /// Snapshot shown when the usage endpoint rate-limits us and there is no last-good usage to fall back

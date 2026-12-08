@@ -94,7 +94,7 @@ A provider's **detail** has a back button and provider-specific Reset control in
 
 Drag-reorder also works directly on the dashboard — drag a row within its provider, drag it across the caret boundary while the card is open, or drag a provider header to reorder sections. On a Force Touch trackpad you'll feel a light tap each time the dragged item snaps into a new slot.
 
-The default reset layout keeps each provider's core quota meters and Usage Trend always visible, then tucks balances, reset details, and spend-history rows on demand. Optional detail rows like Claude Sonnet and Grok Build Requests/Credits stay off by default, but start on demand if you enable them.
+The default reset layout keeps each provider's core quota meters and Usage Trend always visible, then tucks balances, reset details, and spend-history rows on demand. Optional detail rows like Grok Build Requests/Credits stay off by default, but start on demand if you enable them.
 
 If a card is missing for a while (signed out, or an account not found at launch), its Customize choices are kept: editing other cards meanwhile doesn't reset its enabled, starred, or on-demand metrics, and it returns as you left it. **Reset All Customization** resets missing cards too.
 

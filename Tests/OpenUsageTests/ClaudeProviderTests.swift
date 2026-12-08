@@ -198,7 +198,8 @@ final class ClaudeUsageMapperTests: XCTestCase {
         XCTAssertEqual(mapped.plan, "Ultra")
         XCTAssertEqual(progress(mapped.lines, "Session")?.used, 10)
         XCTAssertEqual(progress(mapped.lines, "Weekly")?.periodDurationMs, ClaudeUsageMapper.weeklyPeriodMs)
-        XCTAssertEqual(progress(mapped.lines, "Sonnet")?.used, 5)
+        // Fork: the Sonnet weekly window is no longer shown.
+        XCTAssertNil(progress(mapped.lines, "Sonnet"))
         XCTAssertEqual(progress(mapped.lines, "Extra usage spent")?.used, 5)
         XCTAssertEqual(progress(mapped.lines, "Extra usage spent")?.limit, 10)
     }
@@ -489,7 +490,7 @@ final class ClaudeProviderTests: XCTestCase {
             response,
             credentials: state.oauth
         )
-        for label in ["Session", "Weekly", "Sonnet"] {
+        for label in ["Session", "Weekly"] {
             let resetsAt = Self.progress(mapped.lines, label)?.resetsAt
             print("LIVE mapped \(label) resetsAt=", resetsAt as Any)
         }

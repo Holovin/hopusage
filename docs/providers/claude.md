@@ -12,13 +12,12 @@ the same account and organization through both Claude Code and Claude Desktop st
 | Session | 5-hour rolling window usage |
 | Weekly | 7-day window usage |
 | Fable | Separate weekly Fable limit (model-scoped window from the `limits` array) |
-| Sonnet | Separate weekly Sonnet limit (plan-dependent) |
 | Extra Usage | Extra-usage credits spent against your monthly cap, in the account's billing currency. Titled Spend on an Enterprise plan, where it is the whole monthly bill |
 | Rate Limit Resets | One-off usage-limit resets Anthropic grants (e.g. a model-launch reset for Pro and Max), shown as a count (e.g. `1 available`); hover the value for a timeline of when each must be used by |
 | Today / Yesterday / Last 30 Days | Local spend, as cost, tokens, or both (see below) |
 
-Fable is enabled and always visible directly below Weekly by default. Sonnet stays off until you
-enable it in Customize. Rate Limit Resets is on but tucked behind the caret. When Claude reports your plan name, HopUsage shows it beside the provider name.
+Fable is enabled and always visible directly below Weekly by default. Fork: the separate Sonnet
+weekly limit is no longer shown. Rate Limit Resets is on but tucked behind the caret. When Claude reports your plan name, HopUsage shows it beside the provider name.
 The plan comes from Anthropic's live account profile, so an upgrade (say, Max to Ultra) shows up on
 the next refresh without signing in to Claude Code again. If the profile can't be read, the badge falls
 back to the plan saved with your login.

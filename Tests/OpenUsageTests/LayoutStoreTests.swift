@@ -674,7 +674,6 @@ final class LayoutStoreTests: XCTestCase {
         ]))
         XCTAssertTrue(store.isMetricEnabled("claude.fable"))
         XCTAssertFalse(store.isPinned("claude.fable"))
-        XCTAssertFalse(store.isMetricEnabled("claude.sonnet"))
         XCTAssertTrue(store.isMetricEnabled("codex.session"))
         XCTAssertFalse(store.isPinned("codex.session"))
         XCTAssertFalse(store.isPinned("codex.weekly"))
@@ -690,13 +689,13 @@ final class LayoutStoreTests: XCTestCase {
             ($0.provider.id, $0.expandedMetrics.map(\.id))
         })
 
-        // Claude's core meters keep Fable directly below Weekly; optional Sonnet and spend-history
-        // rows go below the caret.
+        // Claude's core meters keep Fable directly below Weekly; reset grants and spend-history rows go
+        // below the caret.
         XCTAssertEqual(primaryByProvider["claude"], [
             "claude.session", "claude.weekly", "claude.fable", "claude.extra", "claude.trend"
         ])
         XCTAssertEqual(expandedByProvider["claude"], [
-            "claude.sonnet", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30"
+            "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30"
         ])
         XCTAssertEqual(primaryByProvider["codex"], ["codex.session", "codex.weekly", "codex.trend"])
         // Spark (the optional model-specific limits) leads the On Demand section, before credits.
