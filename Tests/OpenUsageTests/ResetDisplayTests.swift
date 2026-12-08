@@ -140,12 +140,14 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(data.resetTooltip(now: now), WidgetData.freshSessionTooltip)
     }
 
-    /// Fork: the bar tooltip leads with the used reading, then the pace projection at reset.
+    /// Fork: the bar tooltip leads with the metric and its used reading, then the pace projection at reset.
     func testMeterTooltipShowsUsedThenProjection() {
         let data = WidgetData(title: "Session", icon: .providerMark("claude"), kind: .percent,
                               used: 12, limit: 100, displayMode: .remaining)
-        XCTAssertEqual(data.meterTooltip(for: .healthy(projectedFraction: 0.16)), "12% used\n~84% left at reset")
-        XCTAssertEqual(data.meterTooltip(for: .level(.normal)), "12% used")
+        XCTAssertEqual(data.meterTooltip(for: .healthy(projectedFraction: 0.16)), "Session: 12% used\n~84% left at reset")
+        XCTAssertEqual(data.meterTooltip(for: .level(.normal)), "Session: 12% used")
+        XCTAssertEqual(data.meterTooltip(for: .runningOut(eta: "Limit in 3h", projectedFraction: 1.12)),
+                       "Session: 12% used\nLimit in 3h\n~12% over limit at reset")
     }
 
     func testNonSessionWindowNeverReadsNotStarted() {
@@ -221,8 +223,6 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertNil(data.expirySeverity(now: now))
     }
 
-    }
-
     /// Fork: a yellow or red dot gets the time left before it; a blue one doesn't.
     func testExpiryCountdownShowsOnlyForYellowOrRed() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -238,6 +238,8 @@ final class ResetDisplayTests: XCTestCase {
 
         data.expiriesAt = [now.addingTimeInterval(WidgetData.expiryWarningWindow + 24 * 3600)]
         XCTAssertNil(data.expiryCountdown(now: now))
+    }
+
     func testNoExpiryTooltipWhenNoExpiries() {
         // The empty state — "0 available" — and any row without expiries carry no expiry tooltip.
         var data = WidgetData(title: "Rate Limit Resets", icon: .providerMark("codex"),

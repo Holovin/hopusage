@@ -98,17 +98,20 @@ struct ReorderLiftPreview: View {
         isExpanded: Bool
     ) -> some View {
         // Same anatomy as the live dashboard section (`WidgetGroupedListView.section` + `container`):
-        // header over the shared metric card, at the density's header→card spacing.
-        VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
-            ProviderSectionHeader(provider: provider, plan: plan)
-                .padding(.horizontal, 8)
-
+        // fork: the header is the first line inside the shared metric card.
+        VStack(alignment: .leading, spacing: 0) {
             DashboardMetricCard {
+                ProviderSectionHeader(provider: provider, plan: plan)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if dividerIndex == index {
                         DashboardMetricCardSeparator()
                     }
-                    WidgetRowView(data: row)
+                    WidgetRowView(
+                        data: row,
+                        hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: provider.id)
+                    )
                 }
                 if dividerIndex == rows.count {
                     DashboardMetricCardSeparator()

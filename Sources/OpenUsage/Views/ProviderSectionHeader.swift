@@ -49,37 +49,24 @@ struct ProviderSectionHeader: View {
     }
 
     var body: some View {
+        // Fork: the name leads; the plan and the provider mark sit at the trailing edge
+        // ("Claude ········· Pro [mark]"). Hovering the header swaps the mark for the copy-screenshot
+        // button in the same slot.
         HStack(spacing: 5) {
-            // The provider mark replaces the dashboard's visual drag grip. Reordering still belongs
-            // to the whole header at the caller, so the logo itself stays presentational.
-            ProviderIcon(source: provider.icon, inset: 0.04)
-                .frame(width: density.headerIconSize, height: density.headerIconSize)
-                .partyPulse(partyMode)
-            // Baseline-aligned pair: the plan badge (and stale tag) are smaller type and sit on the
-            // name's text baseline, so the words line up along the bottom rather than floating centered.
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                // Give the plan first choice of the available width, while still allowing an oversized
-                // plan to truncate. Account names and the lower-priority stale tag yield space first.
-                Text(provider.displayName)
-                    .font(.system(size: density.headerPointSize, weight: .semibold))
-                    .foregroundStyle(.primary)
+            Text(provider.displayName)
+                .font(.system(size: density.labelPointSize, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            // Tertiary: outdated content, not something the user acts on. Short by design ("Outdated");
+            // the precise age rides in the hover tooltip. Hidden while a refresh is in flight: the
+            // spinner already says "working on it".
+            if let staleness, !refreshing {
+                Text(staleness.label)
+                    .font(.system(size: density.supportingPointSize))
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
-                    .layoutPriority(1)
-                if let plan {
-                    ProviderPlanBadge(plan: plan)
-                        .layoutPriority(2)
-                }
-                // Tertiary, below the plan in hierarchy: outdated content, not something the user acts on.
-                // Short by design ("Outdated") so it never pushes the plan name onto a second line — the
-                // precise age rides in the hover tooltip. Hidden while a refresh is in flight: the spinner
-                // already says "working on it".
-                if let staleness, !refreshing {
-                    Text(staleness.label)
-                        .font(.system(size: density.planBadgePointSize))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .hoverTooltip(staleness.tooltip)
-                }
+                    .hoverTooltip(staleness.tooltip)
             }
             if refreshing {
                 MotionAwareProgressView(controlSize: .mini)
@@ -92,6 +79,29 @@ struct ProviderSectionHeader: View {
                     .accessibilityLabel(warning)
             }
             Spacer(minLength: 8)
+            if let plan {
+                ProviderPlanBadge(plan: plan)
+                    .layoutPriority(2)
+            }
+            markSlot
+        }
+        // Fork: 2 pt each side, so inside the card (12 pt) the name and the mark meet the rows' 14 pt edges.
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+
+    /// The provider mark, presentational (reordering belongs to the whole header at the caller). With a
+    /// copy action it trades places with the copy button while the header is hovered.
+    private var markSlot: some View {
+        let showsCopy = onCopyScreenshot != nil && isHovered
+        return ZStack {
+            ProviderIcon(source: provider.icon, inset: 0.04)
+                .frame(width: density.headerIconSize, height: density.headerIconSize)
+                .partyPulse(partyMode)
+                .opacity(showsCopy ? 0 : 1)
+                .animation(.easeOut(duration: 0.12), value: showsCopy)
             if let onCopyScreenshot {
                 CopyFeedbackButton(
                     accessibilityLabel: "Copy \(provider.displayName) Screenshot",
@@ -100,11 +110,6 @@ struct ProviderSectionHeader: View {
                 )
             }
         }
-        .padding(.leading, 2)
-        .padding(.trailing, 4)
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
     }
 }
 
@@ -117,8 +122,9 @@ struct ProviderPlanBadge: View {
         // Plain text — no pill/capsule — for a cleaner header. Secondary (not tertiary): the plan
         // name is information the user reads, and tertiary on glass is reserved for inactive
         // content. The smaller point size alone keeps it subordinate to metric values.
+        // Fork: the plan takes the rows' supporting size ("12% used", the reset time).
         Text(plan)
-            .font(.system(size: density.planBadgePointSize))
+            .font(.system(size: density.supportingPointSize))
             .foregroundStyle(.secondary)
             .lineLimit(1)
     }

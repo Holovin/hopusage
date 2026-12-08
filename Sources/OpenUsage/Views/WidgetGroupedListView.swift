@@ -44,10 +44,8 @@ struct WidgetGroupedListView: View {
     }
 
     private func section(_ group: ProviderGroup) -> some View {
-        VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
-            header(group)
-            container(group)
-        }
+        // Fork: the provider header sits inside the card, as its first line.
+        container(group)
         .opacity(activeProviderID == group.provider.id ? 0 : 1)
         .reorderFrame(id: group.provider.id, in: .named(reorderSpaceName))
     }
@@ -61,8 +59,12 @@ struct WidgetGroupedListView: View {
             staleness: dataStore.stalenessHint(for: group.provider.id),
             onCopyScreenshot: { shareCard(group) }
         )
-        // Keep the provider mark and hover-revealed copy control aligned with the card's content edges.
-        .padding(.horizontal, 8)
+        // Fork: inside the card, so the mark lines up with the rows' 14 pt text edge (the header adds 2).
+        .padding(.horizontal, 12)
+        // Fork: 4 pt more above the header; 4 pt more below it offsets the bar rows' 2 pt shorter top,
+        // so the first bar sits 2 pt further down.
+        .padding(.top, 4)
+        .padding(.bottom, 4)
         .highPriorityGesture(providerDragGesture(for: group))
         .contextMenu {
             // Hides the whole provider section (the Customize provider list brings it back). Mirrors
@@ -77,10 +79,10 @@ struct WidgetGroupedListView: View {
             Button("Customize…") {
                 openCustomize(for: group.provider.id)
             }
-            Divider()
-            OptionsMenuItems(includesCustomize: false)
             // Fork: the footer's Options items, the same block as the metric rows' menu (the Options
             // button is switched off). Its Share Screenshot submenu replaces the header's own item.
+            Divider()
+            OptionsMenuItems(includesCustomize: false)
         }
     }
 
@@ -152,6 +154,7 @@ struct WidgetGroupedListView: View {
         )
         // Same card builder the lifted preview uses, so the floating chip can't drift from the live card.
         return DashboardMetricCard {
+            header(group)
             // One stable list keeps the drag-owning metric row alive when it crosses the separator.
             // Separate always-shown/expanded loops can tear that source view down before `onEnded` fires,
             // leaving the lift overlay visible until another drag forces a reset.
@@ -240,7 +243,8 @@ struct WidgetGroupedListView: View {
             data: data,
             onToggleResetDisplay: { dataStore.resetDisplayMode.toggle() },
             onToggleMeterStyle: { dataStore.meterStyle.toggle() },
-            condensedTop: condensedTop
+            condensedTop: condensedTop,
+            hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: providerID)
         )
             .environment(\.resetClaim, resetClaims[providerID])
             .contentShape(Rectangle())
@@ -281,15 +285,15 @@ struct WidgetGroupedListView: View {
         Button("Customize…") {
             openCustomize(for: providerID)
         }
+        // Fork: the footer's Options items too, so everything is one right-click away.
+        Divider()
+        OptionsMenuItems(includesCustomize: false)
     }
 
     /// From the dashboard, jump straight into this provider's Customize metrics (L2), not the provider list.
     private func openCustomize(for providerID: String) {
         withAnimation(Motion.modeSwitch) {
             layout.customizeProviderID = providerID
-        // Fork: the footer's Options items too, so everything is one right-click away.
-        Divider()
-        OptionsMenuItems(includesCustomize: false)
             layout.isEditing = true
         }
     }

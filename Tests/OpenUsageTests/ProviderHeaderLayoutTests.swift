@@ -33,7 +33,7 @@ final class ProviderHeaderLayoutTests: XCTestCase {
             provider: CodexProvider.makeProvider(), plan: longPlan, rows: [], appearance: .light
         )
         // Test the header itself: the card's outer fixed frame would hide child overflow.
-        try assertFits(card.headerRow, width: ShareCardView.width - 32)
+        try assertFits(card.headerRow, width: ShareCardView.width - 20)
     }
 
     private func assertFits<Content: View>(

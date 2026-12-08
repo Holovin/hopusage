@@ -635,12 +635,18 @@ extension WidgetData {
         hasData && isBounded && valueTextOverride == nil
     }
 
-    /// Fork: hover tooltip for the bar — the used reading on the first line ("12% used"), then the
-    /// pace projection at reset when there is one ("~84% left at reset"). `nil` without data.
+    /// Fork: hover tooltip for the bar — the metric and its used reading on the first line ("Session: 12% used"), the run-out
+    /// time when the limit is projected to run out before reset ("Limit tomorrow 0:47"), then the pace
+    /// projection at reset when there is one ("~84% left at reset").
     func meterTooltip(for state: MeterState) -> String? {
-        guard hasData, isBounded, valueTextOverride == nil else { return state.tooltip }
-        let usedLine = "\((valuePrefix ?? "") + format(used)) \(WidgetDisplayMode.used.label.lowercased())"
-        return [usedLine, state.tooltip].compactMap { $0 }.joined(separator: "\n")
+        var runOut: String?
+        if case .runningOut(let eta, _) = state { runOut = eta }
+        guard hasData, isBounded, valueTextOverride == nil else {
+            return [runOut, state.tooltip].compactMap { $0 }.joined(separator: "\n").nilIfEmpty
+        }
+        // Fork: the bar row may show no title line, so the tooltip names the metric: "Session: 12% used".
+        let usedLine = "\(title): \((valuePrefix ?? "") + format(used)) \(WidgetDisplayMode.used.label.lowercased())"
+        return [usedLine, runOut, state.tooltip].compactMap { $0 }.joined(separator: "\n")
     }
 
     /// Hover tooltip for the bounded headline: the *opposite* meter style from what's shown

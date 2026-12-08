@@ -10,11 +10,12 @@ struct ShareCardChrome<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Fork: the dashboard's insets — 10 pt around the card and between card and footer.
+        VStack(alignment: .leading, spacing: 10) {
             content
             watermarkFooter
         }
-        .padding(16)
+        .padding(10)
         .frame(width: ShareCardView.width, alignment: .topLeading)
         .background(Theme.traySurface)
         .environment(\.colorScheme, appearance)

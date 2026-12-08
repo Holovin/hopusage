@@ -27,58 +27,45 @@ struct ShareCardView: View {
 
     var body: some View {
         ShareCardChrome(appearance: appearance) {
-            headerRow
             metricsCard
         }
     }
 
     // MARK: - Header
 
-    /// Provider mark + name (+ optional plan), leading — logo, then name, then plan — at the popover's
-    /// type scale so it sits in proportion to the rows. Static: no drag grip, spinner, staleness tag, or
-    /// warning triangle.
+    /// Fork: the dashboard's own header — name, then plan and mark at the trailing edge — as the first
+    /// line inside the card, at the same insets, so the export can't drift from the popover. Static: no
+    /// copy button, spinner, staleness tag, or warning triangle.
     var headerRow: some View {
-        HStack(spacing: 10) {
-            ProviderIcon(source: provider.icon, inset: 0.04)
-                .frame(width: 22, height: 22)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(provider.displayName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if let plan, !plan.isEmpty {
-                    Text(plan)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                }
-            }
-            Spacer(minLength: 0)
-        }
+        ProviderSectionHeader(provider: provider, plan: plan?.isEmpty == false ? plan : nil)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
     }
 
     // MARK: - Body
 
     /// The provider's visible metric rows in the shared card surface, reusing `WidgetRowView` so the
-    /// exported card matches the live dashboard exactly. Toggles are nil (static render). An empty
-    /// provider falls back to a quiet placeholder so the card never renders blank.
-    @ViewBuilder
+    /// exported card matches the live dashboard exactly (fork: bar rows hide their title for the same
+    /// providers). Toggles are nil (static render). An empty provider falls back to a quiet placeholder
+    /// so the card never renders blank.
     private var metricsCard: some View {
-        if rows.isEmpty {
-            DashboardMetricCard {
+        DashboardMetricCard {
+            headerRow
+            if rows.isEmpty {
                 Text("No metrics to show")
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-            }
-        } else {
-            DashboardMetricCard {
+            } else {
                 let condensed = Self.condensedTextRowIndices(rows, boundary: expandBoundaryIndex)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, data in
-                    WidgetRowView(data: data, condensedTop: condensed.contains(index))
+                    WidgetRowView(
+                        data: data,
+                        condensedTop: condensed.contains(index),
+                        hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: provider.id)
+                    )
                 }
             }
         }

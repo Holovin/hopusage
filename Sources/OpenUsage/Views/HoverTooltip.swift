@@ -24,8 +24,9 @@ extension View {
     /// Shows `text` in a hover tooltip after a short delay, anchored above the hovered item. `nil` or empty
     /// shows nothing, so the many `someTooltip ?? ""` call sites keep their "no tooltip when blank"
     /// behavior. The text is also exposed as an accessibility hint — the part `.help()` gave VoiceOver.
-    func hoverTooltip(_ text: String?) -> some View {
-        modifier(HoverTooltipModifier(text: text))
+    /// `alignment` sets how a multi-line tooltip's lines line up (centered by default).
+    func hoverTooltip(_ text: String?, alignment: TextAlignment = .center) -> some View {
+        modifier(HoverTooltipModifier(text: text, alignment: alignment))
     }
 }
 
@@ -93,6 +94,7 @@ private struct TooltipAnchorView: NSViewRepresentable {
 
 private struct HoverTooltipModifier: ViewModifier {
     let text: String?
+    let alignment: TextAlignment
     @Environment(\.tooltipDepth) private var depth
     @Environment(\.hoverTooltipsDisabled) private var disabled
     /// Stable per-target identity, so the presenter can track which targets are currently hovered and
@@ -160,7 +162,7 @@ private struct HoverTooltipModifier: ViewModifier {
     private func syncPresenter() {
         guard isHovering else { return }
         if let resolved {
-            TooltipPresenter.shared.enter(id: id, text: resolved, depth: depth, anchor: anchor)
+            TooltipPresenter.shared.enter(id: id, text: resolved, alignment: alignment, depth: depth, anchor: anchor)
         } else {
             TooltipPresenter.shared.exit(id: id)
         }
@@ -175,6 +177,7 @@ private final class TooltipPresenter {
 
     private struct Target {
         let text: String
+        let alignment: TextAlignment
         let depth: Int
         let anchor: TooltipAnchor
     }
@@ -246,8 +249,8 @@ private final class TooltipPresenter {
         panel.contentView = host
     }
 
-    func enter(id: UUID, text: String, depth: Int, anchor: TooltipAnchor) {
-        active[id] = Target(text: text, depth: depth, anchor: anchor)
+    func enter(id: UUID, text: String, alignment: TextAlignment, depth: Int, anchor: TooltipAnchor) {
+        active[id] = Target(text: text, alignment: alignment, depth: depth, anchor: anchor)
         refresh()
     }
 
@@ -350,7 +353,7 @@ private final class TooltipPresenter {
     /// Leaves `host.rootView` holding whichever bubble it settled on, which is the one shown.
     private func measuredSize(for target: Target) -> CGSize {
         func fit(maxTextWidth: CGFloat?) -> CGSize {
-            host.rootView = AnyView(TooltipBubble(text: target.text, maxTextWidth: maxTextWidth))
+            host.rootView = AnyView(TooltipBubble(text: target.text, alignment: target.alignment, maxTextWidth: maxTextWidth))
             host.layoutSubtreeIfNeeded()
             return host.fittingSize
         }
@@ -417,6 +420,7 @@ private final class NonKeyPanel: NSPanel {
 /// panel size); the panel's window shadow supplies the drop shadow.
 private struct TooltipBubble: View {
     let text: String
+    let alignment: TextAlignment
     /// When set, the text wraps to this width (long tooltips); `nil` keeps it a snug single line.
     let maxTextWidth: CGFloat?
 
@@ -438,11 +442,11 @@ private struct TooltipBubble: View {
         let content = Text(text)
             .font(.system(size: 12))
             .foregroundStyle(.primary)
-            .multilineTextAlignment(.center)
+            .multilineTextAlignment(alignment)
         if let maxTextWidth {
             // A fixed width (not `maxWidth`) so the wrapped height measures deterministically via
             // `fittingSize`; `fixedSize(vertical:)` pins the bubble to that ideal wrapped height.
-            content.frame(width: maxTextWidth, alignment: .center)
+            content.frame(width: maxTextWidth, alignment: alignment == .leading ? .leading : .center)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             content.fixedSize()

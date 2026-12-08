@@ -23,6 +23,16 @@ struct WidgetRowView: View {
     /// their neighbors — the list supplies it — and both densities use it to pull consecutive
     /// one-liners into a single cluster (Compact a step harder).
     var condensedTop: Bool = false
+    /// Fork: a bar row shows no title line — the bar comes first and its tooltip names the metric.
+    /// Set for the providers in `hidesBoundedTitle(providerID:)`.
+    var hidesBoundedTitle: Bool = false
+
+    /// Fork: providers whose bar rows drop the title line (Claude, Codex, Antigravity, Copilot),
+    /// matched by family so account cards ("codex@…") and Copilot CLI follow their provider.
+    static func hidesBoundedTitle(providerID: String) -> Bool {
+        let family = providerID.split(separator: "@").first.map(String.init) ?? providerID
+        return ["claude", "codex", "antigravity", "copilot", "copilot-cli"].contains(family)
+    }
 
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
     @Environment(\.reduceAnimations) private var reduceAnimations
@@ -72,7 +82,8 @@ struct WidgetRowView: View {
     }
 
     private var topPadding: CGFloat {
-        if data.isBounded { return density.barRowPadding }
+        // Fork: 2 pt less above a bar row, so neighboring bars sit 2 pt closer.
+        if data.isBounded { return density.barRowPadding - 2 }
         return condensedTop ? density.condensedTextRowTopPadding : density.textRowPadding
     }
 
@@ -100,90 +111,22 @@ struct WidgetRowView: View {
     private var boundedRow: some View {
         let state = data.meterState()
         return VStack(alignment: .leading, spacing: density.rowInnerSpacing) {
-            boundedLabelRow(state)
+            if !hidesBoundedTitle {
+                boundedLabelRow(state)
+            }
             meter(state)
             primaryTextRow
         }
     }
 
-    /// Label with the pace warning right-aligned on the same line — one slot, escalating with the
-    /// `MeterState`. Fork: no flame anywhere. Spent: nothing (the red bar and its tooltip say it),
-    /// the terminal state that outranks any pace projection. Running out: the projected
-    /// run-out time, read as "Limit in 3h 45m" ⟷ "Limit today at 11:49 PM" (following the global
-    /// countdown/exact mode) — clicking the time flips the global mode like the reset label. Close
-    /// to limit: a quiet "~3% spare" — the cushion projected at reset. Healthy / level / no-data:
-    /// nothing unless "always show pacing" surfaces projection on blue. Only the flame carries
-    /// flame carries the severity color — tint on glass is reserved for the symbol while copy
-    /// stays secondary like the row's other supporting text; the bar below carries the color.
-    /// Hovering shows the pace projection at reset. The warning gets the space; the title truncates.
+    /// Fork: the label line is the metric title alone. Pace warnings — the run-out time, the "~3%
+    /// spare" cushion, "Limit reached" — no longer print beside it: the bar's color carries the
+    /// verdict and its tooltip (`WidgetData.meterTooltip(for:)`) carries the detail.
     private func boundedLabelRow(_ state: WidgetData.MeterState) -> some View {
-        HStack(spacing: 6) {
-            Text(data.title)
-                .font(labelFont)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            warning(state)
-        }
-    }
-
-    /// The single escalating warning slot, switching exhaustively over the state so the copy can
-    /// never contradict the bar. The flame cases share one builder; the amber and (always-show-pacing)
-    /// blue cases are plain text.
-    @ViewBuilder
-    private func warning(_ state: WidgetData.MeterState) -> some View {
-        switch state {
-        case .spent:
-            // Fork: no copy and no flame; the red bar says it, and its tooltip reads "Limit reached".
-            EmptyView()
-        case .runningOut(let eta, _):
-            // `eta == nil` is the float-edge case: the flame stands alone (the projection lives in
-            // the tooltip), rather than printing a misleading time. A shown time reads "Limit in 3h
-            // 45m" (or the exact "Limit today at …"), carrying its own verb and following the global
-            // countdown/exact mode, so — exactly like the reset label — clicking it flips that mode
-            // (lifted reorder previews pass no toggle and render it inert).
-            flameWarning(text: eta, state: state,
-                         accessibility: eta ?? "Will reach limit",
-                         action: eta == nil ? nil : onToggleResetDisplay)
-        case .closeToLimit(let spare, _):
-            Spacer(minLength: 8)
-            Text(spare)
-                .font(supportingFont)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .hoverTooltip(state.tooltip)
-        case .noData, .healthy, .level:
-            // Fork: an on-track row prints no projection; its cushion ("~33% left at reset") lives
-            // only in the bar's tooltip, even with "always show pacing" on (which keeps the tick).
-            EmptyView()
-        }
-    }
-
-    /// The running-out label text, carrying the state's projection tooltip (fork: no flame icon). An
-    /// optional `action` wraps it in a plain button (the run-out time's countdown/exact toggle).
-    @ViewBuilder
-    private func flameWarning(text: String?, state: WidgetData.MeterState,
-                              accessibility: String, action: (() -> Void)? = nil) -> some View {
-        Spacer(minLength: 8)
-        // Fork: no flame icon; the run-out time stands alone (nothing shows when there is none).
-        let label = HStack(spacing: 3) {
-            if let text {
-                Text(text)
-                    .font(supportingFont)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .foregroundStyle(.secondary)
-        .hoverTooltip(state.tooltip)
-        .accessibilityLabel(accessibility)
-
-        if let action {
-            Button(action: action) { label }
-                .buttonStyle(.plain)
-        } else {
-            label
-        }
+        Text(data.title)
+            .font(labelFont)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
     }
 
     /// Bar/copy color for a severity, or the inactive gray when there's none (the no-data track).
@@ -229,18 +172,6 @@ struct WidgetRowView: View {
     /// tooltip), mirroring the original. Otherwise it's plain text.
     @ViewBuilder
     private var trailingContext: some View {
-                    // Fork: a yellow or red dot is followed by the time left, in the dot's color, and the
-                    // app's usual "·" separator: "● 2d 21h · 1 available".
-                    if let countdown = data.expiryCountdown() {
-                        Text(countdown)
-                            .font(supportingFont)
-                            .foregroundStyle(severityColor(data.expirySeverity()))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Text("·")
-                            .font(supportingFont)
-                            .foregroundStyle(.primary)
-                    }
         if let text = data.boundedTrailingText() {
             if data.hasResetLabel(), let onToggleResetDisplay {
                 Button(action: onToggleResetDisplay) {
@@ -298,6 +229,18 @@ struct WidgetRowView: View {
             VStack(alignment: .trailing, spacing: 2) {
                 HStack(spacing: 4) {
                     expiryStatusDot
+                    // Fork: a yellow or red dot is followed by the time left, in the dot's color, and the
+                    // app's usual "·" separator: "● 2d 21h · 1 available".
+                    if let countdown = data.expiryCountdown() {
+                        Text(countdown)
+                            .font(supportingFont)
+                            .foregroundStyle(severityColor(data.expirySeverity()))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("·")
+                            .font(supportingFont)
+                            .foregroundStyle(.primary)
+                    }
                     Text(data.unboundedDetail)
                         .font(supportingFont)
                         // The value is the row's payload — match the bounded headline. Fork: "No data"
@@ -473,7 +416,7 @@ struct WidgetRowView: View {
         .frame(height: density.meterHeight)
         .animation(Motion.spring, value: data.fraction)
         .accessibilityHidden(true)
-        .hoverTooltip(data.meterTooltip(for: state))
+        .hoverTooltip(data.meterTooltip(for: state), alignment: .leading)
     }
 
     private static let paceTickWidth: CGFloat = 2
