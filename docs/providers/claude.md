@@ -28,7 +28,8 @@ back to the plan saved with your login.
 Anthropic occasionally grants free usage-limit resets — for example, one reset for Pro and Max
 subscribers when a new model launches. Using one refills your session and weekly limits right away.
 The Rate Limit Resets row counts the resets you have left, with a colored dot for the soonest deadline
-(blue beyond a week, yellow within a week, red within 48 hours), and hovering the value opens the same
+(blue beyond a week, yellow within a week, red within 48 hours; a yellow or red dot is also followed
+by the time left, e.g. `● 2d 21h · 1 available`), and hovering the value opens the same
 timeline popover Codex uses. A reset whose grant has no deadline still counts, but has no date to show.
 Accounts outside the program read `0 available`; if Anthropic doesn't report the program at all for
 your plan, or reports a reset HopUsage can't read, the row shows **No data**.

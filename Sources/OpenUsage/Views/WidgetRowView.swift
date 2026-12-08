@@ -229,6 +229,18 @@ struct WidgetRowView: View {
     /// tooltip), mirroring the original. Otherwise it's plain text.
     @ViewBuilder
     private var trailingContext: some View {
+                    // Fork: a yellow or red dot is followed by the time left, in the dot's color, and the
+                    // app's usual "·" separator: "● 2d 21h · 1 available".
+                    if let countdown = data.expiryCountdown() {
+                        Text(countdown)
+                            .font(supportingFont)
+                            .foregroundStyle(severityColor(data.expirySeverity()))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("·")
+                            .font(supportingFont)
+                            .foregroundStyle(.primary)
+                    }
         if let text = data.boundedTrailingText() {
             if data.hasResetLabel(), let onToggleResetDisplay {
                 Button(action: onToggleResetDisplay) {

@@ -365,6 +365,14 @@ struct WidgetData: Hashable {
         return Self.expirySeverity(secondsRemaining: soonest.timeIntervalSince(now))
     }
 
+    /// Fork: time left until the soonest reset credit expires ("2d 21h"), shown after the status dot
+    /// once it turns yellow or red, so the row reads "● 2d 21h · 1 available". `nil` while it's blue.
+    func expiryCountdown(now: Date = Date()) -> String? {
+        guard let severity = expirySeverity(now: now), severity != .normal,
+              let soonest = expiriesAt.min() else { return nil }
+        return Formatters.whenLabel(at: soonest, mode: .relative, now: now)
+    }
+
     /// The available reset-credit count backing a `showsResetExpiries` row (its "N available" figure).
     /// Lets the popover tell "no credits" (empty state) from "credits whose per-credit expiries we
     /// couldn't fetch" — the usage-body fallback carries the count but no expiry list, so `expiriesAt`

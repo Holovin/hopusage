@@ -221,6 +221,23 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertNil(data.expirySeverity(now: now))
     }
 
+    }
+
+    /// Fork: a yellow or red dot gets the time left before it; a blue one doesn't.
+    func testExpiryCountdownShowsOnlyForYellowOrRed() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var data = WidgetData(title: "Rate Limit Resets", icon: .providerMark("codex"),
+                              kind: .count, used: 0, limit: nil)
+        data.values = [MetricValue(number: 1, kind: .count, label: "available")]
+
+        data.expiriesAt = [now.addingTimeInterval(2 * 24 * 3600 + 21 * 3600)]
+        XCTAssertEqual(data.expiryCountdown(now: now), "2d 21h")
+
+        data.expiriesAt = [now.addingTimeInterval(5 * 3600)]
+        XCTAssertEqual(data.expiryCountdown(now: now), "5h")
+
+        data.expiriesAt = [now.addingTimeInterval(WidgetData.expiryWarningWindow + 24 * 3600)]
+        XCTAssertNil(data.expiryCountdown(now: now))
     func testNoExpiryTooltipWhenNoExpiries() {
         // The empty state — "0 available" — and any row without expiries carry no expiry tooltip.
         var data = WidgetData(title: "Rate Limit Resets", icon: .providerMark("codex"),
