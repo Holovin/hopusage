@@ -369,4 +369,17 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertNil(data.resetTooltip())
         XCTAssertEqual(data.boundedTrailingText(), "$20 limit") // falls back to limit context, unflipped
     }
+
+    /// Fork: a bar row without a title line names the metric in its headline, in both modes.
+    func testTitledHeadlineNamesTheMetric() {
+        XCTAssertEqual(WidgetData.headlineMetricName("Session"), "session")
+        XCTAssertEqual(WidgetData.headlineMetricName("Fable"), "Fable")
+        XCTAssertEqual(WidgetData.headlineMetricName("Spark Weekly"), "Spark weekly")
+        XCTAssertEqual(WidgetData.headlineMetricName("Claude and GPT Weekly"), "Claude and GPT weekly")
+
+        var data = WidgetData(title: "Weekly", icon: .providerMark("claude"), kind: .percent, used: 12, limit: 100)
+        XCTAssertEqual(data.titledHeadline, "12% weekly")
+        data.displayMode = .remaining
+        XCTAssertEqual(data.titledHeadline, "88% weekly")
+    }
 }

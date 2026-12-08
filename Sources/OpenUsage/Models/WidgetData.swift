@@ -280,6 +280,30 @@ struct WidgetData: Hashable {
         return "\(valueText) \(displayMode.label.lowercased())"
     }
 
+    /// Fork: the headline of a bar row that shows no title line — the metric's name replaces the
+    /// Used/Left word in both modes ("12% session", "40% Fable"); the tooltip still gives
+    /// the opposite reading with its word. Falls back to `headline` without data or with an override.
+    var titledHeadline: String {
+        guard let parts = titledHeadlineParts else { return headline }
+        return "\(parts.value) \(parts.name)"
+    }
+
+    /// Fork: `titledHeadline` split in two, so the row can show the name in gray after the value.
+    var titledHeadlineParts: (value: String, name: String)? {
+        guard hasData, isBounded, valueTextOverride == nil else { return nil }
+        return (valueText, Self.headlineMetricName(title))
+    }
+
+    /// Fork: generic words go lowercase ("Session" → "session", "Spark Weekly" → "Spark weekly");
+    /// model and product names (Fable, Spark, Claude, GPT) keep their capitals.
+    static func headlineMetricName(_ title: String) -> String {
+        let generic: Set<String> = ["session", "weekly", "daily", "monthly", "credits", "chat",
+                                    "completions", "this", "period", "extra", "usage"]
+        return title.split(separator: " ").map { word in
+            generic.contains(word.lowercased()) ? word.lowercased() : String(word)
+        }.joined(separator: " ")
+    }
+
     /// Subtitle under the bounded headline (reset timing or limit context).
     var boundedSubtitle: String? {
         if let subtitleOverride {

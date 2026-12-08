@@ -154,17 +154,26 @@ struct WidgetRowView: View {
     private var headlineText: some View {
         if data.hasMeterStyleToggle, let onToggleMeterStyle {
             Button(action: onToggleMeterStyle) {
-                Text(data.headline)
-                    .foregroundStyle(data.hasData ? .primary : .secondary)
-                    .contentTransition(.numericText())
+                headlineLabel
             }
             .buttonStyle(.plain)
             .hoverTooltip(data.meterStyleTooltip)
         } else {
-            Text(data.headline)
-                .foregroundStyle(data.hasData ? .primary : .secondary)
-                .contentTransition(.numericText())
+            headlineLabel
         }
+    }
+
+    /// Fork: without a title line the headline names the metric instead of "used"/"left" — the
+    /// value at `.primary`, the name in gray after it ("12% session").
+    private var headlineLabel: some View {
+        let text: Text
+        if hidesBoundedTitle, let parts = data.titledHeadlineParts {
+            text = Text(parts.value).foregroundStyle(.primary)
+                + Text(" \(parts.name)").foregroundStyle(.secondary)
+        } else {
+            text = Text(data.headline).foregroundStyle(data.hasData ? .primary : .secondary)
+        }
+        return text.contentTransition(.numericText())
     }
 
     /// Reset/limit context on the trailing edge. When it's a concrete reset countdown it becomes a
