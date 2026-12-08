@@ -4,6 +4,17 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.24-fork.0.8.2-beta.4
+
+### Backported
+- Call Antigravity's non-Gemini pool Other and Other Weekly ([396b0a05](https://github.com/robinebers/openusage/commit/396b0a05))
+- Keep the dashboard above other apps' windows on macOS 27 ([2dfa5a9f](https://github.com/robinebers/openusage/commit/2dfa5a9f))
+
+### Fork
+- Name the metric under Claude, Codex, Antigravity, and Copilot bars instead of used/left, in gray: `12% session`, `7% Fable`
+- Show an Anthropic organization's billed API spend on Claude cards as an API Usage row, with a per-model breakdown on hover. Off by default; add an Anthropic Admin key in Customize → Claude
+- Drop the Claude Sonnet weekly limit
+
 ## v0.7.24-fork.0.8.2-beta.2
 
 ### Fork
