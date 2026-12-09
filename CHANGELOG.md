@@ -4,6 +4,15 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.25-fork.0.8.2-beta.4
+
+### Fork
+- Show Claude's Fable limit inside the Weekly row: a second, quieter bar when the plan has one, and one line `12% weekly, 25% Fable`; Fable is no longer its own metric in Customize
+- Alert Server Resets on any unexpected change before the scheduled reset: usage going down by more than 1.5 points, or the reset time moving by more than 5 minutes once the window has started; switching accounts does not alert
+- Pad 24-hour times to a two-digit hour: `today 07:50`
+- Drop the divider line above a card's On Demand rows
+- Drop the tagline from shared screenshots
+
 ## v0.7.24-fork.0.8.2-beta.4
 
 ### Backported
