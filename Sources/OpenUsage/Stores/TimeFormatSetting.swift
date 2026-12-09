@@ -22,6 +22,7 @@ enum TimeFormatSetting: String, Hashable, Sendable, CaseIterable, UserDefaultsBa
     }
 
     /// Short time string ("5:30 PM" / "17:30") honoring the override, via the locale's hour cycle.
+    /// Fork: a 24-hour time always has a two-digit hour ("07:00", not "7:00").
     func shortTime(_ date: Date, base: Locale = .current) -> String {
         var components = Locale.Components(locale: base)
         switch self {
@@ -32,8 +33,12 @@ enum TimeFormatSetting: String, Hashable, Sendable, CaseIterable, UserDefaultsBa
         case .twentyFourHour:
             components.hourCycle = .zeroToTwentyThree
         }
-        return date.formatted(
-            Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: components))
-        )
+        let locale = Locale(components: components)
+        if [.zeroToTwentyThree, .oneToTwentyFour].contains(locale.hourCycle) {
+            return date.formatted(
+                Date.FormatStyle(locale: locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+            )
+        }
+        return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale))
     }
 }

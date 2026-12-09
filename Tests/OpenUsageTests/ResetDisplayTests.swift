@@ -12,6 +12,16 @@ final class ResetDisplayTests: XCTestCase {
         return calendar
     }
 
+    /// Fork regression: 24-hour times always read with a two-digit hour ("07:05", not "7:05").
+    func testTwentyFourHourTimesPadTheHour() {
+        let date = Calendar.current.date(bySettingHour: 7, minute: 5, second: 0, of: Date())!
+        for id in ["en_US", "en_GB", "de_DE"] {
+            XCTAssertEqual(TimeFormatSetting.twentyFourHour.shortTime(date, base: Locale(identifier: id)), "07:05", id)
+        }
+        XCTAssertEqual(TimeFormatSetting.auto.shortTime(date, base: Locale(identifier: "de_DE")), "07:05")
+        XCTAssertFalse(TimeFormatSetting.twelveHour.shortTime(date, base: Locale(identifier: "en_US")).hasPrefix("0"))
+    }
+
     func testAbsoluteLabelDayBuckets() {
         let calendar = utcCalendar()
         let now = calendar.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12))! // noon, stable
