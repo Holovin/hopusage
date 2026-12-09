@@ -16,6 +16,8 @@ final class QuotaNotificationEvaluator {
         let key: String
         let providerID: String
         let data: WidgetData
+        /// Fork: the account the data came from, when known. A change starts a fresh baseline.
+        var account: String? = nil
     }
 
     private var notificationState: [String: NotificationState] = [:]
@@ -35,7 +37,8 @@ final class QuotaNotificationEvaluator {
             let key = metric.key
             let data = metric.data
             let state = data.meterState(now: now)
-            let previous = notificationState[key] ?? NotificationState()
+            var previous = notificationState[key] ?? NotificationState()
+            if previous.account != metric.account { previous = NotificationState(account: metric.account) }
             let currentBucket = PaceNotificationLogic.bucket(for: state)
             let resetDelta = Self.resetDelta(current: data.resetsAt, previous: previous.resetsAt)
             let resetAdvanced = PaceNotificationLogic.resetWindowAdvanced(
@@ -47,7 +50,6 @@ final class QuotaNotificationEvaluator {
                 state: state,
                 fraction: data.remainingFraction,
                 resetsAt: data.resetsAt,
-                period: data.periodDurationMs.map { TimeInterval($0) / 1000 },
                 previous: previous,
                 toggles: toggles,
                 now: now
