@@ -22,9 +22,12 @@ struct DashboardMetricCard<Rows: View>: View {
     }
 }
 
+/// Fork: the gap between Always Visible and On Demand rows draws no line; it keeps its height so
+/// the spacing and the drag-to-reorder drop target stay as they were.
 struct DashboardMetricCardSeparator: View {
     var body: some View {
-        Divider()
+        Color.clear
+            .frame(height: 1)
             .padding(.horizontal, 14)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
