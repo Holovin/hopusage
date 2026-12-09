@@ -2,7 +2,7 @@ import Foundation
 
 /// A provider metric's identity and presentation template. Live provider lines supply the values;
 /// `sample` carries stable display metadata such as title, icon, kind, and descriptor opt-ins.
-struct WidgetDescriptor: Identifiable, Hashable {
+struct WidgetDescriptor: Identifiable, Hashable, Sendable {
     let id: String                 // "claude.session"
     let providerID: String
     let metricLabel: String
@@ -19,9 +19,20 @@ struct WidgetDescriptor: Identifiable, Hashable {
     /// Explicit aggregation semantics for this provider's normalized daily history. Exactly one
     /// descriptor carries it for every provider that exposes the shared spend tiles.
     var historyResource: UsageHistoryDescriptor? = nil
+    /// Fork: metrics drawn inside this one's row instead of as rows of their own (Claude's Fable under
+    /// Weekly) — one entry in Customize and the layout. Each keeps its own id for notifications and
+    /// its own `/v1/limits` resources; one with no data this refresh is left out of the row.
+    var companions: [WidgetDescriptor] = []
 
     /// The metric's single display name.
     var title: String { sample.title }
+
+    /// Fork: draws `companion` inside this metric's row (see `companions`).
+    func withCompanion(_ companion: WidgetDescriptor) -> WidgetDescriptor {
+        var copy = self
+        copy.companions.append(companion)
+        return copy
+    }
 
     static func == (lhs: WidgetDescriptor, rhs: WidgetDescriptor) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

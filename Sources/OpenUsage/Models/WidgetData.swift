@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A metric with a `limit` has a beginning and an end, so it renders as a capsule meter row.
 /// Without a `limit` it's an unbounded amount → a single right-aligned text line.
-struct WidgetData: Hashable {
+struct WidgetData: Hashable, Sendable {
     /// Hover note for locally-estimated spend tiles (Codex/Claude/Grok Today / Yesterday / Last 30
     /// Days), whose dollars are imputed from token counts rather than billed.
     static let localEstimateNote = "Estimated locally, so it may be off"
@@ -65,6 +65,9 @@ struct WidgetData: Hashable {
     /// False when no real provider metric backs this tile. The view then shows a "No data" state
     /// instead of the descriptor's placeholder template numbers. True for real data and direct fixtures.
     var hasData: Bool = true
+    /// Fork: the data of the descriptor's companions with data this refresh, drawn in the same row
+    /// (an extra bar under the first, and an extra reading under its reading).
+    var companions: [WidgetData] = []
     /// Raw numbers for an unbounded `.values` row (empty for meters). The view
     /// formats these at render time instead of reading a baked string — see `unboundedDetail`.
     var values: [MetricValue] = []

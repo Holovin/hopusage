@@ -294,15 +294,23 @@ final class WidgetDataStore {
         // Deliberate delta from the pre-extraction loop: the pass decides from this snapshot, taken
         // before the first delivery `await`, where the old inline loop re-read `data(for:)` between
         // deliveries — a mid-pass refresh no longer changes later metrics' inputs within one pass.
+        var accounts: [String: String?] = [:]
+        // Fork: a row's companions (Fable under Weekly) are alerted on as metrics of their own.
         let metrics = orderedDescriptors()
             .filter { isProviderEnabled($0.providerID) }
+            .flatMap { [$0] + $0.companions }
             .compactMap { descriptor -> QuotaNotificationEvaluator.Metric? in
                 let data = data(for: descriptor)
                 guard data.isBounded else { return nil }
+                let providerID = descriptor.providerID
+                if accounts[providerID] == nil {
+                    accounts[providerID] = .some(cache.producedByIdentityKey(providerID: providerID))
+                }
                 return QuotaNotificationEvaluator.Metric(
-                    key: "\(descriptor.providerID).\(descriptor.id)",
-                    providerID: descriptor.providerID,
-                    data: data
+                    key: "\(providerID).\(descriptor.id)",
+                    providerID: providerID,
+                    data: data,
+                    account: accounts[providerID] ?? nil
                 )
             }
         await notificationEvaluator.evaluate(
@@ -735,6 +743,7 @@ final class WidgetDataStore {
         result.displayMode = meterStyle
         result.resetDisplayMode = resetDisplayMode
         result.alwaysShowPacing = alwaysShowPacing
+        result.companions = descriptor.companions.map { data(for: $0) }.filter { $0.hasData && $0.isBounded }
         return result
     }
 

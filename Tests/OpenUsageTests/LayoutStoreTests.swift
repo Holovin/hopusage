@@ -661,7 +661,7 @@ final class LayoutStoreTests: XCTestCase {
         let store = LayoutStore(registry: registry, defaults: makeDefaults("RecommendedDefaults"), storageKey: "layout")
 
         XCTAssertEqual(Set(store.placed.map(\.descriptorID)), Set([
-            "claude.session", "claude.weekly", "claude.fable", "claude.trend",
+            "claude.session", "claude.weekly", "claude.trend",
             "claude.extra", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
             "codex.session", "codex.weekly", "codex.spark", "codex.sparkWeekly", "codex.trend",
             "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage",
@@ -672,8 +672,6 @@ final class LayoutStoreTests: XCTestCase {
             "cursor.usage", "cursor.auto", "cursor.api", "cursor.grokBot", "cursor.trend",
             "cursor.onDemand", "cursor.today", "cursor.yesterday", "cursor.last30"
         ]))
-        XCTAssertTrue(store.isMetricEnabled("claude.fable"))
-        XCTAssertFalse(store.isPinned("claude.fable"))
         XCTAssertFalse(store.isMetricEnabled("claude.apiUsage"))
         XCTAssertTrue(store.isMetricEnabled("codex.session"))
         XCTAssertFalse(store.isPinned("codex.session"))
@@ -690,10 +688,10 @@ final class LayoutStoreTests: XCTestCase {
             ($0.provider.id, $0.expandedMetrics.map(\.id))
         })
 
-        // Claude's core meters keep Fable directly below Weekly; reset grants and spend-history rows go
+        // Claude's core meters (Fable rides inside Weekly); reset grants and spend-history rows go
         // below the caret. Fork: API Usage (off by default) stays above the fold, last.
         XCTAssertEqual(primaryByProvider["claude"], [
-            "claude.session", "claude.weekly", "claude.fable", "claude.extra", "claude.trend", "claude.apiUsage"
+            "claude.session", "claude.weekly", "claude.extra", "claude.trend", "claude.apiUsage"
         ])
         XCTAssertEqual(expandedByProvider["claude"], [
             "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30"

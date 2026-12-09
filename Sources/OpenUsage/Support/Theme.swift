@@ -30,6 +30,12 @@ enum Theme {
         }
     }
 
+    /// Fork: a companion bar (Fable under Weekly) keeps one quiet color (#07498C) on a darker track,
+    /// whatever its pace.
+    static let companionMeterFill = AnyShapeStyle(Color(red: 0x07 / 255, green: 0x49 / 255, blue: 0x8C / 255))
+
+    static let companionMeterTrack = AnyShapeStyle(Color.black.opacity(0.3))
+
     /// Inline notice/alert tint (refresh warning triangle, pin-limit notice, settings errors) — the
     /// system orange at full strength, matching the meter fills.
     static let notice = AnyShapeStyle(Color(nsColor: .systemOrange))

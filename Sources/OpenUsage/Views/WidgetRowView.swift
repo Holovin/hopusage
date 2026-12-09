@@ -108,13 +108,16 @@ struct WidgetRowView: View {
     /// The label, bar, and reading are one perceptual unit, so they sit on the tight step of the
     /// grid (`rowInnerSpacing`); the row's vertical padding provides the separation from
     /// neighboring rows.
+    /// Fork: a row with companions (Fable inside Weekly) stacks every bar, then one reading line:
+    /// `12% weekly, 25% Fable` with the first metric's reset time on the right.
     private var boundedRow: some View {
         let state = data.meterState()
         return VStack(alignment: .leading, spacing: density.rowInnerSpacing) {
             if !hidesBoundedTitle {
                 boundedLabelRow(state)
             }
-            meter(state)
+            meter(for: data)
+            ForEach(data.companions.indices, id: \.self) { meter(for: data.companions[$0], isCompanion: true) }
             primaryTextRow
         }
     }
@@ -139,7 +142,13 @@ struct WidgetRowView: View {
     /// the opposite reading in its tooltip) — the exact counterpart of the reset label's toggle.
     private var primaryTextRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            headlineText
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                headlineText(for: data, titled: hidesBoundedTitle || !data.companions.isEmpty)
+                ForEach(data.companions.indices, id: \.self) { index in
+                    Text(", ").foregroundStyle(.secondary)
+                    headlineText(for: data.companions[index], titled: true)
+                }
+            }
             Spacer(minLength: 8)
             trailingContext
         }
@@ -151,27 +160,27 @@ struct WidgetRowView: View {
     // so it sits at `.primary` (vibrant full-contrast on the popover glass); the surrounding
     // context (reset countdown, deficit) stays `.secondary`.
     @ViewBuilder
-    private var headlineText: some View {
-        if data.hasMeterStyleToggle, let onToggleMeterStyle {
+    private func headlineText(for reading: WidgetData, titled: Bool) -> some View {
+        if reading.hasMeterStyleToggle, let onToggleMeterStyle {
             Button(action: onToggleMeterStyle) {
-                headlineLabel
+                headlineLabel(for: reading, titled: titled)
             }
             .buttonStyle(.plain)
-            .hoverTooltip(data.meterStyleTooltip)
+            .hoverTooltip(reading.meterStyleTooltip)
         } else {
-            headlineLabel
+            headlineLabel(for: reading, titled: titled)
         }
     }
 
     /// Fork: without a title line the headline names the metric instead of "used"/"left" — the
     /// value at `.primary`, the name in gray after it ("12% session").
-    private var headlineLabel: some View {
+    private func headlineLabel(for reading: WidgetData, titled: Bool) -> some View {
         let text: Text
-        if hidesBoundedTitle, let parts = data.titledHeadlineParts {
+        if titled, let parts = reading.titledHeadlineParts {
             text = Text(parts.value).foregroundStyle(.primary)
                 + Text(" \(parts.name)").foregroundStyle(.secondary)
         } else {
-            text = Text(data.headline).foregroundStyle(data.hasData ? .primary : .secondary)
+            text = Text(reading.headline).foregroundStyle(reading.hasData ? .primary : .secondary)
         }
         return text.contentTransition(.numericText())
     }
@@ -399,8 +408,10 @@ struct WidgetRowView: View {
     /// if it burned evenly across the reset window — on yellow and red bars always, and on blue when
     /// "always show pacing" is on. The tick rides in an overlay so it pokes out top and bottom without
     /// changing the bar's height. Hovering shows the pace projection (`MeterState.tooltip`).
-    private func meter(_ state: WidgetData.MeterState) -> some View {
-        let tick = data.paceTick(for: state)
+    /// Fork: `isCompanion` draws the quieter companion bar (`Theme.companionMeterFill`/`Track`).
+    private func meter(for bar: WidgetData, isCompanion: Bool = false) -> some View {
+        let state = bar.meterState()
+        let tick = bar.paceTick(for: state)
         return GeometryReader { proxy in
             // Track + fill define the bar's height; the tick rides in an `.overlay` so its taller frame
             // pokes out top and bottom without stretching the capsules. (As a ZStack sibling it grew the
@@ -408,10 +419,14 @@ struct WidgetRowView: View {
             ZStack(alignment: .leading) {
                 // Semantic quaternary fill (not an opacity-faded color) so the track stays vibrant
                 // on glass and adapts to Increase Contrast / Reduce Transparency.
-                Capsule().fill(.quaternary)
+                if isCompanion {
+                    Capsule().fill(Theme.companionMeterTrack)
+                } else {
+                    Capsule().fill(.quaternary)
+                }
                 Capsule()
-                    .fill(partyMode ? PartyMode.meterFill : severityColor(state.severity))
-                    .frame(width: fillWidth(track: proxy.size.width))
+                    .fill(partyMode ? PartyMode.meterFill : barColor(state.severity, isCompanion: isCompanion))
+                    .frame(width: fillWidth(of: bar, track: proxy.size.width))
             }
             .overlay(alignment: .leading) {
                 if let tick {
@@ -423,9 +438,13 @@ struct WidgetRowView: View {
             }
         }
         .frame(height: density.meterHeight)
-        .animation(Motion.spring, value: data.fraction)
+        .animation(Motion.spring, value: bar.fraction)
         .accessibilityHidden(true)
-        .hoverTooltip(data.meterTooltip(for: state), alignment: .leading)
+        .hoverTooltip(bar.meterTooltip(for: state), alignment: .leading)
+    }
+
+    private func barColor(_ severity: WidgetData.MeterSeverity?, isCompanion: Bool) -> AnyShapeStyle {
+        isCompanion ? Theme.companionMeterFill : severityColor(severity)
     }
 
     private static let paceTickWidth: CGFloat = 2
@@ -443,8 +462,8 @@ struct WidgetRowView: View {
     /// Fill width with a minimum-visible rule: any non-zero fraction renders at least a full circle
     /// (width = bar height) so 1–2% never squashes into an invisible sliver — the same idea as the
     /// menu-bar bars' minimum fill.
-    private func fillWidth(track: CGFloat) -> CGFloat {
-        guard data.hasData, data.fraction > 0 else { return 0 }
-        return max(density.meterHeight, track * data.fraction)
+    private func fillWidth(of bar: WidgetData, track: CGFloat) -> CGFloat {
+        guard bar.hasData, bar.fraction > 0 else { return 0 }
+        return max(density.meterHeight, track * bar.fraction)
     }
 }

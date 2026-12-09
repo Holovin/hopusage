@@ -25,7 +25,7 @@ enum DefaultLayout {
         "antigravity.claude", "antigravity.claudeWeekly",
         "antigravity.trend", "antigravity.today", "antigravity.yesterday", "antigravity.last30",
 
-        "claude.session", "claude.weekly", "claude.fable", "claude.trend",
+        "claude.session", "claude.weekly", "claude.trend",
         "claude.extra", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
 
         "codex.session", "codex.weekly", "codex.spark", "codex.sparkWeekly", "codex.trend",
@@ -90,7 +90,7 @@ enum DefaultLayout {
         // the non-Gemini pool pair and spend-history rows sit below the caret.
         "antigravity.claude", "antigravity.claudeWeekly",
         "antigravity.today", "antigravity.yesterday", "antigravity.last30",
-        // Claude's core meters (Session, Weekly, Fable, Extra, Usage Trend) stay above the fold;
+        // Claude's core meters (Session, Weekly with Fable, Extra, Usage Trend) stay above the fold;
         // reset grants and spend-history rows sit below the caret. Fork: API Usage (off by default)
         // stays above the fold when turned on, so it isn't listed here.
         "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",

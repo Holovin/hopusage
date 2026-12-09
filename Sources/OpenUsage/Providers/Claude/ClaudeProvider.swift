@@ -86,10 +86,14 @@ final class ClaudeProvider: ProviderRuntime {
         [
             .percent(id: "\(provider.id).session", provider: provider, title: "Session", sessionStartSignal: .missingResetDate)
                 .exportingLimit("session", unit: "percent"),
+            // Fork: Fable is drawn inside the Weekly row (a second bar and reading), not as a row of
+            // its own; plans without a Fable limit show Weekly alone.
             .percent(id: "\(provider.id).weekly", provider: provider, title: "Weekly")
-                .exportingLimit("weekly", unit: "percent"),
-            .percent(id: "\(provider.id).fable", provider: provider, title: "Fable")
-                .exportingLimit("fable", unit: "percent"),
+                .exportingLimit("weekly", unit: "percent")
+                .withCompanion(
+                    .percent(id: "\(provider.id).fable", provider: provider, title: "Fable")
+                        .exportingLimit("fable", unit: "percent")
+                ),
             .boundedDollars(id: "\(provider.id).extra", provider: provider, title: "Extra Usage", metricLabel: "Extra usage spent", limit: 100, valueWord: "spent")
                 .exportingLimit("extraUsage", unit: "usd", source: .progressOrValue(kind: .dollars)),
             // Anthropic's one-off usage-limit reset grants (`cedar_ember`), shown read-only in the same

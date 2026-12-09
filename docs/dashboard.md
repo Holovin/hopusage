@@ -34,6 +34,7 @@ The ring center is always two short lines — a compact number on top and a quie
 **Metrics with a limit** (session, weekly, credits with a cap) show a progress bar with:
 
 - For Claude, Codex, Antigravity, and Copilot the bar has no title line above it; hover the bar to see which metric it is. Its headline names the metric instead of the Used/Left word — `12% session`, `40% weekly`, `7% Fable` — in both modes; hovering it still shows the opposite reading (`88% left`).
+- Fork: Claude's Weekly row also holds the Fable limit when the plan has one: both bars, then one line `40% weekly, 7% Fable` with the weekly reset time on the right.
 
 - A fill whose color is a verdict on the whole window, based on your current burn rate: blue while you're on course to finish with at least 10% to spare, yellow when you're projected to land inside the last 10% with a little cushion to spare, red when you're projected to run out before the reset — or to finish right at the limit with nothing to spare. So a half-full bar burning too fast is already red, and a nearly-drained bar coasting to the reset stays blue. Bars without a reset window (like a credit balance), and fresh windows too young to project, color by the level itself instead: yellow once 80% is used, red once 10% or less is left. The colors come from the system palette, so they adapt to light/dark and accessibility settings, and they never flip with the Used/Left toggle.
 - A headline like `52% left` or `48% used`. **Click it** to flip between Used and Left everywhere — hovering shows the opposite reading.

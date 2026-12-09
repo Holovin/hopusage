@@ -38,8 +38,9 @@ struct WidgetRegistry: Sendable {
             byProvider[descriptor.providerID, default: []].append(descriptor)
         }
         self.descriptorsByProvider = byProvider
+        // Fork: companions (Fable inside Weekly) export their own resources.
         self.limitDescriptorsByProvider = byProvider.mapValues {
-            $0.filter { !$0.limitResources.isEmpty }
+            $0.flatMap { [$0] + $0.companions }.filter { !$0.limitResources.isEmpty }
         }
         self.historyDescriptorsByProvider = byProvider.compactMapValues { descriptors in
             descriptors.compactMap(\.historyResource).first
