@@ -11,21 +11,35 @@ HopUsage stays on OpenUsage **0.7.16**, the last version that tracks spend and t
 and adds on top:
 
 - **Backported fixes** from OpenUsage 0.8.x (Claude Max and Ultra plan names, Claude Extra Usage in
-  your billing currency, Antigravity's Gemini quotas, Ollama free plans, Grok pay-as-you-go
-  in dollars, named rate limit resets, and more — see the [changelog](CHANGELOG.md)).
+  your billing currency, Antigravity's Gemini quotas, Ollama free plans, Grok pay-as-you-go in dollars,
+  named rate limit resets, Cursor shown as Grok Build, and more — see the [changelog](CHANGELOG.md)).
 - **[Copilot (CLI/Desktop)](docs/providers/copilot-cli.md).** The Copilot card only reads the token
   of an editor plugin (`~/.config/github-copilot`) or the GitHub CLI (`gh`), never the login of the
   GitHub Copilot desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or
   none. This separate card reads the app's login and adds its spend per day, for the current billing
   period, and per model.
-- **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, nothing
-  pinned to the menu bar.
+- **API Usage rows:** billed API spend of an OpenAI organization on Codex cards and of an Anthropic
+  organization on Claude cards, with a per-project or per-model breakdown on hover. Off by default;
+  add an Admin key in Customize.
+- **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
+  reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
+  The Notifications header has a Send Test Alert button.
+- **A denser dashboard:** the provider header sits inside its card; Claude, Codex, Antigravity, and
+  Copilot bars drop their titles and name the metric in the reading (`12% session`), with the run-out
+  time and projection in the bar's tooltip; Claude's Fable limit shares the Weekly row
+  (`12% weekly, 25% Fable`); shorter reset times with two-digit hours (`today 07:50`, `Wed 11:11`,
+  `1 Jan 10:00`); no divider line above a card's On Demand rows; the footer shows `Last updated` and
+  the version, and the Options items sit in every right-click menu. Shared screenshots match the
+  dashboard card, without a tagline.
+- **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter
+  style, absolute reset times, pacing always visible, nothing pinned to the menu bar.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without
   an Apple developer certificate and isn't notarized); model prices are fetched from this repository
   instead of the original project's site.
-- **Removed:** the Use button for Claude's rate limit resets (use `/rate-limit-options` in Claude Code),
-  the quick-link buttons on provider cards (Status, Dashboard, Usage), and dragging metric rows on the
-  dashboard (reorder them in Customize instead).
+- **Removed:** the Use button for Claude's and Codex's rate limit resets (use `/rate-limit-options` in
+  Claude Code, or the Codex CLI's reset picker), the Claude Sonnet weekly limit, the quick-link buttons
+  on provider cards (Status, Dashboard, Usage), and dragging metric rows on the dashboard (reorder them
+  in Customize instead).
 
 For everything else — providers, features, settings — read the
 [OpenUsage 0.7.16 README](https://github.com/robinebers/openusage/blob/abf472d5dbb23645c3afbb5a0c7429606ffbdcd7/README.md)
