@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// Fork note: the original OpenUsage brand mark (`ProviderIcons/openusage.svg`) is a trademark of its
 /// author, so this fork draws the SF Symbol in `symbolName` everywhere the brand mark used to appear:
-/// the menu bar, the screen-share privacy label, and the share card watermark.
+/// the menu bar and the screen-share privacy label.
 @MainActor
 enum MenuBarIcon {
     /// The SF Symbol that stands in for the brand mark across the app.
