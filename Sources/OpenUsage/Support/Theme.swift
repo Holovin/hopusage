@@ -30,11 +30,11 @@ enum Theme {
         }
     }
 
-    /// Fork: a companion bar (Fable under Weekly) keeps one quiet color (#07498C) on a darker track,
-    /// whatever its pace.
+    /// Fork: a companion bar (Fable under Weekly) keeps one quiet color (#07498C) whatever its pace, on
+    /// an opaque #2F2F2F track, halfway between the dark card (#242424) and a regular track (#393939).
     static let companionMeterFill = AnyShapeStyle(Color(red: 0x07 / 255, green: 0x49 / 255, blue: 0x8C / 255))
 
-    static let companionMeterTrack = AnyShapeStyle(Color.black.opacity(0.3))
+    static let companionMeterTrack = AnyShapeStyle(Color(red: 0x2F / 255, green: 0x2F / 255, blue: 0x2F / 255))
 
     /// Inline notice/alert tint (refresh warning triangle, pin-limit notice, settings errors) — the
     /// system orange at full strength, matching the meter fills.
