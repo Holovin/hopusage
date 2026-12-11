@@ -86,6 +86,16 @@ final class WeeklyFableCompanionTests: XCTestCase {
         XCTAssertEqual(data.companions.first?.used, 6)
     }
 
+    func testWeeklyAndFableShareOneTooltip() async {
+        let (store, weekly, _) = makeStore(lines: [line("Weekly", used: 5), line("Fable", used: 6)], name: "tooltip")
+        await store.refreshAll(force: true)
+        let tooltip = store.data(for: weekly).groupedMeterTooltip ?? ""
+        let parts = tooltip.components(separatedBy: "\n\n")
+        XCTAssertEqual(parts.count, 2)
+        XCTAssertTrue(parts[0].hasPrefix("Weekly: 5% used"), tooltip)
+        XCTAssertTrue(parts[1].hasPrefix("Fable: 6% used"), tooltip)
+    }
+
     func testAPlanWithoutFableShowsWeeklyAlone() async {
         let (store, weekly, _) = makeStore(lines: [line("Weekly", used: 5)], name: "alone")
         await store.refreshAll(force: true)

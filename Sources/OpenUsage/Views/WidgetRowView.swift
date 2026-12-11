@@ -116,8 +116,19 @@ struct WidgetRowView: View {
             if !hidesBoundedTitle {
                 boundedLabelRow(state)
             }
-            meter(for: data)
-            ForEach(data.companions.indices, id: \.self) { meter(for: data.companions[$0], isCompanion: true) }
+            if data.companions.isEmpty {
+                meter(for: data)
+            } else {
+                // Fork: the stacked bars share one tooltip, so hovering either (or the gap) shows both.
+                VStack(alignment: .leading, spacing: density.rowInnerSpacing) {
+                    meter(for: data, showsTooltip: false)
+                    ForEach(data.companions.indices, id: \.self) {
+                        meter(for: data.companions[$0], isCompanion: true, showsTooltip: false)
+                    }
+                }
+                .contentShape(Rectangle())
+                .hoverTooltip(data.groupedMeterTooltip, alignment: .leading)
+            }
             primaryTextRow
         }
     }
@@ -409,7 +420,7 @@ struct WidgetRowView: View {
     /// "always show pacing" is on. The tick rides in an overlay so it pokes out top and bottom without
     /// changing the bar's height. Hovering shows the pace projection (`MeterState.tooltip`).
     /// Fork: `isCompanion` draws the quieter companion bar (`Theme.companionMeterFill`/`Track`).
-    private func meter(for bar: WidgetData, isCompanion: Bool = false) -> some View {
+    private func meter(for bar: WidgetData, isCompanion: Bool = false, showsTooltip: Bool = true) -> some View {
         let state = bar.meterState()
         let tick = bar.paceTick(for: state)
         return GeometryReader { proxy in
@@ -440,7 +451,7 @@ struct WidgetRowView: View {
         .frame(height: density.meterHeight)
         .animation(Motion.spring, value: bar.fraction)
         .accessibilityHidden(true)
-        .hoverTooltip(bar.meterTooltip(for: state), alignment: .leading)
+        .hoverTooltip(showsTooltip ? bar.meterTooltip(for: state) : nil, alignment: .leading)
     }
 
     private func barColor(_ severity: WidgetData.MeterSeverity?, isCompanion: Bool) -> AnyShapeStyle {

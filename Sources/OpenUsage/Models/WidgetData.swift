@@ -676,6 +676,15 @@ extension WidgetData {
         return [usedLine, runOut, state.tooltip].compactMap { $0 }.joined(separator: "\n")
     }
 
+    /// Fork: one tooltip for a row's stacked bars (Weekly with Fable): each bar's tooltip in order,
+    /// separated by a blank line.
+    var groupedMeterTooltip: String? {
+        ([self] + companions)
+            .compactMap { $0.meterTooltip(for: $0.meterState()) }
+            .joined(separator: "\n\n")
+            .nilIfEmpty
+    }
+
     /// Hover tooltip for the bounded headline: the *opposite* meter style from what's shown
     /// (e.g. headline "95% left" → tooltip "5% used"), mirroring `resetTooltip`'s flip pattern.
     var meterStyleTooltip: String? {
