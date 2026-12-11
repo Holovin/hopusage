@@ -26,7 +26,7 @@ and adds on top:
   The Notifications header has a Send Test Alert button.
 - **A denser dashboard:** the provider header sits inside its card; Claude, Codex, Antigravity, and
   Copilot bars drop their titles and name the metric in the reading (`12% session`), with the run-out
-  time and projection in the bar's tooltip; Claude's Fable limit shares the Weekly row
+  time and projection in the bar's tooltip; Claude's Fable limit shares the Weekly row and its tooltip
   (`12% weekly, 25% Fable`); shorter reset times with two-digit hours (`today 07:50`, `Wed 11:11`,
   `1 Jan 10:00`); no divider line above a card's On Demand rows; the footer shows `Last updated` and
   the version, and the Options items sit in every right-click menu. Shared screenshots match the
