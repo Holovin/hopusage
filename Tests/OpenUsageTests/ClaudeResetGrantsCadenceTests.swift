@@ -32,6 +32,34 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
         XCTAssertEqual(resetsAvailable(second.lines), 1)
     }
 
+    func testUnexpectedLimitDropRechecksResetGrantsBeforeTheHour() async {
+        let clock = TestClock(Self.start)
+        let state = GrantsPhase()
+        let http = RoutingHTTPClient { request in
+            switch request.url.path {
+            case "/api/oauth/usage":
+                if request.url.query == nil { return Self.usage(used: state.value == 0 ? 42 : 0) }
+                return Self.grants(resetsLeft: state.value == 0 ? 2 : 1)
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let provider = makeProvider(http: http, clock: clock)
+
+        let first = await provider.refresh()
+        clock.set(Self.start.addingTimeInterval(5 * 60))
+        _ = await provider.refresh()
+        state.value = 1
+        clock.set(Self.start.addingTimeInterval(10 * 60))
+        let afterReset = await provider.refresh()
+        clock.set(Self.start.addingTimeInterval(15 * 60))
+        _ = await provider.refresh()
+
+        XCTAssertEqual(resetsAvailable(first.lines), 2)
+        XCTAssertEqual(resetsAvailable(afterReset.lines), 1)
+        XCTAssertEqual(http.requests.filter { $0.isClaudeResetGrantsCheck }.count, 2)
+    }
+
     func testFailedResetGrantsCheckKeepsBarsAndWaitsAnHour() async {
         let clock = TestClock(Self.start)
         let http = RoutingHTTPClient { request in
@@ -218,4 +246,8 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
             body: Data(#"{"cedar_ember":{"eligible":true,"grants":[{"id":"g","resets_left":\#(resetsLeft),"ends_at":\#(endsAtJSON)}]}}"#.utf8)
         )
     }
+}
+
+private final class GrantsPhase: @unchecked Sendable {
+    var value = 0
 }

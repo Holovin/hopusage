@@ -61,6 +61,21 @@ extension ClaudeProvider {
         }
     }
 
+    /// Fork: whether a Session or Weekly limit went down before its scheduled reset since the last good
+    /// usage (the Server Resets rule). A reset spent elsewhere, such as `/rate-limit-options` in Claude
+    /// Code, shows up this way, so the next reset-grants check runs now instead of within the hour.
+    static func limitsDroppedUnexpectedly(previous: [MetricLine], current: [MetricLine], now: Date) -> Bool {
+        current.contains { line in
+            guard case .progress(let label, let used, let limit, _, let resetsAt, _, _, _) = line, limit > 0,
+                  case .progress(_, let oldUsed, let oldLimit, _, let oldResetsAt, _, _, _)? =
+                      previous.first(where: { $0.label == label }), oldLimit > 0 else { return false }
+            return PaceNotificationLogic.unexpectedReset(
+                usedFraction: used / limit, resetsAt: resetsAt,
+                previousUsedFraction: oldUsed / oldLimit, previousReset: oldResetsAt, now: now
+            ) == .usageDropped
+        }
+    }
+
     func checkCredentialGeneration(
         _ expected: ClaudeCredentialGeneration, forceDesktopFallback: Bool
     ) async throws {

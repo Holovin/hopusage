@@ -452,6 +452,14 @@ final class ClaudeProvider: ProviderRuntime {
         }
 
         var mapped = try ClaudeUsageMapper.mapUsageResponse(response, credentials: working.oauth, now: now())
+        if let previous = lastGoodUsage?.lines,
+           Self.limitsDroppedUnexpectedly(previous: previous, current: mapped.lines, now: now()),
+           resetGrantsCheck != nil {
+            // Fork: a limit dropped before its reset (likely a reset spent elsewhere): re-read the grants
+            // now. The held status stays, so a failed re-read still shows the last count.
+            resetGrantsCheck?.checkedAt = .distantPast
+            AppLog.info(LogTag.plugin("claude"), "limit dropped before its reset; re-checking reset grants")
+        }
         if let resetGrants = try await resetGrantsLine(
             credentials: working.oauth, expectedGeneration: expectedGeneration,
             forceDesktopFallback: forceDesktopGeneration

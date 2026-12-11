@@ -190,7 +190,8 @@ row comes from a separate `GET https://api.anthropic.com/api/oauth/usage?cedar_e
 (`cedar_ember` is Anthropic's internal name for the reset grants), the same request Claude Code makes.
 Anthropic throttles that request when it's polled, so HopUsage checks it at most once an hour per
 login and shows the last answer in between; a failed check keeps the previous value and tries again an
-hour later. Token refreshes keep that cached answer; switching accounts starts a separate check. If
+hour later. Fork: when Session or Weekly usage goes down before its scheduled reset (say, a reset used
+with `/rate-limit-options`), the next refresh checks again right away. Token refreshes keep that cached answer; switching accounts starts a separate check. If
 the login changes while a request is running, HopUsage discards the old account's answer and reloads
 the current login before showing usage. Claude Code tokens refresh via `platform.claude.com/v1/oauth/token`; Claude Desktop tokens are read-only and must be renewed by Desktop itself. If a token is expired or revoked, HopUsage retries with the next credential source before reporting an error.
 
