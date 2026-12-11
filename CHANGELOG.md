@@ -4,6 +4,14 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.26-fork.0.8.2-beta.4
+
+### Fork
+- Show one tooltip for Claude's Weekly and Fable bars: hovering either bar shows both readings
+- Draw the Fable bar on an opaque track, between the card and a regular track in shade
+- Re-check Claude's reset grants right away when Session or Weekly usage drops before its reset, instead of waiting up to an hour
+- Price GPT-6.3 Astra in Codex and Cursor spend
+
 ## v0.7.25-fork.0.8.2-beta.4
 
 ### Fork
