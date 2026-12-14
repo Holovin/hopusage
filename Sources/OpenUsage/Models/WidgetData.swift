@@ -297,8 +297,8 @@ struct WidgetData: Hashable, Sendable {
         return (valueText, Self.headlineMetricName(title))
     }
 
-    /// Fork: generic words go lowercase ("Session" → "session", "Spark Weekly" → "Spark weekly");
-    /// model and product names (Fable, Spark, Claude, GPT) keep their capitals.
+    /// Fork: generic words go lowercase ("Session" → "session", "Claude and GPT Weekly" →
+    /// "Claude and GPT weekly"); model and product names (Fable, Claude, GPT) keep their capitals.
     static func headlineMetricName(_ title: String) -> String {
         let generic: Set<String> = ["session", "weekly", "daily", "monthly", "credits", "chat",
                                     "completions", "this", "period", "extra", "usage", "total", "models"]

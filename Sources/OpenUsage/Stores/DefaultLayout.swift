@@ -28,7 +28,7 @@ enum DefaultLayout {
         "claude.session", "claude.weekly", "claude.trend",
         "claude.extra", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
 
-        "codex.session", "codex.weekly", "codex.spark", "codex.sparkWeekly", "codex.trend",
+        "codex.session", "codex.weekly", "codex.trend",
         "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage",
 
         "cursor.usage", "cursor.auto", "cursor.api", "cursor.grokBot", "cursor.trend",
@@ -94,9 +94,8 @@ enum DefaultLayout {
         // reset grants and spend-history rows sit below the caret. Fork: API Usage (off by default)
         // stays above the fold when turned on, so it isn't listed here.
         "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
-        // Codex's core Session/Weekly meters and Usage Trend stay above the fold; Spark (the optional
-        // model-specific limits), credits, reset details, and spend rows sit below the caret.
-        "codex.spark", "codex.sparkWeekly",
+        // Codex's core Session/Weekly meters and Usage Trend stay above the fold; credits, reset
+        // details, and spend rows sit below the caret.
         "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage",
         "cursor.grokBot", "cursor.onDemand", "cursor.requests", "cursor.credits",
         "cursor.today", "cursor.yesterday", "cursor.last30",

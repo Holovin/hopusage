@@ -37,9 +37,9 @@ and adds on top:
   an Apple developer certificate and isn't notarized); model prices are fetched from this repository
   instead of the original project's site.
 - **Removed:** the Use button for Claude's and Codex's rate limit resets (use `/rate-limit-options` in
-  Claude Code, or the Codex CLI's reset picker), the Claude Sonnet weekly limit, the quick-link buttons
-  on provider cards (Status, Dashboard, Usage), and dragging metric rows on the dashboard (reorder them
-  in Customize instead).
+  Claude Code, or the Codex CLI's reset picker), the Claude Sonnet weekly limit, Codex's Spark limits,
+  the quick-link buttons on provider cards (Status, Dashboard, Usage), and dragging metric rows on the
+  dashboard (reorder them in Customize instead).
 
 For everything else — providers, features, settings — read the
 [OpenUsage 0.7.16 README](https://github.com/robinebers/openusage/blob/abf472d5dbb23645c3afbb5a0c7429606ffbdcd7/README.md)

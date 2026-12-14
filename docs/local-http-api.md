@@ -110,7 +110,7 @@ that currency's lowercase code as `unit` (`eur`), with or without a monthly cap.
 | Provider | Resource keys |
 | --- | --- |
 | Claude | `session`, `weekly`, `fable`, `extraUsage`, `rateLimitResets` |
-| Codex | `session`, `weekly`, `spark`, `sparkWeekly`, `credits`, `creditValue`, `rateLimitResets` |
+| Codex | `session`, `weekly`, `credits`, `creditValue`, `rateLimitResets` |
 | Grok Build | `totalUsage`, `grokBot`, `autoUsage`, `apiUsage`, `onDemand`, `requests`, `credits` |
 | Antigravity | `geminiSession`, `geminiWeekly`, `nonGeminiSession`, `nonGeminiWeekly` |
 | Copilot | `premiumCredits`, `extraUsage`, `orgCredits`, `orgSpend`, `chat`, `completions` |
