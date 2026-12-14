@@ -241,6 +241,8 @@ enum LayoutOrdering {
         return fallback
     }
 
+    /// Fork: a metric the saved order doesn't know yet (one added in an update) goes right after the
+    /// metric declared before it, not to the end, so it lands where a fresh install would put it.
     static func normalizedMetricIDs(_ saved: [String], validIDs: [String]) -> [String] {
         let validSet = Set(validIDs)
         var seen = Set<String>()
@@ -249,7 +251,12 @@ enum LayoutOrdering {
             seen.insert(id)
             return true
         }
-        ordered.append(contentsOf: validIDs.filter { !seen.contains($0) })
+        for (index, id) in validIDs.enumerated() where !seen.contains(id) {
+            let previous = validIDs[..<index].last { seen.contains($0) }
+            let position = previous.flatMap { ordered.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+            ordered.insert(id, at: position)
+            seen.insert(id)
+        }
         return ordered
     }
 }
