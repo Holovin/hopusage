@@ -4,6 +4,12 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.28-fork.0.8.2
+
+### Fork
+- Click any empty spot of a provider card to show or hide its On Demand rows; the caret moves to the middle of the header and shows on hover, and the gap above the On Demand rows is gone
+- Keep OpenCode's API Balance and its errors on the card when the local usage scan or the Go key fails
+
 ## v0.7.27-fork.0.8.2
 
 ### Fork
