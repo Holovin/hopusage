@@ -78,7 +78,7 @@ enum ProviderCatalog {
             DevinProvider(),
             GrokProvider(),
             OllamaProvider(),
-            OpenCodeProvider(),
+            OpenCodeProvider(consoleUsage: OpenCodeConsoleUsage(cardID: "opencode", defaults: defaults)),
             OpenRouterProvider(),
             ZAIProvider()
         ]

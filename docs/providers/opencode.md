@@ -11,6 +11,8 @@ OpenCode's logs already on your Mac.
 | Session | Go usage in the rolling 5-hour window, as a percent, with the reset countdown |
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
+| Zen Balance | Fork: what's left on the Zen pay-as-you-go balance, in dollars. Needs an OpenCode API key (see below); off by default |
+| API Usage | Fork: the workspace's OpenCode spend this period, with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
@@ -50,6 +52,29 @@ While the rolling 5-hour session window has no usage in it, the Session row show
 the trailing label; hover explains that the session begins after your first message. Once the window is
 running the row shows the countdown to its reset — including when OpenCode's whole-percent numbers
 still read 0% because less than 1% has been used.
+
+## Zen Balance and API Usage
+
+Fork: with an OpenCode API key, the card can also show the Zen balance and what the whole workspace
+has spent, including usage from other machines and people. Both rows stay off until you turn them on
+in **Customize → OpenCode**; once on, they are always visible.
+
+- **Key:** the default "Models only" key can't read billing or usage. Create a key at opencode.ai with
+  **Read only**, **Full access**, or custom **Billing: Read** and **Usage: Read**, and add it in
+  **Customize → OpenCode → OpenCode API Key**. It's saved at
+  `~/.config/hopusage/opencode-console/opencode.json`. Without a key neither row is shown. Usage
+  needs an owner or admin key; a member's key can only show the balance.
+- **Zen Balance:** read on every refresh from `GET https://opencode.ai/console/api/billing/status`,
+  with the workspace from `GET https://opencode.ai/console/api/v2/me`. This endpoint is the Console's
+  own, not part of OpenCode's public API, so it may change without notice; if it does, the row keeps
+  its last value and the card shows a warning.
+- **API Usage:** dollars and tokens since the period started, hover for each model (the top five by
+  name, the rest as Other). It comes from the public `GET https://opencode.ai/console/api/v2/usage/export`
+  (the last 90 days as CSV, cut to the period). The same **Period Starts On** and **Refresh Every**
+  settings as Codex's API Usage set the period and how often it's fetched; a failed fetch tries again
+  after 15 minutes.
+- **Errors:** a rejected key, a missing permission, or a failed request shows a warning on the OpenCode
+  card, with the reason in the log; the Go meters and local tiles keep working.
 
 ## Troubleshooting
 

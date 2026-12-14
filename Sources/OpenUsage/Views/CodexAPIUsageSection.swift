@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Fork: one Codex or Claude card's API Usage settings in Customize, under its Admin Key — the day the
-/// usage period starts and how often the row fetches. Both are stored per card.
+/// Fork: one Codex, Claude, or OpenCode card's API Usage settings in Customize, under its API key —
+/// the day the usage period starts and how often the row fetches. Both are stored per card.
 struct CodexAPIUsageSection: View {
     let providerID: String
 
@@ -48,7 +48,11 @@ struct CodexAPIUsageSection: View {
     }
 
     private var note: String {
-        let reporter = ProviderAccountID.family(of: providerID) == "claude" ? "Anthropic" : "OpenAI"
+        let reporter = switch ProviderAccountID.family(of: providerID) {
+        case "claude": "Anthropic"
+        case "opencode": "OpenCode"
+        default: "OpenAI"
+        }
         return "Spend counts from this day each month, e.g. when the credit grant renews. \(reporter) reports it daily, so it's fetched at most once per interval."
     }
 

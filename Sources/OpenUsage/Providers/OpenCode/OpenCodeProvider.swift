@@ -56,6 +56,8 @@ final class OpenCodeProvider: ProviderRuntime {
     let authStore: OpenCodeAuthStore
     let usageClient: OpenCodeUsageClient
     let usageScanner: OpenCodeUsageScanner
+    /// Fork: the Zen Balance and API Usage rows, read with the key saved in Customize ▸ OpenCode.
+    let consoleUsage: OpenCodeConsoleUsage
     let now: @Sendable () -> Date
 
     /// Names the local source on hover (the dollars can only undercount true account usage — this
@@ -71,17 +73,21 @@ final class OpenCodeProvider: ProviderRuntime {
         authStore: OpenCodeAuthStore = OpenCodeAuthStore(),
         usageClient: OpenCodeUsageClient = OpenCodeUsageClient(),
         usageScanner: OpenCodeUsageScanner = OpenCodeUsageScanner(),
+        consoleUsage: OpenCodeConsoleUsage? = nil,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.authStore = authStore
         self.usageClient = usageClient
         self.usageScanner = usageScanner
+        self.consoleUsage = consoleUsage ?? OpenCodeConsoleUsage.inert(cardID: "opencode")
         self.now = now
     }
 
     var widgetDescriptors: [WidgetDescriptor] {
         // Go plan windows from `/zen/go/v1/usage` (Session/Weekly/Monthly + trend above the fold);
         // the spend tiles below sum combined OpenCode-hosted (Go + Zen) spend from local logs.
+        // Fork: Zen Balance and API Usage (the account's spend from the Console, per model on hover)
+        // follow the Go windows; both need the OpenCode API key in Customize and are off by default.
         [
             .percent(id: "opencode.session", provider: provider, title: "Session", sessionStartSignal: .missingResetDate)
                 .exportingLimit("session", unit: "percent"),
@@ -89,6 +95,10 @@ final class OpenCodeProvider: ProviderRuntime {
                 .exportingLimit("weekly", unit: "percent"),
             .percent(id: "opencode.monthly", provider: provider, title: "Monthly")
                 .exportingLimit("monthly", unit: "percent"),
+            .dollarBalance(id: "opencode.zenBalance", provider: provider, title: OpenCodeConsoleMapper.balanceLabel,
+                           valueWord: "left"),
+            .combined(id: "opencode.apiUsage", provider: provider, title: OpenCodeConsoleMapper.usageLabel,
+                      isUsagePeriod: true),
             .usageTrend(provider: provider)
                 .exportingHistory(
                     scope: .machineLocal,
@@ -175,6 +185,8 @@ final class OpenCodeProvider: ProviderRuntime {
             )
             SpendTileMapper.appendUsageTrend(scan.logScan.series, to: &lines, now: refreshedAt, note: sourceNote)
         }
+        let console = await consoleUsage.current()
+        lines += console.lines
 
         if lines.isEmpty {
             if let goError {
@@ -202,7 +214,8 @@ final class OpenCodeProvider: ProviderRuntime {
                     modelUsage: $0.logScan.modelUsage,
                     unknownModelsByDay: $0.logScan.unknownModelsByDay
                 )
-            }
+            },
+            warning: console.warning
         )
     }
 
