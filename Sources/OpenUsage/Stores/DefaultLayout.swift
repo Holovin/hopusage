@@ -48,8 +48,8 @@ enum DefaultLayout {
 
         "ollama.session", "ollama.weekly", "ollama.monthly", "ollama.purchasedCredits",
 
-        "opencode.session", "opencode.weekly", "opencode.monthly", "opencode.trend",
-        "opencode.today", "opencode.yesterday", "opencode.last30",
+        "opencode.session", "opencode.weekly", "opencode.monthly",
+        "opencode.today", "opencode.yesterday", "opencode.trend", "opencode.last30",
 
         "openrouter.credits", "openrouter.balance",
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",
@@ -111,9 +111,8 @@ enum DefaultLayout {
         "grok.payAsYouGo", "grok.today", "grok.yesterday", "grok.last30",
         // Ollama: the plan meters stay above the fold; purchased credits sit below the caret.
         "ollama.purchasedCredits",
-        // OpenCode: the three Go caps (Session/Weekly/Monthly) and Usage Trend stay above the fold —
-        // matching every other provider — with the spend tiles (Today/Yesterday/Last 30 Days) below.
-        "opencode.today", "opencode.yesterday", "opencode.last30",
+        // Fork: OpenCode keeps every row above the fold (Go caps, spend tiles, Usage Trend), so it
+        // isn't listed here.
         // OpenRouter: Credits meter + Balance stay above the fold; period spend and the per-key cap
         // sit below the caret.
         "openrouter.today", "openrouter.week", "openrouter.month", "openrouter.keyLimit",

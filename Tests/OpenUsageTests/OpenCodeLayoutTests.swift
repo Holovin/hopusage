@@ -1,27 +1,31 @@
 import XCTest
 @testable import OpenUsage
 
-/// Locks OpenCode's default metric placement (owner-confirmed, consistent with every other provider):
-/// the three Go caps and the Usage Trend above the fold, the spend tiles below the caret, nothing pinned.
+/// Locks OpenCode's default metric placement (owner-confirmed). Fork: every row above the fold, in the
+/// Claude/Codex order — Go caps, Today, Yesterday, Usage Trend, Last 30 Days, then the off-by-default
+/// Zen Balance and API Usage — and nothing pinned.
+@MainActor
 final class OpenCodeLayoutTests: XCTestCase {
-    private let aboveFold = ["opencode.session", "opencode.weekly", "opencode.monthly", "opencode.trend"]
-    private let belowCaret = ["opencode.today", "opencode.yesterday", "opencode.last30"]
+    private let enabled = ["opencode.session", "opencode.weekly", "opencode.monthly",
+                           "opencode.today", "opencode.yesterday", "opencode.trend", "opencode.last30"]
+    private let optIn = ["opencode.zenBalance", "opencode.apiUsage"]
 
-    func testAllMetricsEnabledByDefault() {
-        for id in aboveFold + belowCaret {
+    func testDeclaredOrderMatchesClaudeAndCodex() {
+        XCTAssertEqual(OpenCodeProvider().widgetDescriptors.map(\.id), enabled + optIn)
+    }
+
+    func testGoAndSpendRowsAreOnAndTheConsoleRowsOff() {
+        for id in enabled {
             XCTAssertTrue(DefaultLayout.metricIDs.contains(id), "\(id) should be enabled by default")
         }
-    }
-
-    func testCapsAndTrendStayAboveTheFold() {
-        for id in aboveFold {
-            XCTAssertFalse(DefaultLayout.expandedMetricIDs.contains(id), "\(id) should stay above the fold")
+        for id in optIn {
+            XCTAssertFalse(DefaultLayout.metricIDs.contains(id), "\(id) should be off by default")
         }
     }
 
-    func testSpendTilesSitBelowTheCaret() {
-        for id in belowCaret {
-            XCTAssertTrue(DefaultLayout.expandedMetricIDs.contains(id), "\(id) should sit below the caret")
+    func testEveryRowStaysAboveTheFold() {
+        for id in enabled + optIn {
+            XCTAssertFalse(DefaultLayout.expandedMetricIDs.contains(id), "\(id) should stay above the fold")
         }
     }
 

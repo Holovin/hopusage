@@ -16,6 +16,9 @@ OpenCode's logs already on your Mac.
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
+Fork: by default every row shows without the caret, in the same order as Claude and Codex: the Go
+meters, Today, Yesterday, Usage Trend, Last 30 Days, then Zen Balance and API Usage.
+
 When you have the Go subscription, HopUsage shows "Go" beside the provider name.
 
 The Session / Weekly / Monthly meters are **account-wide** — the same percents the OpenCode dashboard
