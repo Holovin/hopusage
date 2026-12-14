@@ -164,16 +164,17 @@ final class OpenCodeProvider: ProviderRuntime {
         }
 
         let scan: OpenCodeUsageScan?
+        var scanError: Error?
         do {
             scan = try await usageScanner.scan(now: refreshedAt)
         } catch {
-            if meterLines.isEmpty {
-                return ProviderSnapshot.error(provider: provider, error: error)
-            }
+            // Fork: an unreadable database doesn't hide the Go meters or the API Balance row; it
+            // surfaces only when there is nothing else to show.
             AppLog.warn(
                 LogTag.plugin("opencode"),
-                "local database unreadable; showing Go meters only: \(error.localizedDescription)"
+                "local database unreadable; showing the other rows only: \(error.localizedDescription)"
             )
+            scanError = error
             scan = nil
         }
 
@@ -192,6 +193,13 @@ final class OpenCodeProvider: ProviderRuntime {
         lines += console.lines
 
         if lines.isEmpty {
+            if let scanError {
+                return ProviderSnapshot.error(provider: provider, error: scanError)
+            }
+            // Fork: a rejected or under-scoped OpenCode API key says why, instead of "not detected".
+            if let warning = console.warning, goKey == nil {
+                return ProviderSnapshot.error(provider: provider, message: warning, category: .other)
+            }
             if let goError {
                 return ProviderSnapshot.error(provider: provider, error: goError)
             }

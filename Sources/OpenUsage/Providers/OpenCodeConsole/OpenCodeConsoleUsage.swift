@@ -1,10 +1,10 @@
 import Foundation
 
 /// Fork: the OpenCode card's API Balance row, read with the key saved in Customize ▸ OpenCode. The
-/// balance is asked for on every refresh; the usage export (the last 30 days) reports
-/// finished days, so it's fetched at most once per the card's `APIProviderRefreshSetting` interval (a
+/// balance is asked for on every refresh; the usage export (the last 30 days, today included) changes
+/// slowly, so it's fetched at most once per the card's `APIProviderRefreshSetting` interval (a
 /// failure retries sooner), and a new key fetches right away. Failures are logged and reported as a
-/// warning on the OpenCode card, keeping the last good row for the same key; they never fail OpenCode.
+/// warning on the OpenCode card, keeping the last good row for the same key; they fail OpenCode only when it has nothing else to show.
 @MainActor
 final class OpenCodeConsoleUsage {
     struct Result: Equatable {
@@ -89,6 +89,7 @@ final class OpenCodeConsoleUsage {
             balance = (apiKey, dollars)
         } catch {
             AppLog.error(logTag, "Zen balance refresh failed: \(error.localizedDescription)")
+            forgetIdentityIfDenied(error)
             warnings.append("Zen balance: \(error.localizedDescription)")
         }
 
@@ -115,12 +116,22 @@ final class OpenCodeConsoleUsage {
             usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(refreshInterval()), models: models)
         } catch {
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
+            forgetIdentityIfDenied(error)
             // Keep the last good spend, flagged by the warning.
             let delay = min(Self.retryDelay, refreshInterval())
             usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(delay), models: usage?.models,
                                warning: "API usage: \(error.localizedDescription)")
         }
         return (usage?.models, usage?.warning)
+    }
+
+    /// A missing permission may be granted later in the Console: ask `/v2/me` again next time instead
+    /// of trusting the scopes read when the key was first used.
+    private func forgetIdentityIfDenied(_ error: Error) {
+        switch error as? OpenCodeConsoleError {
+        case .missingScope, .forbidden: identity = nil
+        default: break
+        }
     }
 
     private static func require(_ scope: String, in identity: OpenCodeConsoleMapper.Identity) throws {

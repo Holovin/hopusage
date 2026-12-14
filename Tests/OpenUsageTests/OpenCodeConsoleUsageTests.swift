@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import OpenUsage
 
 /// Fork: the OpenCode card's API Balance row, read from the OpenCode Console API.
@@ -143,6 +144,26 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         XCTAssertEqual(result.warning,
                        "Zen balance: \(OpenCodeConsoleError.missingScope("billing:read").localizedDescription)")
         XCTAssertFalse(http.requests.contains { $0.url.path.hasSuffix("/billing/status") })
+    }
+
+    func testMissingScopeAsksForTheScopesAgainNextTime() async {
+        let granted = OSAllocatedUnfairLock(initialState: false)
+        let (usage, http) = usage { request in
+            if request.url.path.hasSuffix("/v2/me") {
+                let scopes = granted.withLock { $0 } ? #"["billing:read","usage:read"]"# : #"["usage:read"]"#
+                return try await Self.handler(scopes: scopes)(request)
+            }
+            return try await Self.handler()(request)
+        }
+
+        _ = await usage.current()
+        granted.withLock { $0 = true }
+        let result = await usage.current()
+
+        XCTAssertEqual(http.requests.filter { $0.url.path.hasSuffix("/v2/me") }.count, 2)
+        XCTAssertNil(result.warning)
+        guard case .values(_, let values, _, _, _, _)? = result.lines.first else { return XCTFail("expected a values line") }
+        XCTAssertEqual(values.last, MetricValue(number: 5, kind: .dollars, label: "left"))
     }
 
     func testRejectedKeyWarnsAndNoKeyShowsNothing() async {
