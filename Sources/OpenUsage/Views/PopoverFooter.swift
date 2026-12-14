@@ -35,6 +35,14 @@ struct PopoverFooter: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
         .barGlass()
+        .overlay(alignment: .top) {
+            // Fork: a line along the top in the panel's own background (the dark around the cards).
+            if screen != .customize {
+                Rectangle()
+                    .fill(Theme.traySurface)
+                    .frame(height: 1)
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.height } action: { height in
             onHeightChange(screen, height)
         }
