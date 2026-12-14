@@ -12,7 +12,7 @@ OpenCode's logs already on your Mac.
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
 | Zen Balance | Fork: what's left on the Zen pay-as-you-go balance, in dollars. Needs an OpenCode API key (see below); off by default |
-| API Usage | Fork: the workspace's OpenCode spend this period, with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
+| API Usage | Fork: the workspace's OpenCode spend over the last 30 days, with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
@@ -71,11 +71,11 @@ in **Customize → OpenCode**; once on, they are always visible.
   with the workspace from `GET https://opencode.ai/console/api/v2/me`. This endpoint is the Console's
   own, not part of OpenCode's public API, so it may change without notice; if it does, the row keeps
   its last value and the card shows a warning.
-- **API Usage:** dollars and tokens since the period started, hover for each model (the top five by
+- **API Usage:** dollars and tokens over the last 30 days, hover for each model (the top five by
   name, the rest as Other). It comes from the public `GET https://opencode.ai/console/api/v2/usage/export`
-  (the last 90 days as CSV, cut to the period). The same **Period Starts On** and **Refresh Every**
-  settings as Codex's API Usage set the period and how often it's fetched; a failed fetch tries again
-  after 15 minutes.
+  (`range=30d`, as CSV). **Customize → OpenCode → API Usage → Refresh Every** sets how often it's
+  fetched (2 hours by default); a failed fetch tries again after 15 minutes. There's no period start
+  day, unlike Codex and Claude.
 - **Errors:** a rejected key, a missing permission, or a failed request shows a warning on the OpenCode
   card, with the reason in the log; the Go meters and local tiles keep working.
 

@@ -1,9 +1,9 @@
 import Foundation
 
 /// Fork: the OpenCode card's Zen Balance and API Usage rows, read with the key saved in Customize ▸
-/// OpenCode. The balance is asked for on every refresh; the usage export reports finished days, so it's
-/// fetched at most once per the card's `APIProviderRefreshSetting` interval (a failure retries sooner),
-/// and a new key or another period start fetches right away. Failures are logged and reported as a
+/// OpenCode. The balance is asked for on every refresh; the usage export (the last 30 days) reports
+/// finished days, so it's fetched at most once per the card's `APIProviderRefreshSetting` interval (a
+/// failure retries sooner), and a new key fetches right away. Failures are logged and reported as a
 /// warning on the OpenCode card, keeping the last good row for the same key; they never fail OpenCode.
 @MainActor
 final class OpenCodeConsoleUsage {
@@ -17,14 +17,12 @@ final class OpenCodeConsoleUsage {
 
     let authStore: OpenCodeConsoleAuthStore
     let client: OpenCodeConsoleClient
-    let periodStartDay: @Sendable () -> Int
     let refreshInterval: @Sendable () -> TimeInterval
     let now: @Sendable () -> Date
     private let logTag: String
 
     private struct UsageFetch {
         var apiKey: String
-        var periodStart: Date
         var retryAt: Date
         var line: MetricLine?
         var warning: String?
@@ -38,7 +36,6 @@ final class OpenCodeConsoleUsage {
         cardID: String,
         authStore: OpenCodeConsoleAuthStore? = nil,
         client: OpenCodeConsoleClient = OpenCodeConsoleClient(),
-        periodStartDay: (@Sendable () -> Int)? = nil,
         refreshInterval: (@Sendable () -> TimeInterval)? = nil,
         defaults: UserDefaults = .standard,
         now: @escaping @Sendable () -> Date = Date.init
@@ -46,7 +43,6 @@ final class OpenCodeConsoleUsage {
         self.authStore = authStore ?? OpenCodeConsoleAuthStore(cardID: cardID)
         self.client = client
         let domain = SendableDefaults(defaults: defaults)
-        self.periodStartDay = periodStartDay ?? { OpenAIAPIPeriodSetting.current(cardID: cardID, defaults: domain.defaults) }
         self.refreshInterval = refreshInterval
             ?? { APIProviderRefreshSetting.current(cardID: cardID, defaults: domain.defaults).interval }
         self.now = now
@@ -112,22 +108,20 @@ final class OpenCodeConsoleUsage {
     }
 
     private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (line: MetricLine?, warning: String?) {
-        let start = OpenAIAPIPeriod.start(day: periodStartDay(), now: now())
-        if let usage, usage.periodStart == start, now() < usage.retryAt {
+        if let usage, now() < usage.retryAt {
             return (usage.line, usage.warning)
         }
         do {
             try Self.require(OpenCodeConsoleMapper.usageScope, in: identity)
-            let models = try OpenCodeConsoleMapper.models(csv: try await client.fetchUsageExport(apiKey: apiKey), periodStart: start)
-            let line = OpenCodeConsoleMapper.usageLine(models: models, periodStart: start)
-            usage = UsageFetch(apiKey: apiKey, periodStart: start, retryAt: now().addingTimeInterval(refreshInterval()), line: line)
+            let models = try OpenCodeConsoleMapper.models(csv: try await client.fetchUsageExport(apiKey: apiKey))
+            let line = OpenCodeConsoleMapper.usageLine(models: models, now: now())
+            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(refreshInterval()), line: line)
         } catch {
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
-            // Keep the last good row for the same period, flagged by the warning.
-            let previous = usage?.periodStart == start ? usage?.line : nil
+            // Keep the last good row, flagged by the warning.
             let delay = min(Self.retryDelay, refreshInterval())
-            usage = UsageFetch(apiKey: apiKey, periodStart: start, retryAt: now().addingTimeInterval(delay),
-                               line: previous, warning: "API Usage: \(error.localizedDescription)")
+            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(delay), line: usage?.line,
+                               warning: "API Usage: \(error.localizedDescription)")
         }
         return (usage?.line, usage?.warning)
     }

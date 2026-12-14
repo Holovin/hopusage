@@ -65,9 +65,9 @@ enum ClaudeAPIUsageMapper {
 
     /// The API Usage row: billed dollars, plus tokens when the usage report answered, with the per-model
     /// breakdown on hover. Dollars come from Anthropic's own cost report, so they aren't estimated.
-    /// Fork: the OpenCode card's API Usage row reuses it with its own `source`.
+    /// Fork: the OpenCode card's API Usage row reuses it with its own `sourceNote`.
     static func usageLine(
-        models: [ModelUsage], includesTokens: Bool, periodStart: Date, source: String = "the Anthropic Cost API"
+        models: [ModelUsage], includesTokens: Bool, periodStart: Date, sourceNote: String? = nil
     ) -> MetricLine {
         let totalCost = max(0, models.reduce(0) { $0 + $1.costUSD })
         let totalTokens = models.reduce(0) { $0.addingSaturated($1.tokens) }
@@ -93,7 +93,7 @@ enum ClaudeAPIUsageMapper {
             totalTokens: totalTokens,
             totalCostUSD: totalCost,
             models: entries,
-            sourceNote: "From \(source) since \(OpenAIAPIUsageMapper.periodLabel(periodStart))"
+            sourceNote: sourceNote ?? "From the Anthropic Cost API since \(OpenAIAPIUsageMapper.periodLabel(periodStart))"
         )
         return .values(label: label, values: values, modelBreakdown: breakdown)
     }

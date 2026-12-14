@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Fork: one Codex, Claude, or OpenCode card's API Usage settings in Customize, under its API key —
-/// the day the usage period starts and how often the row fetches. Both are stored per card.
+/// Fork: one Codex or Claude card's API Usage settings in Customize, under its Admin Key — the day the
+/// usage period starts and how often the row fetches. Both are stored per card. The OpenCode card shows
+/// only Refresh Every: its row always covers the last 30 days.
 struct CodexAPIUsageSection: View {
     let providerID: String
 
@@ -25,8 +26,10 @@ struct CodexAPIUsageSection: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
             VStack(alignment: .leading, spacing: 0) {
-                row("Period Starts On") {
-                    picker($periodStartDay, options: OpenAIAPIPeriodSetting.days) { "Day \($0)" }
+                if hasPeriod {
+                    row("Period Starts On") {
+                        picker($periodStartDay, options: OpenAIAPIPeriodSetting.days) { "Day \($0)" }
+                    }
                 }
                 row("Refresh Every") {
                     picker($refreshInterval, options: APIProviderRefreshSetting.allCases, label: \.label)
@@ -47,12 +50,16 @@ struct CodexAPIUsageSection: View {
         }
     }
 
+    /// Only the Admin-key rows (Codex, Claude) count from a chosen day each month.
+    private var hasPeriod: Bool {
+        ["codex", "claude"].contains(ProviderAccountID.family(of: providerID))
+    }
+
     private var note: String {
-        let reporter = switch ProviderAccountID.family(of: providerID) {
-        case "claude": "Anthropic"
-        case "opencode": "OpenCode"
-        default: "OpenAI"
+        guard hasPeriod else {
+            return "Spend over the last 30 days. OpenCode reports it daily, so it's fetched at most once per interval."
         }
+        let reporter = ProviderAccountID.family(of: providerID) == "claude" ? "Anthropic" : "OpenAI"
         return "Spend counts from this day each month, e.g. when the credit grant renews. \(reporter) reports it daily, so it's fetched at most once per interval."
     }
 

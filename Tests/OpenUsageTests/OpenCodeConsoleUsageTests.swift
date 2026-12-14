@@ -21,19 +21,15 @@ final class OpenCodeConsoleMapperTests: XCTestCase {
         XCTAssertThrowsError(try OpenCodeConsoleMapper.identity(Data("{}".utf8)))
     }
 
-    func testExportSumsThePeriodPerModel() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+    func testExportSumsEveryRowPerModel() throws {
         let csv = """
         day,user_type,user_id,user_name,provider,model,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,cost_usd\r
-        2026-10-31,user,u1,Old,anthropic,claude-opus,1,999,0,0,0,0,900000000,9.00\r
         2026-11-01,user,u1,"Doe, Jane",anthropic,claude-opus,2,100,10,1000,0,0,126672,0.00126672\r
         2026-11-02,user,u1,Jane,openai,gpt-6.3-astra,1,50,5,0,5,0,200000000,2.00\r
         2026-11-03,user,u1,Jane,anthropic,claude-opus,1,10,0,0,0,0,100000000,1.00\r
 
         """
-        let models = try OpenCodeConsoleMapper.models(csv: Data(csv.utf8), periodStart: start, calendar: calendar)
+        let models = try OpenCodeConsoleMapper.models(csv: Data(csv.utf8))
 
         XCTAssertEqual(models.map(\.model), ["gpt-6.3-astra", "claude-opus"])
         XCTAssertEqual(models[0].costUSD, 2, accuracy: 0.000001)
@@ -86,7 +82,6 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
             cardID: "opencode",
             authStore: OpenCodeConsoleAuthStore(cardID: "opencode", files: files, environment: FakeEnvironment()),
             client: OpenCodeConsoleClient(http: http),
-            periodStartDay: { 1 },
             refreshInterval: { 7_200 },
             now: { clock.now }
         )
@@ -109,7 +104,7 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         let billing = try XCTUnwrap(http.requests.first { $0.url.path.hasSuffix("/billing/status") })
         XCTAssertEqual(billing.headers["x-org-id"], "wrk_1")
         let export = try XCTUnwrap(http.requests.first { $0.url.path.hasSuffix("/usage/export") })
-        XCTAssertEqual(export.url.query, "range=90d")
+        XCTAssertEqual(export.url.query, "range=30d")
     }
 
     func testBalanceRefreshesEveryTimeButTheExportWaitsForTheInterval() async {

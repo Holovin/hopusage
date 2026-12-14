@@ -6,12 +6,12 @@ import Foundation
 /// - `GET /console/api/v2/me` (public API): the key's workspace id and scopes.
 /// - `GET /console/api/billing/status` (the Console's own endpoint, not in the public OpenAPI; needs
 ///   `billing:read` and the workspace id in `x-org-id`): the Zen balance.
-/// - `GET /console/api/v2/usage/export?range=90d` (public API; needs `usage:read`): spend per day and
-///   model as CSV.
+/// - `GET /console/api/v2/usage/export?range=30d` (public API; needs `usage:read`): spend per day and
+///   model over the last 30 days as CSV.
 struct OpenCodeConsoleClient: Sendable {
     static let baseURL = "https://opencode.ai/console/api"
-    /// The longest range the export offers; the rows are then cut to the usage period.
-    static let exportRange = "90d"
+    /// The API Usage row covers the last 30 days.
+    static let exportRange = "30d"
 
     var http: any HTTPClient
 
