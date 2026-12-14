@@ -32,8 +32,8 @@ enum OpenCodeConsoleAuthError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Fork: the OpenCode Console API key (`oc_sk_…`) behind the OpenCode card's Zen Balance and API Usage
-/// rows, saved in Customize ▸ OpenCode ▸ OpenCode API Key. It's a separate key from the local
+/// Fork: the OpenCode Console API key (`oc_sk_…`) behind the OpenCode card's API Balance
+/// row, saved in Customize ▸ OpenCode ▸ OpenCode API Key. It's a separate key from the local
 /// `opencode-go` login: the default "Models only" key can't read billing or usage, so the user creates
 /// one with those scopes. No environment fallback, like the Anthropic Admin key.
 struct OpenCodeConsoleAuthStore: Sendable {

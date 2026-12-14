@@ -3,12 +3,12 @@ import XCTest
 
 /// Locks OpenCode's default metric placement (owner-confirmed). Fork: every row above the fold, in the
 /// Claude/Codex order — Go caps, Today, Yesterday, Usage Trend, Last 30 Days, then the off-by-default
-/// Zen Balance and API Usage — and nothing pinned.
+/// API Balance — and nothing pinned.
 @MainActor
 final class OpenCodeLayoutTests: XCTestCase {
     private let enabled = ["opencode.session", "opencode.weekly", "opencode.monthly",
                            "opencode.today", "opencode.yesterday", "opencode.trend", "opencode.last30"]
-    private let optIn = ["opencode.zenBalance", "opencode.apiUsage"]
+    private let optIn = ["opencode.apiUsage"]
 
     func testDeclaredOrderMatchesClaudeAndCodex() {
         XCTAssertEqual(OpenCodeProvider().widgetDescriptors.map(\.id), enabled + optIn)

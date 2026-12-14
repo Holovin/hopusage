@@ -1,16 +1,26 @@
 import XCTest
 @testable import OpenUsage
 
-/// Fork: the OpenCode card's Zen Balance and API Usage rows, read from the OpenCode Console API.
+/// Fork: the OpenCode card's API Balance row, read from the OpenCode Console API.
 final class OpenCodeConsoleMapperTests: XCTestCase {
     func testBalancePrefersAvailableMicroCents() throws {
-        let line = try OpenCodeConsoleMapper.balanceLine(Data(#"""
+        let balance = try OpenCodeConsoleMapper.balance(Data(#"""
         {"balanceMicroCents":"600000000","availableMicroCents":"499873328","creditLimitMicroCents":null}
         """#.utf8))
-        guard case .values(let label, let values, _, _, _, _) = line else { return XCTFail("expected a values line") }
-        XCTAssertEqual(label, "Zen Balance")
-        XCTAssertEqual(values.first?.number ?? -1, 4.99873328, accuracy: 0.000001)
-        XCTAssertEqual(values.first?.kind, .dollars)
+        XCTAssertEqual(balance, 4.99873328, accuracy: 0.000001)
+    }
+
+    func testLineShowsWhicheverHalfAnswered() {
+        let models = [ClaudeAPIUsageMapper.ModelUsage(model: "m", costUSD: 0.04, tokens: 10)]
+        func values(_ line: MetricLine?) -> [MetricValue]? {
+            guard case .values(_, let values, _, _, _, _)? = line else { return nil }
+            return values
+        }
+        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: models, balance: nil, now: Date())),
+                       [MetricValue(number: 0.04, kind: .dollars)])
+        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: nil, balance: 5, now: Date())),
+                       [MetricValue(number: 5, kind: .dollars, label: "left")])
+        XCTAssertNil(OpenCodeConsoleMapper.line(models: nil, balance: nil, now: Date()))
     }
 
     func testIdentityReadsWorkspaceAndScopes() throws {
@@ -94,11 +104,11 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         let result = await usage.current()
 
         XCTAssertNil(result.warning)
-        XCTAssertEqual(result.lines.map(\.label), ["Zen Balance", "API Usage"])
-        guard case .values(_, let values, _, _, _, let breakdown) = result.lines[1] else {
+        XCTAssertEqual(result.lines.map(\.label), ["API Balance"])
+        guard case .values(_, let values, _, _, _, let breakdown) = result.lines[0] else {
             return XCTFail("expected a values line")
         }
-        XCTAssertEqual(values, [MetricValue(number: 3.5, kind: .dollars), MetricValue(number: 120, kind: .count, label: "tokens")])
+        XCTAssertEqual(values, [MetricValue(number: 3.5, kind: .dollars), MetricValue(number: 5, kind: .dollars, label: "left")])
         XCTAssertEqual(breakdown?.models.map(\.model), ["claude-opus"])
         XCTAssertTrue(http.requests.allSatisfy { $0.headers["Authorization"] == "Bearer oc_sk_test" })
         let billing = try XCTUnwrap(http.requests.first { $0.url.path.hasSuffix("/billing/status") })
@@ -123,14 +133,15 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         XCTAssertEqual(calls("/usage/export"), 2)
     }
 
-    func testMissingScopeWarnsAndSkipsThatRow() async {
+    func testMissingScopeWarnsAndShowsOnlyTheSpend() async {
         let (usage, http) = usage(handler: Self.handler(scopes: #"["usage:read"]"#))
 
         let result = await usage.current()
 
-        XCTAssertEqual(result.lines.map(\.label), ["API Usage"])
+        guard case .values(_, let values, _, _, _, _)? = result.lines.first else { return XCTFail("expected a values line") }
+        XCTAssertEqual(values, [MetricValue(number: 3.5, kind: .dollars)])
         XCTAssertEqual(result.warning,
-                       "Zen Balance: \(OpenCodeConsoleError.missingScope("billing:read").localizedDescription)")
+                       "Zen balance: \(OpenCodeConsoleError.missingScope("billing:read").localizedDescription)")
         XCTAssertFalse(http.requests.contains { $0.url.path.hasSuffix("/billing/status") })
     }
 

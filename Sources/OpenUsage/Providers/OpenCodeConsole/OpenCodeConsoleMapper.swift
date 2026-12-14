@@ -1,10 +1,10 @@
 import Foundation
 
-/// Fork: turns OpenCode Console answers into the OpenCode card's Zen Balance and API Usage rows.
-/// Amounts come in micro-cents (`499873328` is $4.99873328), often as numeric strings.
+/// Fork: turns OpenCode Console answers into the OpenCode card's API Balance row — the last 30 days'
+/// spend and the Zen balance left, per model on hover. Amounts come in micro-cents (`499873328` is
+/// $4.99873328), often as numeric strings.
 enum OpenCodeConsoleMapper {
-    static let balanceLabel = "Zen Balance"
-    static let usageLabel = ClaudeAPIUsageMapper.label
+    static let label = "API Balance"
     static let microCentsPerDollar = 100_000_000.0
     static let billingScope = "billing:read"
     static let usageScope = "usage:read"
@@ -25,15 +25,12 @@ enum OpenCodeConsoleMapper {
     }
 
     /// The Zen balance as dollars: what can still be spent (`availableMicroCents`), else the balance.
-    static func balanceLine(_ data: Data) throws -> MetricLine {
+    static func balance(_ data: Data) throws -> Double {
         guard let object = ProviderParse.jsonObject(data),
               let microCents = ProviderParse.number(object["availableMicroCents"])
                 ?? ProviderParse.number(object["balanceMicroCents"])
         else { throw OpenCodeConsoleError.invalidResponse }
-        return .values(
-            label: balanceLabel,
-            values: [MetricValue(number: max(0, microCents / microCentsPerDollar), kind: .dollars)]
-        )
+        return max(0, microCents / microCentsPerDollar)
     }
 
     /// Spend per model across every row of the usage export.
@@ -62,9 +59,24 @@ enum OpenCodeConsoleMapper {
         return ClaudeAPIUsageMapper.models(costs: costs, tokens: tokens)
     }
 
-    static func usageLine(models: [ClaudeAPIUsageMapper.ModelUsage], now: Date) -> MetricLine {
-        ClaudeAPIUsageMapper.usageLine(models: models, includesTokens: true, periodStart: now,
-                                       sourceNote: "From the OpenCode usage export, last 30 days")
+    /// "$0.04 · $5.00 left": the last 30 days' spend, then the balance left, with the per-model
+    /// breakdown on hover. Either half shows alone when only it answered; `nil` when neither did.
+    static func line(models: [ClaudeAPIUsageMapper.ModelUsage]?, balance: Double?, now: Date) -> MetricLine? {
+        var values: [MetricValue] = []
+        var breakdown: ModelUsageBreakdown?
+        if let models {
+            let usage = ClaudeAPIUsageMapper.usageLine(models: models, includesTokens: false, periodStart: now,
+                                                       sourceNote: "From the OpenCode usage export, last 30 days")
+            if case .values(_, let spent, _, _, _, let models) = usage {
+                values += spent
+                breakdown = models
+            }
+        }
+        if let balance {
+            values.append(MetricValue(number: balance, kind: .dollars, label: "left"))
+        }
+        guard !values.isEmpty else { return nil }
+        return .values(label: label, values: values, modelBreakdown: breakdown)
     }
 
     /// RFC 4180 rows: commas inside quotes, doubled quotes, and CRLF line ends. Blank lines are dropped.

@@ -19,8 +19,8 @@ and adds on top:
   none. This separate card reads the app's login and adds its spend per day, for the current billing
   period, and per model.
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
-  organization on Claude cards, and of an OpenCode workspace on the OpenCode card (plus its Zen
-  balance), with a per-project or per-model breakdown on hover. Off by default; add a key in Customize.
+  organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
+  days of spend and its Zen balance left), with a per-project or per-model breakdown on hover. Off by default; add a key in Customize.
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
   The Notifications header has a Send Test Alert button.

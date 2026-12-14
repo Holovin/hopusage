@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fork: the Zen Balance and API Usage rows' OpenCode API key, managed in Customize ▸ OpenCode like the
+/// Fork: the API Balance row's OpenCode API key, managed in Customize ▸ OpenCode like the
 /// other providers' keys.
 extension OpenCodeProvider: APIKeyManaging {
     var apiKeyStatus: APIKeyStatus { consoleUsage.authStore.keyStatus() }

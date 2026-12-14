@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fork: the OpenCode Console API behind the OpenCode card's Zen Balance and API Usage rows, read with a
+/// Fork: the OpenCode Console API behind the OpenCode card's API Balance row, read with a
 /// user-made `oc_sk_…` key:
 ///
 /// - `GET /console/api/v2/me` (public API): the key's workspace id and scopes.

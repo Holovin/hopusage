@@ -56,7 +56,7 @@ final class OpenCodeProvider: ProviderRuntime {
     let authStore: OpenCodeAuthStore
     let usageClient: OpenCodeUsageClient
     let usageScanner: OpenCodeUsageScanner
-    /// Fork: the Zen Balance and API Usage rows, read with the key saved in Customize ▸ OpenCode.
+    /// Fork: the API Balance row, read with the key saved in Customize ▸ OpenCode.
     let consoleUsage: OpenCodeConsoleUsage
     let now: @Sendable () -> Date
 
@@ -86,9 +86,9 @@ final class OpenCodeProvider: ProviderRuntime {
     var widgetDescriptors: [WidgetDescriptor] {
         // Go plan windows from `/zen/go/v1/usage`, then the spend tiles (combined OpenCode-hosted Go +
         // Zen spend from local logs) with the Usage Trend between Yesterday and Last 30 Days — the
-        // fork's Claude/Codex order, all above the fold. Fork: Zen Balance and API Usage (the account's
-        // spend from the Console, per model on hover) come last; both need the OpenCode API key in
-        // Customize and are off by default.
+        // fork's Claude/Codex order, all above the fold. Fork: API Balance (the account's last 30 days'
+        // spend from the Console and the Zen balance left, per model on hover) comes last; it needs the
+        // OpenCode API key in Customize and is off by default.
         let tiles = WidgetDescriptor.spendTiles(provider: provider)
         return [
             .percent(id: "opencode.session", provider: provider, title: "Session", sessionStartSignal: .missingResetDate)
@@ -106,9 +106,7 @@ final class OpenCodeProvider: ProviderRuntime {
                     sourceNote: sourceNote
                 ),
             tiles[2],
-            .dollarBalance(id: "opencode.zenBalance", provider: provider, title: OpenCodeConsoleMapper.balanceLabel,
-                           valueWord: "left"),
-            .combined(id: "opencode.apiUsage", provider: provider, title: OpenCodeConsoleMapper.usageLabel,
+            .combined(id: "opencode.apiUsage", provider: provider, title: OpenCodeConsoleMapper.label,
                       isUsagePeriod: true)
         ]
     }

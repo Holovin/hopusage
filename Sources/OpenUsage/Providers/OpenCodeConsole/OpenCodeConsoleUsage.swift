@@ -1,7 +1,7 @@
 import Foundation
 
-/// Fork: the OpenCode card's Zen Balance and API Usage rows, read with the key saved in Customize ▸
-/// OpenCode. The balance is asked for on every refresh; the usage export (the last 30 days) reports
+/// Fork: the OpenCode card's API Balance row, read with the key saved in Customize ▸ OpenCode. The
+/// balance is asked for on every refresh; the usage export (the last 30 days) reports
 /// finished days, so it's fetched at most once per the card's `APIProviderRefreshSetting` interval (a
 /// failure retries sooner), and a new key fetches right away. Failures are logged and reported as a
 /// warning on the OpenCode card, keeping the last good row for the same key; they never fail OpenCode.
@@ -24,12 +24,12 @@ final class OpenCodeConsoleUsage {
     private struct UsageFetch {
         var apiKey: String
         var retryAt: Date
-        var line: MetricLine?
+        var models: [ClaudeAPIUsageMapper.ModelUsage]?
         var warning: String?
     }
 
     private var identity: (apiKey: String, value: OpenCodeConsoleMapper.Identity)?
-    private var balance: (apiKey: String, line: MetricLine)?
+    private var balance: (apiKey: String, dollars: Double)?
     private var usage: UsageFetch?
 
     init(
@@ -77,27 +77,25 @@ final class OpenCodeConsoleUsage {
             me = try await loadIdentity(apiKey: apiKey)
         } catch {
             AppLog.error(logTag, "OpenCode API key check failed: \(error.localizedDescription)")
-            let kept = [balance?.line, usage?.line].compactMap { $0 }
-            return Result(lines: kept, warning: "OpenCode API: \(error.localizedDescription)")
+            let kept = OpenCodeConsoleMapper.line(models: usage?.models, balance: balance?.dollars, now: now())
+            return Result(lines: kept.map { [$0] } ?? [], warning: "OpenCode API: \(error.localizedDescription)")
         }
 
         var warnings: [String] = []
-        var lines: [MetricLine] = []
         do {
             try Self.require(OpenCodeConsoleMapper.billingScope, in: me)
-            let line = try OpenCodeConsoleMapper.balanceLine(
+            let dollars = try OpenCodeConsoleMapper.balance(
                 try await client.fetchBillingStatus(apiKey: apiKey, workspaceID: me.workspaceID))
-            balance = (apiKey, line)
+            balance = (apiKey, dollars)
         } catch {
             AppLog.error(logTag, "Zen balance refresh failed: \(error.localizedDescription)")
-            warnings.append("Zen Balance: \(error.localizedDescription)")
+            warnings.append("Zen balance: \(error.localizedDescription)")
         }
-        if let line = balance?.line { lines.append(line) }
 
         let usageResult = await currentUsage(apiKey: apiKey, identity: me)
-        if let line = usageResult.line { lines.append(line) }
         if let warning = usageResult.warning { warnings.append(warning) }
-        return Result(lines: lines, warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
+        let line = OpenCodeConsoleMapper.line(models: usageResult.models, balance: balance?.dollars, now: now())
+        return Result(lines: line.map { [$0] } ?? [], warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
     }
 
     private func loadIdentity(apiKey: String) async throws -> OpenCodeConsoleMapper.Identity {
@@ -107,23 +105,22 @@ final class OpenCodeConsoleUsage {
         return value
     }
 
-    private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (line: MetricLine?, warning: String?) {
+    private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (models: [ClaudeAPIUsageMapper.ModelUsage]?, warning: String?) {
         if let usage, now() < usage.retryAt {
-            return (usage.line, usage.warning)
+            return (usage.models, usage.warning)
         }
         do {
             try Self.require(OpenCodeConsoleMapper.usageScope, in: identity)
             let models = try OpenCodeConsoleMapper.models(csv: try await client.fetchUsageExport(apiKey: apiKey))
-            let line = OpenCodeConsoleMapper.usageLine(models: models, now: now())
-            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(refreshInterval()), line: line)
+            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(refreshInterval()), models: models)
         } catch {
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
-            // Keep the last good row, flagged by the warning.
+            // Keep the last good spend, flagged by the warning.
             let delay = min(Self.retryDelay, refreshInterval())
-            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(delay), line: usage?.line,
-                               warning: "API Usage: \(error.localizedDescription)")
+            usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(delay), models: usage?.models,
+                               warning: "API usage: \(error.localizedDescription)")
         }
-        return (usage?.line, usage?.warning)
+        return (usage?.models, usage?.warning)
     }
 
     private static func require(_ scope: String, in identity: OpenCodeConsoleMapper.Identity) throws {

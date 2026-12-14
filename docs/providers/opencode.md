@@ -11,13 +11,12 @@ OpenCode's logs already on your Mac.
 | Session | Go usage in the rolling 5-hour window, as a percent, with the reset countdown |
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
-| Zen Balance | Fork: what's left on the Zen pay-as-you-go balance, in dollars. Needs an OpenCode API key (see below); off by default |
-| API Usage | Fork: the workspace's OpenCode spend over the last 30 days, with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
+| API Balance | Fork: the workspace's OpenCode spend over the last 30 days and what's left on the Zen pay-as-you-go balance, e.g. "$0.04 · $5.00 left", with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
 Fork: by default every row shows without the caret, in the same order as Claude and Codex: the Go
-meters, Today, Yesterday, Usage Trend, Last 30 Days, then Zen Balance and API Usage.
+meters, Today, Yesterday, Usage Trend, Last 30 Days, then API Balance.
 
 When you have the Go subscription, HopUsage shows "Go" beside the provider name.
 
@@ -56,22 +55,23 @@ the trailing label; hover explains that the session begins after your first mess
 running the row shows the countdown to its reset — including when OpenCode's whole-percent numbers
 still read 0% because less than 1% has been used.
 
-## Zen Balance and API Usage
+## API Balance
 
-Fork: with an OpenCode API key, the card can also show the Zen balance and what the whole workspace
-has spent, including usage from other machines and people. Both rows stay off until you turn them on
-in **Customize → OpenCode**; once on, they are always visible.
+Fork: with an OpenCode API key, the card can also show one **API Balance** row: what the whole
+workspace has spent over the last 30 days (including usage from other machines and people), then the
+Zen balance left, e.g. "$0.04 · $5.00 left". Hover it for each model. The row stays off until you turn
+it on in **Customize → OpenCode**; once on, it's always visible.
 
 - **Key:** the default "Models only" key can't read billing or usage. Create a key at opencode.ai with
   **Read only**, **Full access**, or custom **Billing: Read** and **Usage: Read**, and add it in
   **Customize → OpenCode → OpenCode API Key**. It's saved at
-  `~/.config/hopusage/opencode-console/opencode.json`. Without a key neither row is shown. Usage
-  needs an owner or admin key; a member's key can only show the balance.
-- **Zen Balance:** read on every refresh from `GET https://opencode.ai/console/api/billing/status`,
+  `~/.config/hopusage/opencode-console/opencode.json`. Without a key the row isn't shown. The spend
+  needs an owner or admin key; a member's key shows only the balance left.
+- **Balance left:** read on every refresh from `GET https://opencode.ai/console/api/billing/status`,
   with the workspace from `GET https://opencode.ai/console/api/v2/me`. This endpoint is the Console's
   own, not part of OpenCode's public API, so it may change without notice; if it does, the row keeps
   its last value and the card shows a warning.
-- **API Usage:** dollars and tokens over the last 30 days, hover for each model (the top five by
+- **Spend:** dollars over the last 30 days, hover for each model's dollars and tokens (the top five by
   name, the rest as Other). It comes from the public `GET https://opencode.ai/console/api/v2/usage/export`
   (`range=30d`, as CSV). **Customize → OpenCode → API Usage → Refresh Every** sets how often it's
   fetched (2 hours by default); a failed fetch tries again after 15 minutes. There's no period start
