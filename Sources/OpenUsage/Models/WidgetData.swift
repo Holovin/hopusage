@@ -301,7 +301,7 @@ struct WidgetData: Hashable, Sendable {
     /// model and product names (Fable, Spark, Claude, GPT) keep their capitals.
     static func headlineMetricName(_ title: String) -> String {
         let generic: Set<String> = ["session", "weekly", "daily", "monthly", "credits", "chat",
-                                    "completions", "this", "period", "extra", "usage"]
+                                    "completions", "this", "period", "extra", "usage", "total", "models"]
         return title.split(separator: " ").map { word in
             generic.contains(word.lowercased()) ? word.lowercased() : String(word)
         }.joined(separator: " ")

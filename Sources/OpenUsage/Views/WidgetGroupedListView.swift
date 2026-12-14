@@ -243,8 +243,7 @@ struct WidgetGroupedListView: View {
             data: data,
             onToggleResetDisplay: { dataStore.resetDisplayMode.toggle() },
             onToggleMeterStyle: { dataStore.meterStyle.toggle() },
-            condensedTop: condensedTop,
-            hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: providerID)
+            condensedTop: condensedTop
         )
             .environment(\.resetClaim, resetClaims[providerID])
             .contentShape(Rectangle())

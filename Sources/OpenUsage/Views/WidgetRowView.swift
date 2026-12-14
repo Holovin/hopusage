@@ -23,17 +23,6 @@ struct WidgetRowView: View {
     /// their neighbors — the list supplies it — and both densities use it to pull consecutive
     /// one-liners into a single cluster (Compact a step harder).
     var condensedTop: Bool = false
-    /// Fork: a bar row shows no title line — the bar comes first and its tooltip names the metric.
-    /// Set for the providers in `hidesBoundedTitle(providerID:)`.
-    var hidesBoundedTitle: Bool = false
-
-    /// Fork: providers whose bar rows drop the title line (Claude, Codex, Antigravity, Copilot),
-    /// matched by family so account cards ("codex@…") and Copilot CLI follow their provider.
-    static func hidesBoundedTitle(providerID: String) -> Bool {
-        let family = providerID.split(separator: "@").first.map(String.init) ?? providerID
-        return ["claude", "codex", "antigravity", "copilot", "copilot-cli"].contains(family)
-    }
-
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
     @Environment(\.reduceAnimations) private var reduceAnimations
     @State private var modelHover = HoverPopoverState()
@@ -44,14 +33,10 @@ struct WidgetRowView: View {
     /// default everywhere else.
     @Environment(\.popoverPartyMode) private var partyMode
 
-    /// Both row fonts come from the density setting: point sizes — not just padding — are what make
+    /// The row font comes from the density setting: point sizes — not just padding — are what make
     /// Compact read as a denser mode. The sizes are explicit because semantic
     /// `.headline.weight(.regular)` does not match `.headline` on macOS, and `minimumScaleFactor`
     /// was shrinking only the trailing value.
-    private var labelFont: Font {
-        .system(size: density.labelPointSize, weight: .semibold)
-    }
-
     private var supportingFont: Font {
         .system(size: density.supportingPointSize, weight: .regular)
     }
@@ -104,18 +89,16 @@ struct WidgetRowView: View {
         }
     }
 
-    /// Bounded: label (+ run-out warning) → meter → primary text row.
+    /// Bounded: meter → primary text row.
     /// The label, bar, and reading are one perceptual unit, so they sit on the tight step of the
     /// grid (`rowInnerSpacing`); the row's vertical padding provides the separation from
     /// neighboring rows.
+    /// Fork: a bar row shows no title line, for every provider — the bar comes first, its tooltip
+    /// names the metric, and the headline under it does too (`12% session`).
     /// Fork: a row with companions (Fable inside Weekly) stacks every bar, then one reading line:
     /// `12% weekly, 25% Fable` with the first metric's reset time on the right.
     private var boundedRow: some View {
-        let state = data.meterState()
-        return VStack(alignment: .leading, spacing: density.rowInnerSpacing) {
-            if !hidesBoundedTitle {
-                boundedLabelRow(state)
-            }
+        VStack(alignment: .leading, spacing: density.rowInnerSpacing) {
             if data.companions.isEmpty {
                 meter(for: data)
             } else {
@@ -133,16 +116,6 @@ struct WidgetRowView: View {
         }
     }
 
-    /// Fork: the label line is the metric title alone. Pace warnings — the run-out time, the "~3%
-    /// spare" cushion, "Limit reached" — no longer print beside it: the bar's color carries the
-    /// verdict and its tooltip (`WidgetData.meterTooltip(for:)`) carries the detail.
-    private func boundedLabelRow(_ state: WidgetData.MeterState) -> some View {
-        Text(data.title)
-            .font(labelFont)
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-    }
-
     /// Bar/copy color for a severity, or the inactive gray when there's none (the no-data track).
     private func severityColor(_ severity: WidgetData.MeterSeverity?) -> AnyShapeStyle {
         severity.map(Theme.meterFill) ?? AnyShapeStyle(Color.secondary)
@@ -154,10 +127,10 @@ struct WidgetRowView: View {
     private var primaryTextRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                headlineText(for: data, titled: hidesBoundedTitle || !data.companions.isEmpty)
+                headlineText(for: data)
                 ForEach(data.companions.indices, id: \.self) { index in
                     Text(", ").foregroundStyle(.secondary)
-                    headlineText(for: data.companions[index], titled: true)
+                    headlineText(for: data.companions[index])
                 }
             }
             Spacer(minLength: 8)
@@ -171,23 +144,23 @@ struct WidgetRowView: View {
     // so it sits at `.primary` (vibrant full-contrast on the popover glass); the surrounding
     // context (reset countdown, deficit) stays `.secondary`.
     @ViewBuilder
-    private func headlineText(for reading: WidgetData, titled: Bool) -> some View {
+    private func headlineText(for reading: WidgetData) -> some View {
         if reading.hasMeterStyleToggle, let onToggleMeterStyle {
             Button(action: onToggleMeterStyle) {
-                headlineLabel(for: reading, titled: titled)
+                headlineLabel(for: reading)
             }
             .buttonStyle(.plain)
             .hoverTooltip(reading.meterStyleTooltip)
         } else {
-            headlineLabel(for: reading, titled: titled)
+            headlineLabel(for: reading)
         }
     }
 
-    /// Fork: without a title line the headline names the metric instead of "used"/"left" — the
+    /// Fork: with no title line the headline names the metric instead of "used"/"left" — the
     /// value at `.primary`, the name in gray after it ("12% session").
-    private func headlineLabel(for reading: WidgetData, titled: Bool) -> some View {
+    private func headlineLabel(for reading: WidgetData) -> some View {
         let text: Text
-        if titled, let parts = reading.titledHeadlineParts {
+        if let parts = reading.titledHeadlineParts {
             text = Text(parts.value).foregroundStyle(.primary)
                 + Text(" \(parts.name)").foregroundStyle(.secondary)
         } else {

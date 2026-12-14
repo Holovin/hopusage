@@ -63,8 +63,7 @@ struct ShareCardView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, data in
                     WidgetRowView(
                         data: data,
-                        condensedTop: condensed.contains(index),
-                        hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: provider.id)
+                        condensedTop: condensed.contains(index)
                     )
                 }
             }

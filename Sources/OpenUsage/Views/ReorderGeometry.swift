@@ -108,10 +108,7 @@ struct ReorderLiftPreview: View {
                     if dividerIndex == index {
                         DashboardMetricCardSeparator()
                     }
-                    WidgetRowView(
-                        data: row,
-                        hidesBoundedTitle: WidgetRowView.hidesBoundedTitle(providerID: provider.id)
-                    )
+                    WidgetRowView(data: row)
                 }
                 if dividerIndex == rows.count {
                     DashboardMetricCardSeparator()

@@ -386,6 +386,9 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(WidgetData.headlineMetricName("Fable"), "Fable")
         XCTAssertEqual(WidgetData.headlineMetricName("Spark Weekly"), "Spark weekly")
         XCTAssertEqual(WidgetData.headlineMetricName("Claude and GPT Weekly"), "Claude and GPT weekly")
+        XCTAssertEqual(WidgetData.headlineMetricName("Total Usage"), "total usage")
+        XCTAssertEqual(WidgetData.headlineMetricName("Build Models"), "Build models")
+        XCTAssertEqual(WidgetData.headlineMetricName("Grok Bot"), "Grok Bot")
 
         var data = WidgetData(title: "Weekly", icon: .providerMark("claude"), kind: .percent, used: 12, limit: 100)
         XCTAssertEqual(data.titledHeadline, "12% weekly")
