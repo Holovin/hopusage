@@ -41,9 +41,9 @@ final class FooterNextRefreshTests: XCTestCase {
     func testLastUpdateTextCountsUpFromTheLastPass() {
         let last = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: nil, now: last), "Not updated yet")
-        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(40)), "Last updated just now")
-        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(3 * 60 + 5)), "Last updated 3m ago")
-        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(125 * 60)), "Last updated 2h 5m ago")
+        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(40)), "Updated just now")
+        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(3 * 60 + 5)), "Updated 3m ago")
+        XCTAssertEqual(PopoverFooter.lastUpdateText(lastRefreshAt: last, now: last.addingTimeInterval(125 * 60)), "Updated 2h 5m ago")
     }
 
     func testTheLoopStampsItsNextPassFromItsOwnClock() async {

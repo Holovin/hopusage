@@ -75,7 +75,7 @@ struct PopoverFooter: View {
         .animation(Motion.spring, value: layout.pinLimitNotice)
     }
 
-    /// Fork: reads "Last updated 3m ago"; the countdown to the next pass moved into its tooltip.
+    /// Fork: reads "Updated 3m ago"; the countdown to the next pass moved into its tooltip.
     private var nextUpdateButton: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Button {
@@ -112,14 +112,14 @@ struct PopoverFooter: View {
         return Self.lastUpdateText(lastRefreshAt: dataStore.lastRefreshAt, now: now)
     }
 
-    /// Fork: how long ago the last refresh pass finished — "Last updated just now" under a minute,
+    /// Fork: how long ago the last refresh pass finished — "Updated just now" under a minute,
     /// then "3m ago" / "2h 5m ago".
     static func lastUpdateText(lastRefreshAt: Date?, now: Date) -> String {
         guard let lastRefreshAt else { return "Not updated yet" }
         let minutes = Int(max(0, now.timeIntervalSince(lastRefreshAt)) / 60)
-        if minutes < 1 { return "Last updated just now" }
-        if minutes < 60 { return "Last updated \(minutes)m ago" }
-        return "Last updated \(minutes / 60)h \(minutes % 60)m ago"
+        if minutes < 1 { return "Updated just now" }
+        if minutes < 60 { return "Updated \(minutes)m ago" }
+        return "Updated \(minutes / 60)h \(minutes % 60)m ago"
     }
 
     /// Counts down to the scheduler's next pass. Before the loop's first sleep (or without a loop, as

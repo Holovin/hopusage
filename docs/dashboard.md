@@ -73,7 +73,7 @@ The image is a flexible-height PNG that matches the provider's card on the dashb
 
 ## Footer
 
-> **Fork note:** the footer is one line: **Last updated 3m ago** on the left (click it or press **⌘R** to
+> **Fork note:** the footer is one line: **Updated 3m ago** on the left (click it or press **⌘R** to
 > refresh; hover for the countdown to the next update) and the app version on the right. The Options
 > button is switched off (`PopoverFooter.showsOptionsButton`); its items — Settings, Share Screenshot,
 > About, Quit — are in every metric row's right-click menu, without **Check for Updates…** (the updater
