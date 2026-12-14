@@ -22,18 +22,17 @@ struct DashboardMetricCard<Rows: View>: View {
     }
 }
 
-/// Fork: the gap between Always Visible and On Demand rows draws no line; it keeps its height so
-/// the spacing and the drag-to-reorder drop target stay as they were.
+/// Fork: the boundary between Always Visible and On Demand rows takes no space and draws no line, so
+/// On Demand rows follow on in the same rhythm. It stays in the list as the drag-to-reorder anchor.
 struct DashboardMetricCardSeparator: View {
     var body: some View {
         Color.clear
-            .frame(height: 1)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
+            .frame(height: 0)
     }
 }
 
+/// Fork: a compact caret drawn in the middle of the card header, so the rest of the header keeps its
+/// drag and right-click.
 struct DashboardMetricCardCaret: View {
     let isExpanded: Bool
     let action: () -> Void
@@ -44,9 +43,8 @@ struct DashboardMetricCardCaret: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 14, height: 14)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

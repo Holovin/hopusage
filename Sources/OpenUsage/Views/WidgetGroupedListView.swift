@@ -21,6 +21,8 @@ struct WidgetGroupedListView: View {
     @State private var frameStore = ReorderFrameStore()
     @State private var activeProviderID: String?
     @State private var activeMetricID: String?
+    /// Fork: the card under the pointer, which shows its expand caret.
+    @State private var hoveredCardID: String?
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
 
     @Environment(\.resetClaims) private var resetClaims
@@ -50,7 +52,7 @@ struct WidgetGroupedListView: View {
         .reorderFrame(id: group.provider.id, in: .named(reorderSpaceName))
     }
 
-    private func header(_ group: ProviderGroup) -> some View {
+    private func header(_ group: ProviderGroup, isExpanded: Bool) -> some View {
         ProviderSectionHeader(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
@@ -66,6 +68,16 @@ struct WidgetGroupedListView: View {
         .padding(.top, 4)
         .padding(.bottom, 4)
         .highPriorityGesture(providerDragGesture(for: group))
+        // Fork: the expand caret sits in the middle of the header line instead of in its own row at
+        // the bottom of the card, and shows only while the pointer is over the card. Added after the
+        // drag gesture so a click reaches the button.
+        .overlay {
+            if hasExpandedContent(group) {
+                expandToggle(providerID: group.provider.id, isExpanded: isExpanded)
+                    .opacity(hoveredCardID == group.provider.id ? 1 : 0)
+                    .animation(.easeOut(duration: 0.12), value: hoveredCardID)
+            }
+        }
         .contextMenu {
             // Hides the whole provider section (the Customize provider list brings it back). Mirrors
             // the per-metric "Hide" but one level up, so the verb order reads the same on a header as a row.
@@ -114,7 +126,6 @@ struct WidgetGroupedListView: View {
     private enum DashboardMetricCardRow: Identifiable {
         case metric(ResolvedRow)
         case separator
-        case toggle
         /// #596: the provider's quick-link buttons (Status / Console / Dashboard ...), pinned at the
         /// bottom of the collapsible expanded section. They collapse with the caret — part of the
         /// expander, not always-visible chrome.
@@ -126,8 +137,6 @@ struct WidgetGroupedListView: View {
                 "metric:\(row.descriptor.id)"
             case .separator:
                 "expanded-separator"
-            case .toggle:
-                "expand-toggle"
             case .links:
                 "provider-links"
             }
@@ -153,29 +162,56 @@ struct WidgetGroupedListView: View {
             links: group.provider.cardLinks
         )
         // Same card builder the lifted preview uses, so the floating chip can't drift from the live card.
-        return DashboardMetricCard {
-            header(group)
-            // One stable list keeps the drag-owning metric row alive when it crosses the separator.
-            // Separate always-shown/expanded loops can tear that source view down before `onEnded` fires,
-            // leaving the lift overlay visible until another drag forces a reset.
-            ForEach(cardRows) { cardRow in
-                switch cardRow {
-                case .metric(let entry):
-                    row(entry.descriptor, data: entry.data, in: providerID,
-                        condensedTop: condensedIDs.contains(entry.descriptor.id))
-                case .links(let links):
-                    ProviderLinksView(links: links)
-                case .separator:
-                    DashboardMetricCardSeparator()
-                        .reorderFrame(
-                            id: expandedDividerID(for: providerID),
-                            in: .named(reorderSpaceName)
-                        )
-                case .toggle:
-                    expandToggle(providerID: providerID, isExpanded: isExpanded)
+        return expandableCard(group, isExpanded: isExpanded) {
+            DashboardMetricCard {
+                header(group, isExpanded: isExpanded)
+                // One stable list keeps the drag-owning metric row alive when it crosses the separator.
+                // Separate always-shown/expanded loops can tear that source view down before `onEnded` fires,
+                // leaving the lift overlay visible until another drag forces a reset.
+                ForEach(cardRows) { cardRow in
+                    switch cardRow {
+                    case .metric(let entry):
+                        row(entry.descriptor, data: entry.data, in: providerID,
+                            condensedTop: condensedIDs.contains(entry.descriptor.id))
+                    case .links(let links):
+                        ProviderLinksView(links: links)
+                    case .separator:
+                        DashboardMetricCardSeparator()
+                            .reorderFrame(
+                                id: expandedDividerID(for: providerID),
+                                in: .named(reorderSpaceName)
+                            )
+                    }
                 }
             }
         }
+    }
+
+    private func hasExpandedContent(_ group: ProviderGroup) -> Bool {
+        group.hasExpandedMetrics || !group.provider.cardLinks.isEmpty
+    }
+
+    /// Fork: a click on any empty spot of the card shows or hides its On Demand rows. Buttons and other
+    /// controls inside the card keep their own clicks; the parent tap only gets what they don't take.
+    private func expandableCard(
+        _ group: ProviderGroup, isExpanded: Bool, @ViewBuilder card: () -> some View
+    ) -> some View {
+        let providerID = group.provider.id
+        return card()
+            .contentShape(Theme.cardShape)
+            .onHover { inside in
+                if inside {
+                    hoveredCardID = providerID
+                } else if hoveredCardID == providerID {
+                    hoveredCardID = nil
+                }
+            }
+            .onTapGesture {
+                guard hasExpandedContent(group) else { return }
+                withAnimation(Motion.spring) {
+                    _ = layout.setProviderExpanded(!isExpanded, for: providerID)
+                }
+            }
     }
 
     private func resolvedRows(_ widgets: [PlacedWidget]) -> [ResolvedRow] {
@@ -200,17 +236,15 @@ struct WidgetGroupedListView: View {
         let hasExpandedContent = hasExpandedMetrics || hasLinks
         let always = alwaysRows.map(DashboardMetricCardRow.metric)
         guard hasExpandedContent else { return always }
-        guard isExpanded else { return always + [.toggle] }
+        guard isExpanded else { return always }
         return always
             + [.separator]
             + expandedRows.map(DashboardMetricCardRow.metric)
             + (hasLinks ? [.links(links)] : [])
-            + [.toggle]
     }
 
-    /// The centered caret at the bottom of a provider card that reveals or hides its On Demand metrics
-    /// and quick links. It stays below the Always Visible rows when collapsed and slides below all
-    /// expanded content when open.
+    /// Fork: the caret in the middle of a provider card's header that reveals or hides its On Demand
+    /// metrics and quick links.
     private func expandToggle(providerID: String, isExpanded: Bool) -> some View {
         DashboardMetricCardCaret(isExpanded: isExpanded) {
             withAnimation(Motion.spring) {

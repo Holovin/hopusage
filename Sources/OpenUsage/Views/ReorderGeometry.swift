@@ -104,6 +104,11 @@ struct ReorderLiftPreview: View {
                 ProviderSectionHeader(provider: provider, plan: plan)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 4)
+                    .overlay {
+                        if showsCaret {
+                            DashboardMetricCardCaret(isExpanded: isExpanded, action: {})
+                        }
+                    }
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if dividerIndex == index {
                         DashboardMetricCardSeparator()
@@ -115,9 +120,6 @@ struct ReorderLiftPreview: View {
                 }
                 if isExpanded, !links.isEmpty {
                     ProviderLinksView(links: links)
-                }
-                if showsCaret {
-                    DashboardMetricCardCaret(isExpanded: isExpanded, action: {})
                 }
             }
         }
