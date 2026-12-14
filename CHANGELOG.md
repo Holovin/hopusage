@@ -4,6 +4,17 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.27-fork.0.8.2
+
+### Fork
+- Show an OpenCode workspace's API Balance on the OpenCode card: the last 30 days' spend and the Zen balance left, `$0.04 · $5.00 left`, with a per-model breakdown on hover. Off by default; add an OpenCode API key in Customize → OpenCode
+- Drop the bar titles for every provider and name the metric in the reading, as Claude and Codex do: `40% total`, `12% models`
+- Shorten the footer to `Updated 3m ago`, under a line in the panel's background color
+- Order OpenCode's rows like Claude and Codex, all above the fold
+- Place a metric added in an update at its declared position instead of at the end
+- Change the default provider order: Claude, Codex, Antigravity, OpenCode, Copilot (CLI/Desktop), Grok Build, then the rest alphabetically
+- Drop Codex's Spark limits
+
 ## v0.7.26-fork.0.8.2
 
 ### Fork
