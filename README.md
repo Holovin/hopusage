@@ -20,7 +20,8 @@ and adds on top:
   period, and per model.
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
   organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
-  days of spend and its Zen balance left), with a per-project or per-model breakdown on hover. Off by default; add a key in Customize.
+  days of spend and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
+  default; add a key in Customize.
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
   The Notifications header has a Send Test Alert button.
@@ -28,10 +29,11 @@ and adds on top:
   and name the metric in the reading (`12% session`), with the run-out time and projection in the
   bar's tooltip; Claude's Fable limit shares the Weekly row and its tooltip
   (`12% weekly, 25% Fable`); shorter reset times with two-digit hours (`today 07:50`, `Wed 11:11`,
-  `1 Jan 10:00`); no divider line or gap above a card's On Demand rows, which a click on any empty spot of
-  the card shows or hides (a caret in the header's middle appears on hover); the footer shows `Updated 3m ago` and the version under a line
-  in the panel's background color, and the Options items sit in every right-click menu. Shared
-  screenshots match the dashboard card, without a tagline.
+  `1 Jan 10:00`); On Demand rows follow on a card's other rows with no divider line or gap, and a
+  click on any empty spot of the card shows or hides them (a caret in the header's middle appears on
+  hover); the footer shows `Updated 3m ago` and the version under a line in the panel's background
+  color, and the Options items sit in every right-click menu. Shared screenshots match the dashboard
+  card, without a tagline.
 - **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter
   style, absolute reset times, pacing always visible, nothing pinned to the menu bar.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without
