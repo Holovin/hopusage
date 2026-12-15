@@ -151,9 +151,9 @@ struct WidgetGroupedListView: View {
         let isExpanded = layout.isProviderExpanded(providerID)
         let alwaysRows = resolvedRows(group.alwaysShownWidgets)
         let expandedRows = resolvedRows(group.expandedWidgets)
-        // Text-row condensing stays within Always Visible and On Demand groups; it never crosses
-        // their separator. While collapsed, only the Always Visible group is passed through.
-        let condensedIDs = visibleCondensedTextRowIDs(alwaysRows: alwaysRows, expandedRows: isExpanded ? expandedRows : [])
+        // Fork: text-row condensing runs over every visible row, across the Always Visible / On Demand
+        // boundary, which takes no space. While collapsed, only the Always Visible rows are visible.
+        let condensedIDs = condensedTextRowIDs(isExpanded ? alwaysRows + expandedRows : alwaysRows)
         let cardRows = metricCardRows(
             alwaysRows: alwaysRows,
             expandedRows: expandedRows,
@@ -257,15 +257,10 @@ struct WidgetGroupedListView: View {
         "\(providerID)::dashboard-expanded-divider"
     }
 
-    private func visibleCondensedTextRowIDs(alwaysRows: [ResolvedRow], expandedRows: [ResolvedRow]) -> Set<String> {
-        condensedTextRowIDs(alwaysRows).union(condensedTextRowIDs(expandedRows))
-    }
-
     /// Neighbor-aware rule (shared with the share-card export via `WidgetData.condensedTextRowOffsets`):
     /// IDs of text-only rows sitting directly under another text-only row. Rows can't see their
     /// neighbors, so the list computes the pairs; Compact density pulls these rows up so a run of
-    /// one-liners reads as one cluster. Called per segment (always-shown / expanded), so the expand
-    /// separator is never crossed.
+    /// one-liners reads as one cluster.
     private func condensedTextRowIDs(_ rows: [ResolvedRow]) -> Set<String> {
         let offsets = WidgetData.condensedTextRowOffsets(in: rows.map(\.data))
         return Set(offsets.map { rows[$0].descriptor.id })

@@ -84,8 +84,7 @@ enum ShareCardRenderer {
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
             rows: rows,
-            appearance: appearance,
-            expandBoundaryIndex: isExpanded ? alwaysRows.count : nil
+            appearance: appearance
         )
         return renderAndCopy(view, label: group.provider.id, layout: layout)
     }

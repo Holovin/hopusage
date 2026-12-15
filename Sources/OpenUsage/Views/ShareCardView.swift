@@ -16,11 +16,6 @@ struct ShareCardView: View {
     var plan: String?
     let rows: [WidgetData]
     let appearance: ColorScheme
-    /// Index in `rows` where the On Demand rows begin (the Always Visible count), so the
-    /// neighbor-aware condensing treats the expand caret as a hard boundary the way the live dashboard
-    /// does. `nil` when the provider is collapsed (no expanded section).
-    var expandBoundaryIndex: Int? = nil
-
     /// Authored card width in points. The renderer multiplies this by `ShareCardRenderer.scale` for the
     /// PNG's pixel width; the height is whatever the rows add up to (flexible).
     static let width: CGFloat = 360
@@ -59,7 +54,7 @@ struct ShareCardView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             } else {
-                let condensed = Self.condensedTextRowIndices(rows, boundary: expandBoundaryIndex)
+                let condensed = Self.condensedTextRowIndices(rows)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, data in
                     WidgetRowView(
                         data: data,
@@ -72,9 +67,9 @@ struct ShareCardView: View {
 
     /// Flat indices of text-only rows that condense under another text-only row — the neighbor-aware rule
     /// the live dashboard applies (shared via `WidgetData.condensedTextRowOffsets`), so a run of one-liners
-    /// (Today / Yesterday / Last 30 Days) clusters in the export the same way it does in the popover. The
-    /// expand caret is a hard boundary: each segment (always-shown, then expanded) is scanned separately,
-    /// never across, and its segment-local offsets are mapped back to flat `rows` indices.
+    /// (Today / Yesterday / Last 30 Days) clusters in the export the same way it does in the popover.
+    /// Fork: the card scans all its rows at once; `boundary` splits the scan into two segments whose
+    /// segment-local offsets map back to flat `rows` indices.
     static func condensedTextRowIndices(_ rows: [WidgetData], boundary: Int? = nil) -> Set<Int> {
         let edges = boundary.map { [0, $0, rows.count] } ?? [0, rows.count]
         var indices = Set<Int>()
