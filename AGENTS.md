@@ -27,7 +27,7 @@ this file that contradicts them.
   at 16 (the fork's base) and goes up by one for a release of the fork's own changes with no new
   backport (`0.7.16-fork.0.8.1-beta.2` → `0.7.17-fork.0.8.1-beta.2`), then stays for later backports.
   A push to `fork/v0.7-base` that changes the file runs
-  `.github/workflows/fork-release.yml`: it builds a universal, ad-hoc signed, un-notarized DMG with
+  `.github/workflows/fork-release.yml`: it runs `swift test`, then builds a universal, ad-hoc signed, un-notarized DMG with
   `script/fork_release.sh`, tags the commit `v<version>`, and publishes a GitHub Release (a pre-release
   when the original version is a beta). Nothing is released while the tag already exists. Never push
   release tags by hand, and never change `FORK_VERSION` on your own initiative; the owner decides when

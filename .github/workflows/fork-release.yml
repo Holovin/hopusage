@@ -10,7 +10,7 @@ name: Fork Release
 #     Several bumps in one push therefore build only the last one;
 #   - if the tag v<version> already exists the run stops without building, so a push that leaves the
 #     version as it was (or reverts it) releases nothing;
-#   - otherwise it builds the DMG, tags the commit it built, and publishes the release. The release
+#   - otherwise it runs the tests, builds the DMG, tags the commit it built, and publishes the release. The release
 #     notes are that version's section of CHANGELOG.md, so the bump commit must add it;
 #   - a `-beta` in the original version makes it a GitHub pre-release.
 #
@@ -79,6 +79,11 @@ jobs:
       - name: Select Xcode
         if: steps.meta.outputs.build == 'true'
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
+      # A failing test stops the release before anything is built or tagged.
+      - name: Run tests
+        if: steps.meta.outputs.build == 'true'
+        run: swift test
 
       - name: Build the DMG
         if: steps.meta.outputs.build == 'true'
