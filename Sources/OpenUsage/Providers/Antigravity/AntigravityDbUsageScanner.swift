@@ -6,7 +6,9 @@ import Foundation
 /// SQLite batches are bounded, and oversized protobufs are skipped before `hex(data)` runs: real
 /// Antigravity sessions can contain generation blobs hundreds of megabytes in size.
 actor AntigravityDbUsageScanner {
-    static let maximumBlobBytes = 1_048_576
+    /// Fork: 32 MiB. A conversation's last generation carries its whole context (1–7 MB seen), and
+    /// skipping it dropped about 1% of tokens; larger blobs (hundreds of MB) are still skipped.
+    static let maximumBlobBytes = 32 * 1_048_576
     static let batchSize = 8
 
     private let sqlite: SQLiteAccessing

@@ -44,7 +44,7 @@ Gemini 4 Argon, Neon, Hydrogen, and Carbon use the bundled [Gemini 4 API rates](
 
 Each generation is placed on the day of the first conversation step it lists, the way [ccusage](https://ccusage.com/guide/) reads it. A conversation has several steps per generation (tool calls and their results), so a generation's own number doesn't point to its step; following its list keeps long conversations' recent usage on the right day. Older records without that list fall back to the step with the generation's number.
 
-The transcript logs don't include token accounting, so they aren't used. Missing or unpriced models aren't assigned an invented price, and unusually large generation records are skipped with a warning to keep memory usage bounded.
+The transcript logs don't include token accounting, so they aren't used. Missing or unpriced models aren't assigned an invented price, and generation records over 32 MB are skipped with a warning to keep memory usage bounded.
 
 ## Troubleshooting
 

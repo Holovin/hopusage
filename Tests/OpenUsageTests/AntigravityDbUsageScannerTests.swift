@@ -350,6 +350,8 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
         let sql = AntigravityDbUsageScanner.dataSQL(after: 42)
 
         let limit = AntigravityDbUsageScanner.maximumBlobBytes
+        // Fork: a conversation's last generation (its whole context, several MB) must still be read.
+        XCTAssertEqual(limit, 32 * 1_048_576)
 
         XCTAssertTrue(sql.contains("WHERE idx > 42 AND data IS NOT NULL"))
         XCTAssertTrue(sql.contains("LIMIT \(AntigravityDbUsageScanner.batchSize)"))
