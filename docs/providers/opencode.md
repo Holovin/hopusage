@@ -11,7 +11,7 @@ OpenCode's logs already on your Mac.
 | Session | Go usage in the rolling 5-hour window, as a percent, with the reset countdown |
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
-| API Balance | Fork: the workspace's OpenCode spend over the last 30 days and what's left on the Zen pay-as-you-go balance, e.g. "$0.04 · $5.00 left", with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
+| API Balance | Fork: the workspace's Zen pay-as-you-go spend over the last 30 days (Go plan usage isn't included) and what's left on the Zen balance, e.g. "$0.04 · $5.00 left", with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
@@ -59,8 +59,10 @@ still read 0% because less than 1% has been used.
 
 Fork: with an OpenCode API key, the card can also show one **API Balance** row: what the whole
 workspace has spent over the last 30 days (including usage from other machines and people), then the
-Zen balance left, e.g. "$0.04 · $5.00 left". Hover it for each model. The row stays off until you turn
-it on in **Customize → OpenCode**; once on, it's always visible.
+Zen balance left, e.g. "$0.04 · $5.00 left". Hover it for each model. Only Zen pay-as-you-go usage
+counts: OpenCode's usage export leaves out Go plan requests, which show in the Session, Weekly, and
+Monthly meters instead. The row stays off until you turn it on in **Customize → OpenCode**; once on,
+it's always visible.
 
 - **Key:** the default "Models only" key can't read billing or usage. Create a key at opencode.ai with
   **Read only**, **Full access**, or custom **Billing: Read** and **Usage: Read**, and add it in

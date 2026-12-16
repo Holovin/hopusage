@@ -20,7 +20,7 @@ and adds on top:
   period, and per model.
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
   organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
-  days of spend and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
+  days of Zen spend, without Go plan usage, and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
   default; add a key in Customize.
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
