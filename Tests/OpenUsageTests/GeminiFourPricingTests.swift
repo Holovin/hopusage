@@ -25,7 +25,8 @@ final class GeminiFourPricingTests: XCTestCase {
         assertPriced([
             "gemini-4-neon", "gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon-xhigh",
             "gemini-4-neon-tiered-high", "gemini-4-neon-preview", "gemini-4-neon-high-preview",
-            "Gemini 4 Neon", "Gemini 4 Neon (High)", "Gemini 4 Neon (Preview)"
+            "Gemini 4 Neon", "Gemini 4 Neon (High)", "Gemini 4 Neon (Preview)",
+            "Gemini Neon", "Gemini Neon (High)"
         ], as: "gemini-4-neon", rates: ModelRates(
             inputPerMillion: 3, outputPerMillion: 15, cacheWritePerMillion: 3, cacheReadPerMillion: 0.15
         ))
@@ -35,7 +36,8 @@ final class GeminiFourPricingTests: XCTestCase {
         assertPriced([
             "gemini-4-hydrogen", "gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-tiered-xhigh",
             "gemini-4-hydrogen-sonar", "gemini-4-hydrogen-sonar-high", "gemini-4-hydrogen-medium",
-            "gemini-4-hydrogen-preview", "Gemini 4 Hydrogen (Low)", "Gemini 4 Hydrogen (Preview)"
+            "gemini-4-hydrogen-preview", "Gemini 4 Hydrogen (Low)", "Gemini 4 Hydrogen (Preview)",
+            "Gemini Hydrogen", "Gemini Hydrogen (XHigh)"
         ], as: "gemini-4-hydrogen", rates: ModelRates(
             inputPerMillion: 1.5, outputPerMillion: 7.5, cacheWritePerMillion: 1.5, cacheReadPerMillion: 0.075
         ))
@@ -44,7 +46,9 @@ final class GeminiFourPricingTests: XCTestCase {
     func testCarbonIDsAndLabelsUseCarbonRates() {
         assertPriced([
             "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-carbon-tiered-high",
-            "gemini-4-carbon-preview", "Gemini 4 Carbon (XHigh)", "Gemini 4 Carbon (Preview)"
+            "gemini-4-carbon-preview", "Gemini 4 Carbon (XHigh)", "Gemini 4 Carbon (Preview)",
+            // Antigravity dropped the version from its labels in December 2026.
+            "Gemini Carbon", "Gemini Carbon (Medium)"
         ], as: "gemini-4-carbon", rates: ModelRates(
             inputPerMillion: 4, outputPerMillion: 20, cacheWritePerMillion: 4, cacheReadPerMillion: 0.2
         ))
@@ -53,7 +57,8 @@ final class GeminiFourPricingTests: XCTestCase {
     func testOtherVersionsAndUnknownVariantsStayUnpriced() {
         for model in [
             "gemini-5-neon", "gemini-4.1-hydrogen", "gemini-4-neon-fast", "gemini-4-hydrogen-turbo",
-            "gemini-4-carbon-contributor", "Gemini 4 Neon (Fast)", "Gemini 5 Hydrogen"
+            "gemini-4-carbon-contributor", "Gemini 4 Neon (Fast)", "Gemini 5 Hydrogen",
+            "Gemini Carbon (Fast)", "Gemini Helium (Medium)"
         ] {
             XCTAssertNil(pricing.supplement.canonicalName(for: model), model)
             XCTAssertNil(pricing.resolve(model: model), model)

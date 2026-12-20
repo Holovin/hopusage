@@ -22,7 +22,8 @@ final class GeminiArgonPricingTests: XCTestCase {
             "gemini-4-argon-tiered-high",
             "Gemini 4 Argon", "Gemini 4 Argon (None)", "Gemini 4 Argon (Low)",
             "Gemini 4 Argon (Medium)", "Gemini 4 Argon (High)", "Gemini 4 Argon (XHigh)",
-            "Gemini 4 Argon (Trial)", "Gemini 4 Argon (Preview)"
+            "Gemini 4 Argon (Trial)", "Gemini 4 Argon (Preview)",
+            "Gemini Argon", "Gemini Argon (High)"
         ]
 
         for model in models {

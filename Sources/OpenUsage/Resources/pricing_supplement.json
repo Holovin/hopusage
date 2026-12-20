@@ -1,6 +1,6 @@
 {
   "$comment": "OpenUsage pricing supplement. Prices Cursor-native models that no public catalog carries, supplies fast-variant multipliers the catalogs omit, and maps provider log/CSV model slugs to canonical pricing keys (LiteLLM keys, models.dev ids, or entries in this file). Cursor Router rows name the routed model in prose instead of a slug ('Opus 5 (Auto Balanced)'), so those labels get alias rules too. Published to gh-pages by .github/workflows/pricing-supplement.yml on every change, so installed apps pick edits up within about an hour - no release needed. Rates are USD per million tokens. Sources: https://cursor.com/docs/models-and-pricing.md for Cursor-native entries; https://platform.claude.com/docs/en/about-claude/pricing for Claude Fable 5.1; https://developers.openai.com/api/docs/models/daybreak-blue-latest and https://developers.openai.com/api/docs/pricing for Daybreak aliases and rates; https://docs.z.ai/guides/overview/pricing for GLM 5.3.",
-  "updated_at": "2026-12-12T12:00:00Z",
+  "updated_at": "2026-12-20T12:00:00Z",
   "pricing": {
     "auto": {
       "input_per_million": 1.25,
@@ -500,10 +500,10 @@
     { "pattern": "(?i)^Gemini 3\\.6 Flash(?: \\([^)]*\\))?$", "canonical": "gemini-3.6-flash" },
     { "pattern": "(?i)^Gemini 3\\.7 Flash(?: \\([^)]*\\))?$", "canonical": "gemini-3.7-flash" },
     { "pattern": "(?i)^Gemini 3\\.8 Flash(?: \\([^)]*\\))?$", "canonical": "gemini-3.8-flash" },
-    { "pattern": "(?i)^Gemini 4 Argon(?: \\((?:None|Low|Medium|High|XHigh|Trial|Preview)\\))?$", "canonical": "gemini-4-argon" },
-    { "pattern": "(?i)^Gemini 4 Carbon(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-carbon" },
-    { "pattern": "(?i)^Gemini 4 Neon(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-neon" },
-    { "pattern": "(?i)^Gemini 4 Hydrogen(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-hydrogen" },
+    { "pattern": "(?i)^Gemini (?:4 )?Argon(?: \\((?:None|Low|Medium|High|XHigh|Trial|Preview)\\))?$", "canonical": "gemini-4-argon" },
+    { "pattern": "(?i)^Gemini (?:4 )?Carbon(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-carbon" },
+    { "pattern": "(?i)^Gemini (?:4 )?Neon(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-neon" },
+    { "pattern": "(?i)^Gemini (?:4 )?Hydrogen(?: \\((?:None|Low|Medium|High|XHigh|Preview)\\))?$", "canonical": "gemini-4-hydrogen" },
     { "pattern": "(?i)^GLM 5\\.2 \\(Auto[^)]*\\)$", "canonical": "glm-5.2" },
     { "pattern": "(?i)^GLM 5\\.3 \\(Auto[^)]*\\)$", "canonical": "glm-5.3" },
     { "pattern": "(?i)^Kimi K3 \\(Auto[^)]*\\)$", "canonical": "kimi-k3" }
