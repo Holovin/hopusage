@@ -8,6 +8,7 @@ original release onto the 0.7 line, with the original commit; **Fork** lists the
 
 ### Fork
 - Space a card's first On Demand row like the rows above it, on the dashboard and in shared screenshots
+- Count Antigravity generations up to 32 MiB instead of 1 MiB, so a conversation's last and largest one is no longer left out of tokens and spend
 
 ## v0.7.28-fork.0.8.2
 
