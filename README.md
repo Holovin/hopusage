@@ -38,8 +38,9 @@ and adds on top:
   style, absolute reset times, pacing always visible, nothing pinned to the menu bar.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without
   an Apple developer certificate and isn't notarized); model prices are fetched from this repository
-  instead of the original project's site, and also cover Antigravity's Gemini 4 models (Argon, Carbon,
-  Neon, Hydrogen), whether its logs name them with the version or without.
+  instead of the original project's site, and also cover Claude Opus 5.6 and Sonnet 5.6 and
+  Antigravity's Gemini 4 models (Argon, Carbon, Neon, Hydrogen), whether its logs name them with the
+  version or without.
 - **Removed:** the Use button for Claude's and Codex's rate limit resets (use `/rate-limit-options` in
   Claude Code, or the Codex CLI's reset picker), the Claude Sonnet weekly limit, Codex's Spark limits,
   the quick-link buttons on provider cards (Status, Dashboard, Usage), and dragging metric rows on the
