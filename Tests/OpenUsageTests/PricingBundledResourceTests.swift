@@ -199,13 +199,35 @@ final class PricingBundledResourceTests: XCTestCase {
         let sonnet55 = try XCTUnwrap(pricing.resolve(model: "claude-sonnet-5-5"))
         XCTAssertEqual(sonnet55.inputPerMillion, 2.0)
         XCTAssertEqual(sonnet55.cacheWritePerMillion, 2.5)
-        XCTAssertEqual(sonnet55.cacheReadPerMillion, 0.2)
+        XCTAssertEqual(sonnet55.cacheReadPerMillion, 0.1)
         XCTAssertEqual(sonnet55.outputPerMillion, 10.0)
 
         for slug in ["claude-sonnet-5.5", "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high", "claude-sonnet-5-5-thinking-max", "claude-sonnet-5-5[1m]"] {
             XCTAssertEqual(pricing.resolve(model: slug), sonnet55, slug)
         }
         XCTAssertNotEqual(pricing.resolve(model: "claude-sonnet-5"), sonnet55)
+    }
+
+    func testClaude56PricingAndAliases() throws {
+        // Supplement only, so a catalog that adds these models later can't hide a missing entry.
+        let pricing = ModelPricing(
+            supplement: Self.pricing.supplement, primary: PricingCatalog(), secondary: PricingCatalog()
+        )
+        let opus = ModelRates(
+            inputPerMillion: 4, outputPerMillion: 20, cacheWritePerMillion: 5, cacheReadPerMillion: 0.2
+        )
+        for slug in ["claude-opus-5-6", "claude-opus-5.6", "claude-opus-5-6[1m]", "claude-opus-5-6-thinking-xhigh", "claude-5.6-opus-high-thinking", "Opus 5.6 (Auto Balanced)"] {
+            XCTAssertEqual(pricing.resolve(model: slug), opus, slug)
+            XCTAssertEqual(pricing.supplement.canonicalName(for: slug), "claude-opus-5-6", slug)
+        }
+
+        let sonnet = ModelRates(
+            inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2.5, cacheReadPerMillion: 0.1
+        )
+        for slug in ["claude-sonnet-5-6", "claude-sonnet-5.6", "claude-sonnet-5-6[1m]", "claude-sonnet-5-6-thinking-max", "Claude Sonnet 5.6 (Auto)"] {
+            XCTAssertEqual(pricing.resolve(model: slug), sonnet, slug)
+            XCTAssertEqual(pricing.supplement.canonicalName(for: slug), "claude-sonnet-5-6", slug)
+        }
     }
 
     func testClaudeOpus55PricingAndAliases() throws {
