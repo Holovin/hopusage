@@ -4,6 +4,12 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.32-fork.0.8.2
+
+### Fork
+- Hide the Rate Limit Resets row on Claude and Codex cards while no resets are left; it stays on in Customize and comes back with the next reset
+- Rename the Copilot (CLI/Desktop) card to Gh Copilot
+
 ## v0.7.31-fork.0.8.2
 
 ### Fork
