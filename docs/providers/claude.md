@@ -31,7 +31,8 @@ The Rate Limit Resets row counts the resets you have left, with a colored dot fo
 (blue beyond a week, yellow within a week, red within 48 hours; a yellow or red dot is also followed
 by the time left, e.g. `● 2d 21h · 1 available`), and hovering the value opens the same
 timeline popover Codex uses. A reset whose grant has no deadline still counts, but has no date to show.
-Accounts outside the program read `0 available`; if Anthropic doesn't report the program at all for
+Fork: with no resets left, or on an account outside the program, the row is hidden from the card even
+while it is on in Customize; HopUsage keeps checking, and the row comes back with the next reset. If Anthropic doesn't report the program at all for
 your plan, or reports a reset HopUsage can't read, the row shows **No data**.
 
 Each reset in the popover is named for what it refills: **Session** (the 5-hour limit), **Weekly** (the

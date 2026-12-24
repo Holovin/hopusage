@@ -31,9 +31,9 @@ and adds on top:
   (`12% weekly, 25% Fable`); shorter reset times with two-digit hours (`today 07:50`, `Wed 11:11`,
   `1 Jan 10:00`); On Demand rows follow on a card's other rows with no divider line or gap, and a
   click on any empty spot of the card shows or hides them (a caret in the header's middle appears on
-  hover); the footer shows `Updated 3m ago` and the version under a line in the panel's background
-  color, and the Options items sit in every right-click menu. Shared screenshots match the dashboard
-  card, without a tagline.
+  hover); the Rate Limit Resets row hides while no resets are left; the footer shows
+  `Updated 3m ago` and the version under a line in the panel's background color, and the Options
+  items sit in every right-click menu. Shared screenshots match the dashboard card, without a tagline.
 - **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter
   style, absolute reset times, pacing always visible, nothing pinned to the menu bar.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without

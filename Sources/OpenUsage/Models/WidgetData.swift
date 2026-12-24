@@ -408,6 +408,11 @@ struct WidgetData: Hashable, Sendable {
         Int((selectedValues.first?.number ?? 0).rounded(.down))
     }
 
+    /// Fork: a resets row known to read "0 available"; cards leave it out. False while the count is unknown.
+    var hasNoResetsLeft: Bool {
+        showsResetExpiries && hasData && resetCreditCount == 0
+    }
+
     /// Hover tooltip for a row carrying expiry instants (the Codex reset-credit row, "2 available"):
     /// when each credit's reset will expire, following the global relative/absolute mode. One credit →
     /// "Reset expires in 12d 18h" (relative) / "Reset expires Feb 15 at 3:45 PM" (absolute); several →
