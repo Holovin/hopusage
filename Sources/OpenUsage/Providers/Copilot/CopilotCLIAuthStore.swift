@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a Copilot card reads its GitHub token from. The standard Copilot card reads editor / GitHub CLI
-/// tokens (`CopilotAuthStore`); the "Copilot (CLI/Desktop)" card reads the login of the GitHub Copilot
+/// tokens (`CopilotAuthStore`); the "Gh Copilot" card reads the login of the GitHub Copilot
 /// desktop app and `copilot` CLI (`CopilotCLIAuthStore`). Each source names its own sign-in errors, since
 /// the fix differs.
 protocol CopilotTokenLoading: Sendable {

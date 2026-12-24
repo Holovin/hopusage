@@ -13,7 +13,7 @@ and adds on top:
 - **Backported fixes** from OpenUsage 0.8.x (Claude Max and Ultra plan names, Claude Extra Usage in
   your billing currency, Antigravity's Gemini quotas, Ollama free plans, Grok pay-as-you-go in dollars,
   named rate limit resets, Cursor shown as Grok Build, and more — see the [changelog](CHANGELOG.md)).
-- **[Copilot (CLI/Desktop)](docs/providers/copilot-cli.md).** The Copilot card only reads the token
+- **[Gh Copilot](docs/providers/copilot-cli.md).** The Copilot card only reads the token
   of an editor plugin (`~/.config/github-copilot`) or the GitHub CLI (`gh`), never the login of the
   GitHub Copilot desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or
   none. This separate card reads the app's login and adds its spend per day, for the current billing

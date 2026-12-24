@@ -1,4 +1,4 @@
-# Copilot (CLI/Desktop)
+# Gh Copilot
 
 A second Copilot card that tracks the account signed in to the **GitHub Copilot desktop app** and the `copilot` command-line tool. Use it when that account differs from the one your editor or the GitHub CLI (`gh`) is signed in to — the regular [Copilot](copilot.md) card reads those instead.
 
