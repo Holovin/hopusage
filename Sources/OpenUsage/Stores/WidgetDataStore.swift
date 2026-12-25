@@ -50,6 +50,10 @@ final class WidgetDataStore {
     /// notification center; defaults to the shared `AppNotifications`.
     private let postNotification: @MainActor (String, String, String, String) async -> Bool
 
+    /// Fork: early server resets the user hasn't seen yet, fed by every reading. `nil` (the CLI, tests,
+    /// previews) tracks nothing.
+    let resetNotices: ResetNoticeStore?
+
     private static let meterStyleKey = "meterStyle"
     private static let resetDisplayModeKey = "resetDisplayMode"
     private static let alwaysShowPacingKey = "alwaysShowPacing"
@@ -172,7 +176,8 @@ final class WidgetDataStore {
         notificationSettings: (@MainActor () -> NotificationSettingsStore)? = nil,
         postNotification: (@MainActor (String, String, String, String) async -> Bool)? = nil,
         providerIdentityKeys: [String: String] = [:],
-        currentIdentityKey: (@MainActor (String) async -> String?)? = nil
+        currentIdentityKey: (@MainActor (String) async -> String?)? = nil,
+        resetNotices: ResetNoticeStore? = nil
     ) {
         precondition(slowProviderRefreshThreshold >= 0)
         precondition(providerRefreshTimeout > 0)
@@ -193,6 +198,7 @@ final class WidgetDataStore {
             }
         self.providerIdentityKeys = providerIdentityKeys
         self.currentIdentityKey = currentIdentityKey
+        self.resetNotices = resetNotices
         self.meterStyle = defaults.enumValue(forKey: Self.meterStyleKey, default: Self.defaultMeterStyle)
         self.resetDisplayMode = defaults.enumValue(forKey: Self.resetDisplayModeKey, default: Self.defaultResetDisplayMode)
         self.alwaysShowPacing = defaults.bool(forKey: Self.alwaysShowPacingKey, default: Self.defaultAlwaysShowPacing)
@@ -362,6 +368,7 @@ final class WidgetDataStore {
             if localSnapshots[providerID] != cached {
                 localSnapshots[providerID] = cached
                 requestSnapshotRebuild()
+                resetNotices?.observe(cached, providerID: providerID, account: ownerBefore)
             }
             return .cacheHit
         }
@@ -476,6 +483,9 @@ final class WidgetDataStore {
             localSnapshots[providerID] = kept
         } else {
             localSnapshots[providerID] = snapshot
+        }
+        if let published = localSnapshots[providerID] {
+            resetNotices?.observe(published, providerID: providerID, account: ownerAfter)
         }
         if !persistNow { deferredOwners[providerID] = ownerAfter }
         requestSnapshotRebuild()

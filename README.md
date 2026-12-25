@@ -25,6 +25,8 @@ and adds on top:
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
   The Notifications header has a Send Test Alert button.
+- **Early reset note on Codex cards:** `• Reset at 14:20` beside the name when limits were reset before
+  their scheduled time. It stays until you have seen it and started using the limits again.
 - **A denser dashboard:** the provider header sits inside its card; metric bars drop their titles
   and name the metric in the reading (`12% session`), with the run-out time and projection in the
   bar's tooltip; Claude's Fable limit shares the Weekly row and its tooltip

@@ -21,6 +21,10 @@ struct ProviderSectionHeader: View {
     /// (dashboard only; `nil` in the reorder preview, which never surfaces staleness). Its tooltip carries
     /// the precise age.
     var staleness: StalenessHint?
+    /// Fork: an early server reset to announce beside the name (dashboard only), and what to do once the
+    /// user has seen it.
+    var resetNotice: ResetNoticeStore.Notice?
+    var onResetNoticeSeen: (ResetNoticeStore.Notice) -> Void = { _ in }
     /// Dashboard-only screenshot action. The reorder preview omits it, while Customize uses its own
     /// row type and is unaffected by this header.
     var onCopyScreenshot: (() -> Bool)?
@@ -38,6 +42,8 @@ struct ProviderSectionHeader: View {
         warning: String? = nil,
         refreshing: Bool = false,
         staleness: StalenessHint? = nil,
+        resetNotice: ResetNoticeStore.Notice? = nil,
+        onResetNoticeSeen: @escaping (ResetNoticeStore.Notice) -> Void = { _ in },
         onCopyScreenshot: (() -> Bool)? = nil
     ) {
         self.provider = provider
@@ -45,6 +51,8 @@ struct ProviderSectionHeader: View {
         self.warning = warning
         self.refreshing = refreshing
         self.staleness = staleness
+        self.resetNotice = resetNotice
+        self.onResetNoticeSeen = onResetNoticeSeen
         self.onCopyScreenshot = onCopyScreenshot
     }
 
@@ -58,6 +66,10 @@ struct ProviderSectionHeader: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
+            if let resetNotice {
+                ResetNoticeLabel(notice: resetNotice, onSeen: onResetNoticeSeen)
+                    .layoutPriority(3)
+            }
             // Tertiary: outdated content, not something the user acts on. Short by design ("Outdated");
             // the precise age rides in the hover tooltip. Hidden while a refresh is in flight: the
             // spinner already says "working on it".
@@ -79,9 +91,11 @@ struct ProviderSectionHeader: View {
                     .accessibilityLabel(warning)
             }
             Spacer(minLength: 8)
+                .anchorPreference(key: HeaderFreeSpaceKey.self, value: .bounds) { $0 }
             if let plan {
+                // Fork: when a reset notice leaves too little room, the plan shortens first, then the name.
                 ProviderPlanBadge(plan: plan)
-                    .layoutPriority(2)
+                    .layoutPriority(resetNotice == nil ? 2 : 0)
             }
             markSlot
         }

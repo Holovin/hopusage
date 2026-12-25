@@ -93,6 +93,16 @@ enum Formatters {
         }
     }
 
+    /// Fork: a past moment — "15:50" today, "Wed 15:50" in the last week, "15 Feb 15:50" before that.
+    static func pastTimeLabel(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = TimeFormatSetting.current.shortTime(date)
+        let daysAgo = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
+        ).day ?? 0
+        if daysAgo <= 0 { return time }
+        return daysAgo < 7 ? "\(weekdayLabel(date)) \(time)" : "\(monthDayLabel(date, calendar: calendar)) \(time)"
+    }
+
     /// The time left until `date`: calendar months and days once it is a month or more away, like
     /// "3m 12d", and `compactDuration` below that.
     static func countdown(to date: Date, now: Date = Date(), calendar: Calendar = .current) -> String? {

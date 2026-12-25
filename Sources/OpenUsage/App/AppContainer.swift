@@ -98,7 +98,8 @@ final class AppContainer {
             currentIdentityKey: ProviderOwnerResolver.live(
                 identityKeysByCard: accountAssembly.identityKeysByCard,
                 followsDefaultHome: accountAssembly.cardsFollowingDefaultHome
-            )
+            ),
+            resetNotices: ResetNoticeStore()
         )
         let iCloudSync = ICloudUsageSyncStore.forApp(dataStore: dataStore)
         // Re-enabling a provider should fetch it promptly, so clear any leftover failure backoff before

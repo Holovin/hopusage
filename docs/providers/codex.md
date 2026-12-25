@@ -14,6 +14,24 @@ Tracks your ChatGPT/Codex subscription limits using the login from the Codex CLI
 | API Usage | Fork: the OpenAI API organization's billed spend this period, with a per-project breakdown on hover. Needs an Admin key (see below); below the caret by default |
 
 When Codex reports your plan name, HopUsage shows it beside the provider name.
+
+### Early resets
+
+Fork: when Codex resets a limit before its scheduled time, the card's header says so beside the name:
+`• Reset at 14:20` (`Wed 14:20` on a later day, `15 Feb 14:20` after a week).
+
+- The note stays until you have had it on screen in the popover, however many background refreshes
+  or app restarts pass. After that it goes away once a limit that was reset is above 0% again; while
+  it reads 0%, the note stays.
+- It counts as a reset when usage drops by more than 1 point over 5 minutes before the scheduled
+  reset — the same rule as the Server Resets alert, whose toggle doesn't affect the note. Using a reset
+  credit or upgrading the plan looks the same to HopUsage and shows the note too. Switching accounts
+  doesn't.
+- The time is when HopUsage noticed the reset, or the start of the new window when Codex reports one
+  that began since the previous refresh.
+
+### Plan names
+
 Pro plans use the current names **Pro 100**, **Pro 200**, and **Pro 500** instead of the older usage multipliers.
 
 | Usage API plan | Display name |

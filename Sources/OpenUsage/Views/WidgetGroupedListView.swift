@@ -53,12 +53,15 @@ struct WidgetGroupedListView: View {
     }
 
     private func header(_ group: ProviderGroup, isExpanded: Bool) -> some View {
-        ProviderSectionHeader(
+        let resetNotice = dataStore.resetNotices?.notice(for: group.provider.id)
+        return ProviderSectionHeader(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
             warning: dataStore.headerNotice(for: group.provider.id),
             refreshing: dataStore.refreshingProviderIDs.contains(group.provider.id),
             staleness: dataStore.stalenessHint(for: group.provider.id),
+            resetNotice: resetNotice,
+            onResetNoticeSeen: { dataStore.resetNotices?.markSeen($0, for: group.provider.id) },
             onCopyScreenshot: { shareCard(group) }
         )
         // Fork: inside the card, so the mark lines up with the rows' 14 pt text edge (the header adds 2).
@@ -70,12 +73,18 @@ struct WidgetGroupedListView: View {
         .highPriorityGesture(providerDragGesture(for: group))
         // Fork: the expand caret sits in the middle of the header line instead of in its own row at
         // the bottom of the card, and shows only while the pointer is over the card. Added after the
-        // drag gesture so a click reaches the button.
-        .overlay {
+        // drag gesture so a click reaches the button. A reset notice reaches the middle, so beside one
+        // the caret moves to the free space before the plan.
+        .overlayPreferenceValue(HeaderFreeSpaceKey.self) { freeSpace in
             if hasExpandedContent(group) {
-                expandToggle(providerID: group.provider.id, isExpanded: isExpanded)
-                    .opacity(hoveredCardID == group.provider.id ? 1 : 0)
-                    .animation(.easeOut(duration: 0.12), value: hoveredCardID)
+                GeometryReader { proxy in
+                    let middle = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    let beside = resetNotice == nil ? nil : freeSpace.map { proxy[$0].midX }
+                    expandToggle(providerID: group.provider.id, isExpanded: isExpanded)
+                        .opacity(hoveredCardID == group.provider.id ? 1 : 0)
+                        .animation(.easeOut(duration: 0.12), value: hoveredCardID)
+                        .position(x: beside ?? middle.x, y: middle.y)
+                }
             }
         }
         .contextMenu {
