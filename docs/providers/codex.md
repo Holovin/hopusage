@@ -18,7 +18,7 @@ When Codex reports your plan name, HopUsage shows it beside the provider name.
 ### Early resets
 
 Fork: when Codex resets a limit before its scheduled time, the card's header says so beside the name:
-`• Reset at 14:20` (`Wed 14:20` on a later day, `15 Feb 14:20` after a week).
+`• Reset was 14:20` (`Wed 14:20` on a later day, `15 Feb 14:20` after a week).
 
 - The note stays until you have had it on screen in the popover, however many background refreshes
   or app restarts pass. After that it goes away once a limit that was reset is above 0% again; while

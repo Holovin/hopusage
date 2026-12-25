@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Fork: remembers that a card's limits were reset on the server before their scheduled time, so the
-/// card's header can say "Reset at 14:20" until the user has seen it.
+/// card's header can say "Reset was 14:20" until the user has seen it.
 ///
 /// A notice goes away only when both are true: the user has had it on screen, and a limit that was
 /// reset is in use again. Background refreshes alone never remove it. Everything is persisted, so a

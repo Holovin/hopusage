@@ -12,7 +12,9 @@ Updates never change the providers you already have on or off — but when an up
 
 Each provider card opens with a header line inside the card — the provider's mark, name, and plan — then its **Always Visible** metrics. When a card is collapsed, On Demand metrics and quick links are hidden. Fork: click any empty spot of the card to expand it — the On Demand rows and quick links follow the Always Visible ones — and again to collapse. A caret in the middle of the card's header shows while the pointer is over the card. Open cards stay open across popover closes and app restarts. A provider with neither On Demand metrics nor quick links shows no line or caret.
 
-When you expand a card, the tucked-away metrics open below the line as a single-column list, so each detail row keeps the full card width.
+Fork: when Codex resets a limit before its scheduled time, the header also reads `• Reset was 14:20` beside the name until you've seen it and started using the limit again. See [Codex § Early resets](providers/codex.md#early-resets).
+
+When you expand a card, the tucked-away metrics follow the Always Visible ones directly, with no divider, as a single-column list, so each detail row keeps the full card width.
 
 > **Fork note:** the quick-link buttons are switched off in this fork (`ProviderLink.showsOnCards`), so a
 > card shows metrics only. The next paragraph describes the original behavior.

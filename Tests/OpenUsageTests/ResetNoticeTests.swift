@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import OpenUsage
 
-/// Fork: "• Reset at 14:20" on a Codex card — shown after an early server reset, kept until the user has
+/// Fork: "• Reset was 14:20" on a Codex card — shown after an early server reset, kept until the user has
 /// seen it and a reset limit is in use again.
 @MainActor
 final class ResetNoticeTests: XCTestCase {

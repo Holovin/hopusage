@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Fork: "• Reset at 14:20" beside a card's name after its limits were reset early. Reports when it
+/// Fork: "• Reset was 14:20" beside a card's name after its limits were reset early. Reports when it
 /// leaves the screen after having been on it: the popover closed, the user went to another page, or the
 /// card scrolled away.
 struct ResetNoticeLabel: View {
@@ -15,7 +15,7 @@ struct ResetNoticeLabel: View {
     private var isOnScreen: Bool { popoverIsVisible && isInViewport }
 
     var body: some View {
-        Text("• Reset at \(Formatters.pastTimeLabel(notice.at))")
+        Text("• Reset was \(Formatters.pastTimeLabel(notice.at))")
             .font(.system(size: density.supportingPointSize))
             .foregroundStyle(.secondary)
             .lineLimit(1)
