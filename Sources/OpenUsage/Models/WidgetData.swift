@@ -41,6 +41,8 @@ struct WidgetData: Hashable, Sendable {
     /// state when none are available) and lights up like the spend rows — so it stays reachable even
     /// at "0 available", where `expiriesAt` is empty. Off for every other row.
     var showsResetExpiries: Bool = false
+    /// Fork: cards leave this row out while it reads zero (Rate Limit Resets, Codex's Extra Usage).
+    var hidesRowAtZero: Bool = false
     /// Names of models this period's spend used that have no known price. Their usage is excluded
     /// unless a fallback estimate is enabled; either way the missing-price warning stays visible.
     /// Drives the label warning triangle and its hover list. Empty for every other row.
@@ -408,9 +410,9 @@ struct WidgetData: Hashable, Sendable {
         Int((selectedValues.first?.number ?? 0).rounded(.down))
     }
 
-    /// Fork: a resets row known to read "0 available"; cards leave it out. False while the count is unknown.
-    var hasNoResetsLeft: Bool {
-        showsResetExpiries && hasData && resetCreditCount == 0
+    /// Fork: a `hidesRowAtZero` row known to read zero; cards leave it out. False while the value is unknown.
+    var isRowHiddenAtZero: Bool {
+        hidesRowAtZero && isZeroUsage
     }
 
     /// Hover tooltip for a row carrying expiry instants (the Codex reset-credit row, "2 available"):

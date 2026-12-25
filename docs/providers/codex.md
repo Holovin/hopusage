@@ -9,7 +9,7 @@ Tracks your ChatGPT/Codex subscription limits using the login from the Codex CLI
 | Session | 5-hour rolling window usage |
 | Weekly | 7-day window usage |
 | Rate Limit Resets | On-demand rate-limit reset credits, shown as a count (e.g. `2 available`) with a colored dot for the soonest expiry (and the time left after a yellow or red one, e.g. `● 2d 21h · 1 available`); hover the value for a timeline of each credit's expiry |
-| Extra Usage | Flex credits, shown verbatim as dollars + credits (e.g. `$31.84 · 796 credits`) |
+| Extra Usage | Flex credits, shown verbatim as dollars + credits (e.g. `$31.84 · 796 credits`). Fork: at zero credits the row is hidden from the card even while it is on in Customize, and comes back with the first credit |
 | Today / Yesterday / Last 30 Days | Local spend, as cost, tokens, or both (see below) |
 | API Usage | Fork: the OpenAI API organization's billed spend this period, with a per-project breakdown on hover. Needs an Admin key (see below); below the caret by default |
 

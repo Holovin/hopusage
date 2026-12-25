@@ -69,7 +69,8 @@ extension WidgetDescriptor {
         valueWord: String? = nil,
         isUsagePeriod: Bool = false,
         traySuffix: String? = nil,
-        showsResetExpiries: Bool = false
+        showsResetExpiries: Bool = false,
+        hidesRowAtZero: Bool = false
     ) -> WidgetDescriptor {
         // `kind` is unused for `.values` rendering (each value carries its own), but a count-only tile
         // reads tidier seeded as `.count`; everything else defaults to `.dollars`.
@@ -80,6 +81,7 @@ extension WidgetDescriptor {
         sample.isUsagePeriod = isUsagePeriod
         sample.traySuffix = traySuffix
         sample.showsResetExpiries = showsResetExpiries
+        sample.hidesRowAtZero = hidesRowAtZero
         return make(id: id, provider: provider, metricLabel: metricLabel ?? title, sample: sample)
     }
 
@@ -90,10 +92,11 @@ extension WidgetDescriptor {
         provider: Provider,
         title: String,
         metricLabel: String? = nil,
-        isUsagePeriod: Bool = false
+        isUsagePeriod: Bool = false,
+        hidesRowAtZero: Bool = false
     ) -> WidgetDescriptor {
         values(id: id, provider: provider, title: title, metricLabel: metricLabel, selection: .all,
-               isUsagePeriod: isUsagePeriod)
+               isUsagePeriod: isUsagePeriod, hidesRowAtZero: hidesRowAtZero)
     }
 
     /// The three local-spend tiles every spend-tracking provider exposes — Today / Yesterday / Last 30

@@ -37,7 +37,7 @@ struct WidgetGroupedListView: View {
         // still read as groups); the exact step comes from the density setting.
         VStack(alignment: .leading, spacing: density.dashboardCardSpacing) {
             ForEach(layout.displayGroups) { group in
-                section(group.hidingEmptyResets(layout: layout, dataStore: dataStore))
+                section(group.hidingZeroRows(layout: layout, dataStore: dataStore))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
