@@ -4,6 +4,15 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.33-fork.0.8.2
+
+### Fork
+- Add **All** to Share Screenshot: one image of every provider card on the dashboard, each open or collapsed as it is there
+- Note an early server reset beside the name on Codex cards, `• Reset was 14:20`; it stays until you have seen it and started using the limit again
+- Hide the reset time on Codex limits at 0%, where it only moves along with the clock
+- Hide Codex's Extra Usage row while it reads zero; it stays on in Customize and comes back with the next credits
+- Bring the docs in line with how the fork behaves
+
 ## v0.7.32-fork.0.8.2
 
 ### Fork
