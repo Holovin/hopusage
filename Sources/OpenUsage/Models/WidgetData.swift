@@ -92,6 +92,9 @@ struct WidgetData: Hashable, Sendable {
     /// descriptors and carried through `WidgetDataStore.resolve`, so the treatment is a descriptor
     /// opt-in rather than a hardcoded widget-ID list in the model. `nil` for every other row.
     var sessionStartSignal: SessionStartSignal?
+    /// Fork: the meter shows no reset time while it reads zero. Codex starts a window on first use and
+    /// until then reports a reset a full window away from now, so the time moves with every refresh.
+    var hidesResetAtZero: Bool = false
 
     /// How a session-window meter tells a not-yet-started window from an in-flight one.
     enum SessionStartSignal: Hashable {
@@ -614,6 +617,7 @@ extension WidgetData {
         guard hasData else { return Self.noDataSubtitle }
         if let subtitleOverride { return subtitleOverride }
         if isFreshSessionWindow(now: now) { return "Not started" }
+        if isResetHiddenAtZero { return nil }
         if let resetsAt {
             return resetDisplayMode == .absolute
                 ? Formatters.resetAbsoluteLabel(at: resetsAt, now: now)
@@ -642,10 +646,17 @@ extension WidgetData {
         }
     }
 
+    /// Fork: a `hidesResetAtZero` meter that reads zero, so its trailing edge stays empty.
+    private var isResetHiddenAtZero: Bool {
+        hidesResetAtZero && hasData && isBounded && used <= 0
+    }
+
     /// True when the bounded primary row's trailing text is a concrete reset countdown (so the row makes
-    /// it the clickable toggle). False for limit/suffix context, fresh session windows, or no reset date.
+    /// it the clickable toggle). False for limit/suffix context, fresh session windows, a reset hidden at
+    /// zero, or no reset date.
     func hasResetLabel(now: Date = Date()) -> Bool {
         hasData && subtitleOverride == nil && resetsAt != nil && !isFreshSessionWindow(now: now)
+            && !isResetHiddenAtZero
     }
 
     /// Hover copy explaining the "Not started" trailing label: the rolling session window only begins

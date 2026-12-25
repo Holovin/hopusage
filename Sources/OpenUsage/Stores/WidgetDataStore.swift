@@ -813,6 +813,7 @@ final class WidgetDataStore {
             // Descriptor opt-in (session-window meters read "Not started" when unused); the fresh
             // `.progress` result doesn't start from the sample, so carry the signal explicitly.
             result.sessionStartSignal = descriptor.sample.sessionStartSignal
+            result.hidesResetAtZero = descriptor.sample.hidesResetAtZero
             result.currencyCode = currencyCode
             return result
         case .text:

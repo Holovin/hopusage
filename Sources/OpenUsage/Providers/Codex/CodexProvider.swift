@@ -58,9 +58,9 @@ final class CodexProvider: ProviderRuntime {
 
     var widgetDescriptors: [WidgetDescriptor] {
         [
-            .percent(id: "\(provider.id).session", provider: provider, title: "Session")
+            .percent(id: "\(provider.id).session", provider: provider, title: "Session", hidesResetAtZero: true)
                 .exportingLimit("session", unit: "percent"),
-            .percent(id: "\(provider.id).weekly", provider: provider, title: "Weekly")
+            .percent(id: "\(provider.id).weekly", provider: provider, title: "Weekly", hidesResetAtZero: true)
                 .exportingLimit("weekly", unit: "percent"),
             // Fork: the model-specific Spark limits (GPT-5.3-Codex-Spark) are no longer shown.
             .combined(id: "\(provider.id).credits", provider: provider, title: "Extra Usage", metricLabel: "Credits", hidesRowAtZero: true)

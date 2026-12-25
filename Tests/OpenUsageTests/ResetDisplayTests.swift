@@ -171,6 +171,47 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("in "), true)
     }
 
+    /// Fork: an unused Codex window reports a reset that moves with every refresh, so none is shown at
+    /// zero. Goes through the store, which builds the row from the descriptor and the live line.
+    @MainActor
+    func testCodexLimitsShowNoResetTimeAtZero() async throws {
+        let codex = CodexProvider()
+        let hiding = codex.widgetDescriptors.filter(\.sample.hidesResetAtZero)
+        XCTAssertEqual(hiding.map(\.id), ["codex.session", "codex.weekly"])
+
+        for used in [0.0, 1.0] {
+            let lines = hiding.map {
+                MetricLine.progress(label: $0.metricLabel, used: used, limit: 100, format: .percent,
+                                    resetsAt: Date().addingTimeInterval(5 * 3600), periodDurationMs: 5 * 3600 * 1000)
+            }
+            let suite = "ResetDisplayTests-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+            let store = WidgetDataStore(
+                registry: WidgetRegistry(providers: [codex.provider], descriptors: hiding),
+                providers: [TestProviderRuntime(
+                    provider: codex.provider, descriptors: hiding,
+                    snapshot: ProviderSnapshot(providerID: codex.provider.id,
+                                               displayName: codex.provider.displayName, lines: lines)
+                )],
+                cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots", ttl: 600, now: { Date() }),
+                defaults: defaults
+            )
+            await store.refreshAll()
+            for descriptor in hiding {
+                var data = store.data(for: descriptor)
+                XCTAssertTrue(data.hasData)
+                XCTAssertEqual(data.used, used)
+                for mode in ResetDisplayMode.allCases {
+                    data.resetDisplayMode = mode
+                    XCTAssertEqual(data.boundedTrailingText() == nil, used == 0)
+                    XCTAssertEqual(data.hasResetLabel(), used > 0)
+                    XCTAssertEqual(data.resetTooltip() == nil, used == 0)
+                }
+            }
+        }
+    }
+
     func testExpiryTooltipSingleCreditFollowsTimeSetting() {
         // One reset credit: the row reads "1 available" and the hover tooltip is a single line. Relative
         // → "Reset expires in 12d 18h"; absolute → a wall-clock phrase ("Reset expires … at …").

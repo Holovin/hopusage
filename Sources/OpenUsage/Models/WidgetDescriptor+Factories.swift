@@ -7,16 +7,19 @@ import Foundation
 extension WidgetDescriptor {
     /// Bounded 0–100% meter (session/weekly-style quotas). `sessionStartSignal` opts the tile into the
     /// "Not started" fresh-window treatment (rolling 5-hour session pools) and names how that state is
-    /// detected for this provider — see `WidgetData.SessionStartSignal`.
+    /// detected for this provider — see `WidgetData.SessionStartSignal`. `hidesResetAtZero` leaves the
+    /// reset time out while the meter reads zero.
     static func percent(
         id: String,
         provider: Provider,
         title: String,
         metricLabel: String? = nil,
-        sessionStartSignal: WidgetData.SessionStartSignal? = nil
+        sessionStartSignal: WidgetData.SessionStartSignal? = nil,
+        hidesResetAtZero: Bool = false
     ) -> WidgetDescriptor {
         var sample = WidgetData(title: title, icon: provider.icon, kind: .percent, used: 0, limit: 100)
         sample.sessionStartSignal = sessionStartSignal
+        sample.hidesResetAtZero = hidesResetAtZero
         return make(id: id, provider: provider, metricLabel: metricLabel ?? title, sample: sample)
     }
 
