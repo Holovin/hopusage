@@ -22,9 +22,48 @@ struct ShareCardView: View {
 
     var body: some View {
         ShareCardChrome(appearance: appearance) {
-            metricsCard
+            ShareProviderCard(provider: provider, plan: plan, rows: rows)
         }
     }
+
+    /// Flat indices of text-only rows that condense under another text-only row — the neighbor-aware rule
+    /// the live dashboard applies (shared via `WidgetData.condensedTextRowOffsets`), so a run of one-liners
+    /// (Today / Yesterday / Last 30 Days) clusters in the export the same way it does in the popover.
+    /// Fork: the card scans all its rows at once; `boundary` splits the scan into two segments whose
+    /// segment-local offsets map back to flat `rows` indices.
+    static func condensedTextRowIndices(_ rows: [WidgetData], boundary: Int? = nil) -> Set<Int> {
+        let edges = boundary.map { [0, $0, rows.count] } ?? [0, rows.count]
+        var indices = Set<Int>()
+        for (lower, upper) in zip(edges, edges.dropFirst()) {
+            let offsets = WidgetData.condensedTextRowOffsets(in: Array(rows[lower..<upper]))
+            indices.formUnion(offsets.map { lower + $0 })
+        }
+        return indices
+    }
+}
+
+/// Fork: every provider card on the dashboard in one image, in dashboard order and at the dashboard's
+/// spacing — the Share Screenshot menu's **All**.
+struct ShareAllCardsView: View {
+    let cards: [ShareProviderCard]
+    let appearance: ColorScheme
+
+    var body: some View {
+        ShareCardChrome(appearance: appearance) {
+            VStack(alignment: .leading, spacing: DensitySetting.regular.dashboardCardSpacing) {
+                ForEach(cards, id: \.provider.id) { $0 }
+            }
+        }
+    }
+}
+
+/// One provider's static card: the header line and its rows, without the image's surrounding tray.
+struct ShareProviderCard: View {
+    let provider: Provider
+    var plan: String?
+    let rows: [WidgetData]
+
+    var body: some View { metricsCard }
 
     // MARK: - Header
 
@@ -54,7 +93,7 @@ struct ShareCardView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             } else {
-                let condensed = Self.condensedTextRowIndices(rows)
+                let condensed = ShareCardView.condensedTextRowIndices(rows)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, data in
                     WidgetRowView(
                         data: data,
@@ -64,20 +103,4 @@ struct ShareCardView: View {
             }
         }
     }
-
-    /// Flat indices of text-only rows that condense under another text-only row — the neighbor-aware rule
-    /// the live dashboard applies (shared via `WidgetData.condensedTextRowOffsets`), so a run of one-liners
-    /// (Today / Yesterday / Last 30 Days) clusters in the export the same way it does in the popover.
-    /// Fork: the card scans all its rows at once; `boundary` splits the scan into two segments whose
-    /// segment-local offsets map back to flat `rows` indices.
-    static func condensedTextRowIndices(_ rows: [WidgetData], boundary: Int? = nil) -> Set<Int> {
-        let edges = boundary.map { [0, $0, rows.count] } ?? [0, rows.count]
-        var indices = Set<Int>()
-        for (lower, upper) in zip(edges, edges.dropFirst()) {
-            let offsets = WidgetData.condensedTextRowOffsets(in: Array(rows[lower..<upper]))
-            indices.formUnion(offsets.map { lower + $0 })
-        }
-        return indices
-    }
-
 }

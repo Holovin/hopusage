@@ -29,8 +29,8 @@ final class ProviderHeaderLayoutTests: XCTestCase {
     }
 
     func testShareHeaderFitsOversizedPlan() throws {
-        let card = ShareCardView(
-            provider: CodexProvider.makeProvider(), plan: longPlan, rows: [], appearance: .light
+        let card = ShareProviderCard(
+            provider: CodexProvider.makeProvider(), plan: longPlan, rows: []
         )
         // Test the header itself: the card's outer fixed frame would hide child overflow.
         try assertFits(card.headerRow, width: ShareCardView.width - 20)

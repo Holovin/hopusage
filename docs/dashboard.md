@@ -66,12 +66,12 @@ Provider headers: **Hide \<provider\> · Refresh \<provider\> · Customize…** 
 
 ## Share
 
-Copy a clean, branded PNG of one provider's usage to your clipboard, ready to paste into a chat, a tweet, or a doc. There are two ways to reach it:
+Copy a clean, branded PNG of one provider's usage, or of all of them at once, to your clipboard, ready to paste into a chat, a tweet, or a doc. There are two ways to reach it:
 
-- Right-click a provider header or any metric row and choose **Share Screenshot** ▸ *\<provider\>*.
-- Open the footer's **Options** menu and choose **Share Screenshot** ▸ *\<provider\>*. The submenu lists every provider currently showing on the dashboard.
+- Right-click a provider header or any metric row and choose **Share Screenshot** ▸ *\<provider\>*, or **All** (fork) for every provider card on the dashboard in one tall image.
+- Hover a card's header and click the copy button that takes the place of the provider's mark.
 
-The image is a flexible-height PNG that matches the provider's card on the dashboard — the same header line (name, plan, and mark), the metric rows you currently see for that provider, and a small HopUsage mark centered at the bottom. It follows your Light/Dark appearance and shows everything on the card as-is (nothing is hidden or blurred).
+The image is a flexible-height PNG that matches the provider's card on the dashboard — the same header line (name, plan, and mark) and the metric rows you currently see for that provider, so an open card shows its On Demand rows and a collapsed one doesn't. **All** keeps the dashboard's order and each card's open or collapsed state; the Total Spend card isn't included, and a very tall image is saved at a lower resolution. Fork: there is no HopUsage mark or tagline on it. It follows your Light/Dark appearance and shows everything on the card as-is (nothing is hidden or blurred).
 
 ## Footer
 

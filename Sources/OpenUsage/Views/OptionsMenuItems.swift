@@ -84,6 +84,11 @@ struct OptionsMenuItems: View {
                 Button("No Enabled Providers") {}
                     .disabled(true)
             } else {
+                // Fork: every card in one image, each open or collapsed as it is on the dashboard.
+                Button("All") {
+                    ShareCardRenderer.shareAll(dataStore: dataStore, layout: layout, appearance: colorScheme)
+                }
+                Divider()
                 ForEach(groups) { group in
                     Button(group.provider.displayName) { shareCard(group) }
                 }

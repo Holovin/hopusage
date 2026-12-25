@@ -10,10 +10,22 @@ enum ShareCardRenderer {
     /// ships as a 1440px image — without authoring a separate large-format layout.
     static let scale: CGFloat = 4
 
+    /// Fork: the tallest bitmap, in pixels, that still rasterizes; a taller one can't be encoded.
+    static let maxPixelHeight: CGFloat = 16_384
+
+    /// Fork: `scale`, stepped down a whole step at a time for a card too tall for it — every provider
+    /// open at once can be.
+    static func scale(forHeight height: CGFloat) -> CGFloat {
+        guard height * scale > maxPixelHeight else { return scale }
+        return max(1, (maxPixelHeight / height).rounded(.down))
+    }
+
     /// The card rendered to an `NSImage`, or `nil` if `ImageRenderer` produces no CGImage. The image's
-    /// point size is the card's natural (flexible) size; its pixel size is that times `scale`.
+    /// point size is the card's natural (flexible) size; its pixel size is that times `scale(forHeight:)`.
     static func image<Card: View>(for view: Card) -> NSImage? {
         let renderer = ImageRenderer(content: view)
+        var scale = scale
+        renderer.render { size, _ in scale = Self.scale(forHeight: size.height) }
         renderer.scale = scale
         guard let cgImage = renderer.cgImage else { return nil }
         return NSImage(
@@ -70,6 +82,34 @@ enum ShareCardRenderer {
         layout: LayoutStore,
         appearance: ColorScheme
     ) -> Bool {
+        let card = card(for: group, dataStore: dataStore, layout: layout)
+        let view = ShareCardView(
+            provider: card.provider, plan: card.plan, rows: card.rows, appearance: appearance
+        )
+        return renderAndCopy(view, label: group.provider.id, layout: layout)
+    }
+
+    /// Fork: the "All" counterpart to `share(group:…)`: every provider on the dashboard in one image,
+    /// each card open or collapsed as it is in the popover.
+    @discardableResult
+    static func shareAll(
+        dataStore: WidgetDataStore,
+        layout: LayoutStore,
+        appearance: ColorScheme
+    ) -> Bool {
+        let view = ShareAllCardsView(cards: cards(dataStore: dataStore, layout: layout), appearance: appearance)
+        return renderAndCopy(view, label: "all providers", layout: layout)
+    }
+
+    /// The dashboard's provider cards, in its order.
+    static func cards(dataStore: WidgetDataStore, layout: LayoutStore) -> [ShareProviderCard] {
+        layout.displayGroups.map { card(for: $0, dataStore: dataStore, layout: layout) }
+    }
+
+    /// One provider's card with the rows the dashboard shows right now: On Demand rows only while it's open.
+    private static func card(
+        for group: ProviderGroup, dataStore: WidgetDataStore, layout: LayoutStore
+    ) -> ShareProviderCard {
         let group = group.hidingZeroRows(layout: layout, dataStore: dataStore)
         let isExpanded = layout.isProviderExpanded(group.provider.id)
         let alwaysRows = group.alwaysShownWidgets.compactMap { widget -> WidgetData? in
@@ -81,13 +121,11 @@ enum ShareCardRenderer {
             return dataStore.data(for: descriptor)
         }
         let rows = isExpanded ? alwaysRows + expandedRows : alwaysRows
-        let view = ShareCardView(
+        return ShareProviderCard(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
-            rows: rows,
-            appearance: appearance
+            rows: rows
         )
-        return renderAndCopy(view, label: group.provider.id, layout: layout)
     }
 
     /// The Total Spend counterpart to `share(group:…)`: renders the aggregate ring card for the
@@ -112,7 +150,7 @@ enum ShareCardRenderer {
         return renderAndCopy(view, label: metric.title.lowercased(), layout: layout)
     }
 
-    /// Shared render→copy pipeline for both share actions. Pins the render to regular density (the rows
+    /// Shared render→copy pipeline for every share action. Pins the render to regular density (the rows
     /// read density via `@AppStorage`, so the saved value is swapped to `.regular` for the render and
     /// restored on exit) so the export ignores the user's popover density slider; rasterizes `view`;
     /// copies the PNG; and on a successful copy surfaces the transient "Copied to clipboard" pill (a

@@ -63,6 +63,60 @@ final class ShareCardRendererTests: XCTestCase {
         XCTAssertEqual(ShareCardView.condensedTextRowIndices(rows, boundary: 2), [3])
     }
 
+    // MARK: - All providers
+
+    /// Fork: "All" takes every card on the dashboard in its order, with On Demand rows only on open cards.
+    func testAllCardsFollowTheDashboardOrderAndOpenState() async throws {
+        let suite = "ShareAll-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let runtimes: [ProviderRuntime] = [CodexProvider(), GrokProvider()]
+        let registry = WidgetRegistry(
+            providers: runtimes.map(\.provider), descriptors: runtimes.flatMap(\.widgetDescriptors)
+        )
+        let data = WidgetDataStore(
+            registry: registry, providers: [],
+            cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots", ttl: 600, now: { Date() }),
+            defaults: defaults
+        )
+        let layout = LayoutStore(
+            registry: registry, defaults: defaults, storageKey: "layout",
+            defaultMetricIDs: ["codex.session", "codex.today", "grok.weekly", "grok.today"],
+            defaultExpandedMetricIDs: ["codex.today", "grok.today"]
+        )
+        _ = layout.setProviderExpanded(false, for: "codex")
+        _ = layout.setProviderExpanded(true, for: "grok")
+
+        let cards = ShareCardRenderer.cards(dataStore: data, layout: layout)
+        XCTAssertEqual(cards.map(\.provider.id), layout.displayGroups.map(\.provider.id))
+        XCTAssertEqual(cards.map(\.provider.id), ["codex", "grok"])
+        XCTAssertEqual(cards.map { $0.rows.map(\.title) }, [["Session"], ["Weekly", "Today"]])
+    }
+
+    /// Every provider open makes a very tall image; it must come out whole and at full width.
+    func testAllCardsRenderAsOneTallImage() throws {
+        func card(_ index: Int) -> ShareProviderCard {
+            let provider = Provider(id: "p\(index)", displayName: "Provider \(index)", icon: .providerMark("claude"))
+            let rows = MockData.descriptors(for: "claude").map(\.sample)
+            return ShareProviderCard(provider: provider, plan: "Max", rows: rows + rows)
+        }
+        func height(_ count: Int) throws -> CGFloat {
+            let view = ShareAllCardsView(cards: (0..<count).map(card), appearance: .dark)
+            let image = try XCTUnwrap(ShareCardRenderer.image(for: view))
+            let png = try XCTUnwrap(ShareCardRenderer.pngData(from: image), "\(count) cards must encode")
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+            XCTAssertEqual(rep.pixelsWide % Int(ShareCardView.width), 0)
+            XCTAssertLessThanOrEqual(CGFloat(rep.pixelsHigh), ShareCardRenderer.maxPixelHeight)
+            return CGFloat(rep.pixelsHigh) / (CGFloat(rep.pixelsWide) / ShareCardView.width)
+        }
+        // Each card past the first adds its own height plus the 10 pt gap.
+        let one = try height(1), two = try height(2), sixteen = try height(16)
+        XCTAssertEqual(sixteen, one + 15 * (two - one), accuracy: 2)
+
+        XCTAssertEqual(ShareCardRenderer.scale(forHeight: 4_096), 4)
+        XCTAssertEqual(ShareCardRenderer.scale(forHeight: 4_097), 3)
+    }
+
     // MARK: - Clipboard write result
 
     /// `copyToPasteboard` reports `false` when the image can't be PNG-encoded, so `share` can gate the
