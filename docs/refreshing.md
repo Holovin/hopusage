@@ -7,7 +7,7 @@
 - The Dashboard and Settings footer shows `Updated Nm ago` (fork; hover it for `Next update in Nm`, the countdown to the next scheduled pass). **Clicking it (or pressing ⌘R while that footer is present)** refreshes immediately, skipping the cache; it doesn't move the scheduled pass, so the countdown in the tooltip keeps pointing at it.
 - Saving or removing an API key, or changing a Codex card's API Usage period start, fetches right away. A fetch already running for the old key or period is discarded, and several quick changes share one follow-up fetch for the latest value.
 - The one-shot `hopusage` command reuses this same persisted cache for five minutes, refreshes missing or stale entries without starting the app, and exits. `hopusage --force` runs the same forced provider refresh as ⌘R regardless of cache age.
-- While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside the countdown), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
+- While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside **Updating…**), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
 - With [iCloud Sync](icloud-sync.md) on, a refresh batch writes one machine-history file after the whole
   batch finishes. Manual provider refreshes write after that provider finishes, and adjacent changes are
   debounced into one write.
@@ -31,7 +31,7 @@ other's fresher data, and the dashboard shows the newer result the cache kept.
 
 A cached value only counts as *fresh* (skip-a-refresh fresh) when it was fetched **during the current running session**. So a value cached in an earlier session always re-fetches on the first pass after launch — you still see it instantly, but the app never waits out the old interval before getting live numbers. This matters after an update: a new app version refreshes right away instead of showing the previous version's data until its interval lapses. Within a session, a freshly fetched value then counts as fresh for one refresh interval before the next pass re-fetches it.
 
-Claude, Codex, and pi spend history has a separate local-log parse cache under
+Claude, Codex, Grok, Gh Copilot, and pi spend history has a separate local-log parse cache under
 `~/Library/Application Support/HopUsage/log-scan-cache/`. It stores parsed usage events before HopUsage
 applies model-rate estimates, so pricing updates take effect without re-reading unchanged JSONL. On
 relaunch, an entry is reused only when its path, size, modification time, and parser version still match.

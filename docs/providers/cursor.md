@@ -11,10 +11,10 @@ Tracks your Grok Build plan usage using the login from the Grok Build app.
 | Total Usage | Plan usage for the billing cycle (percent or dollars; included request count vs. cap on request-based Enterprise accounts) |
 | Build Models | Usage percent for Grok Build's own models, including Cursor Grok and Composer |
 | Other Models | Usage percent for other models |
-| Grok Bot | Grok Bot weekly usage percent and reset countdown; enabled by default |
-| Extra Usage | On-demand spend; user-scoped when available, otherwise the team aggregate; shown as a meter when Grok Build returns a limit. Titled Team Spend when the limit is the team's shared pool. Spend is read from the same budget as the limit: a personal cap shows your own spend, the team pool shows the team's |
+| Grok Bot | Grok Bot weekly usage percent and reset time; enabled by default |
+| Extra Usage | On-demand spend; user-scoped when available, otherwise the team aggregate; shown as a meter when Grok Build returns a limit. Titled Team Spend when the row shows the team's shared pool. Spend is read from the same budget as the limit: a personal cap shows your own spend, the team pool shows the team's |
 | Requests | Optional copy of the included request count vs. cap for custom layouts |
-| Credits | Credit balance left from grants and prepaid account balance |
+| Credits | Credit balance left from grants and prepaid account balance; off by default |
 
 Teams seats with two usable model-pool percentages use those percentages instead of the legacy
 included-dollar cap. Total Usage uses Grok Build's structured total percentage when supplied; it is
@@ -22,7 +22,7 @@ unavailable when Grok Build supplies only the two pools. Older team accounts wit
 keep their dollar meter, including accounts that return zero placeholders beside positive spend.
 Without a dollar limit or usable model pools, Team/Enterprise accounts use the reported total percentage.
 
-When Grok Build reports your plan name, HopUsage shows it beside the provider name.
+When Grok Build reports your plan name, HopUsage shows it in the card's header.
 Enterprise/team seats sometimes still return `GetPlanInfo.planName = Pro`; HopUsage prefers the
 billing membership from Grok Build's local state (`stripeMembershipType`) or `usage-summary` when that
 membership is `enterprise` / `team` and GetPlanInfo is missing or still says Pro.
@@ -41,7 +41,7 @@ Just be signed into the Grok Build app. HopUsage reads Grok Build's local state 
 
 ## Spend history
 
-Today, Yesterday, Last 30 Days, and Usage Trend come from Grok Build's usage history—the same data shown on Grok Build's Usage page. HopUsage keeps each day on your Mac, separately for each Grok Build account, and re-checks today and yesterday on every refresh. It fills in missing older days in the background within 20 seconds per refresh. A failed or short download never erases stored days. A day whose download had unreadable rows is kept as incomplete: it fills a day that has nothing yet, never replaces a complete one, and is fetched again later. While any such day is shown, the card notes that spend totals may be low. After an update from an older version, every stored day is downloaded once more, because older versions could store an incomplete day as complete. The chart appears once all 30 days are stored; heavy accounts may take a couple of refreshes the first time.
+Today, Yesterday, Last 30 Days, and Usage Trend come from Grok Build's usage history—the same data shown on Grok Build's Usage page. HopUsage keeps each day on your Mac, separately for each Grok Build account, and re-checks today and yesterday on every refresh. Each refresh spends up to 20 seconds filling in missing older days. A failed or short download never erases stored days. A day whose download had unreadable rows is kept as incomplete: it fills a day that has nothing yet, never replaces a complete one, and is fetched again later. While any such day is shown, the card notes that spend totals may be low. After an update from an older version, every stored day is downloaded once more, because older versions could store an incomplete day as complete. On a first run, the spend rows and the chart appear once all 30 days are stored; heavy accounts may take a couple of refreshes the first time.
 
 ## Troubleshooting
 

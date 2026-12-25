@@ -8,21 +8,22 @@ OpenCode's logs already on your Mac.
 
 | Metric | Meaning |
 |---|---|
-| Session | Go usage in the rolling 5-hour window, as a percent, with the reset countdown |
+| Session | Go usage in the rolling 5-hour window, as a percent, with the reset time |
 | Weekly | Go usage this week, as a percent (resets Monday UTC) |
 | Monthly | Go usage this billing cycle, as a percent |
 | API Balance | Fork: the workspace's Zen pay-as-you-go spend over the last 30 days (Go plan usage isn't included) and what's left on the Zen balance, e.g. "$0.04 · $5.00 left", with a per-model breakdown on hover. Needs an OpenCode API key (see below); off by default |
 | Today / Yesterday / Last 30 Days | Local cost and tokens across all your OpenCode-hosted usage (Go + Zen) |
 | Usage Trend | A day-by-day sparkline of tokens over the last month |
 
-Fork: by default every row shows without the caret, in the same order as Claude and Codex: the Go
+Fork: by default every row shows without the caret, in this order: the Go
 meters, Today, Yesterday, Usage Trend, Last 30 Days, then API Balance.
 
-When you have the Go subscription, HopUsage shows "Go" beside the provider name.
+When you have the Go subscription, HopUsage shows "Go" in the card's header.
 
 The Session / Weekly / Monthly meters are **account-wide** — the same percents the OpenCode dashboard
 shows, including usage from other machines. If you only use the Zen pay-as-you-go gateway (no Go
-subscription), the cap meters are hidden and you'll just see the spend tiles.
+subscription), those three rows read "No data" (turn them off in **Customize**) and the spend tiles still
+work.
 
 ## Where credentials come from
 
@@ -46,13 +47,13 @@ API-key traffic is not attributed to Codex.
 
 Go meters are percents from `GET https://opencode.ai/zen/go/v1/usage` — OpenCode's own accounting, not
 an estimate. Each spend tile shows cost and tokens together (`$4.08 · 1.2M tokens`), the same as Claude /
-Codex / Cursor. Those dollars come straight from the per-message cost OpenCode records for its hosted
+Codex / Grok Build. Those dollars come straight from the per-message cost OpenCode records for its hosted
 gateways on this Mac, so they can be lower than account-wide Go usage. A period with no recorded local
 usage reads "No data" rather than a misleading `$0.00`. No log data leaves your Mac.
 
 While the rolling 5-hour session window has no usage in it, the Session row shows **Not started** on
 the trailing label; hover explains that the session begins after your first message. Once the window is
-running the row shows the countdown to its reset — including when OpenCode's whole-percent numbers
+running the row shows its reset time — including when OpenCode's whole-percent numbers
 still read 0% because less than 1% has been used.
 
 ## API Balance
@@ -67,7 +68,7 @@ it's always visible.
 - **Key:** the default "Models only" key can't read billing or usage. Create a key at opencode.ai with
   **Read only**, **Full access**, or custom **Billing: Read** and **Usage: Read**, and add it in
   **Customize → OpenCode → OpenCode API Key**. It's saved at
-  `~/.config/hopusage/opencode-console/opencode.json`. Without a key the row isn't shown. The spend
+  `~/.config/hopusage/opencode-console/opencode.json`. Without a key the row reads "No data". The spend
   needs an owner or admin key; a member's key shows only the balance left.
 - **Balance left:** read on every refresh from `GET https://opencode.ai/console/api/billing/status`,
   with the workspace from `GET https://opencode.ai/console/api/v2/me`. This endpoint is the Console's
@@ -86,15 +87,16 @@ it's always visible.
 
 ## Troubleshooting
 
-- **No Session / Weekly / Monthly meters** — those are Go-plan windows. You'll see them when you're
+- **Session / Weekly / Monthly show "No data"** — those are Go-plan windows. They fill in when you're
   logged into OpenCode Go and the key has an active subscription.
-  Zen-only users see the spend tiles instead.
+  Zen-only users have just the spend tiles.
 - **"OpenCode Go key was rejected"** — the local key was not accepted. Log into OpenCode Go again. If
-  you have local usage, the spend tiles still show; only the Go meters are hidden. The same applies
+  you have local usage, the spend tiles still show; only the Go meters read "No data". The same applies
   when the usage API can't be reached.
 - **"No OpenCode Go subscription on this key"** — the key is valid but this account isn't on Go. The
   spend tiles still work if you use Zen locally.
-- **"Couldn't read OpenCode's auth.json"** — the file exists but is unreadable or not valid JSON. Check
+- **"Couldn't read OpenCode's auth.json"** — the file, or the login table in
+  OpenCode's local database, exists but can't be read. Check
   its permissions, or log into OpenCode Go again to rewrite it.
 - **Spend tiles show "No data"** — HopUsage needs OpenCode's local database at
   `~/.local/share/opencode/opencode*.db`. Run an OpenCode session, then refresh.

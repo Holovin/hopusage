@@ -44,7 +44,7 @@ and the slow provider is allowed to finish.
 Every line is prefixed with a bracketed tag so the log is easy to grep:
 
 `[refresh]` `[cache]` `[http]` `[auth]` `[keychain]` `[menubar]` `[updates]` `[config]`
-`[subprocess]` `[localapi]`, plus per-provider tags like `[plugin:claude]` and `[auth:claude]`.
+`[subprocess]` `[localapi]` `[statusitem]` `[lifecycle]` `[notifications]`, plus per-provider tags like `[plugin:claude]` and `[auth:claude]`.
 
 For example, to follow just the refresh cycle:
 

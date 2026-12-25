@@ -21,7 +21,7 @@ and adds on top:
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
   organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
   days of Zen spend, without Go plan usage, and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
-  default; add a key in Customize.
+  default on Claude and OpenCode, On Demand on Codex; add a key in Customize.
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
   The Notifications header has a Send Test Alert button.
@@ -38,7 +38,8 @@ and adds on top:
   items sit in every right-click menu. Shared screenshots match the dashboard card, without a tagline,
   and **Share Screenshot ▸ All** puts every provider card in one image, open or collapsed as on the dashboard.
 - **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter
-  style, absolute reset times, pacing always visible, nothing pinned to the menu bar.
+  style, absolute reset times, pacing always visible, nothing pinned to the menu bar, and the provider order
+  Claude, Codex, Antigravity, OpenCode, Gh Copilot, Grok Build, then the rest alphabetically.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without
   an Apple developer certificate and isn't notarized); model prices are fetched from this repository
   instead of the original project's site, and also cover Claude Opus 5.6 and Sonnet 5.6 and
@@ -92,7 +93,7 @@ A release is cut by changing [FORK_VERSION](FORK_VERSION) on `fork/v0.7-base`, f
 `0.7.16-fork.0.8.0` (the fork's own patch number, then the last original release that was backported;
 the patch number goes up for a release with only the fork's own changes), together with that
 version's section in [CHANGELOG.md](CHANGELOG.md). The push runs
-[fork-release.yml](.github/workflows/fork-release.yml): it builds a universal, ad-hoc signed DMG with
+[fork-release.yml](.github/workflows/fork-release.yml): it runs the tests, builds a universal, ad-hoc signed DMG with
 `script/fork_release.sh`, tags the commit, and publishes a GitHub Release. No secrets, no Developer ID,
 no notarization.
 

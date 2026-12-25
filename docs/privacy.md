@@ -58,9 +58,9 @@ Desktop's rotating refresh token and never modifies Desktop's config, cookies, o
 
 ## Other network requests
 
-Besides the provider API calls the vendor's own tools would make, HopUsage fetches public [model price lists](pricing.md) about once an hour (from `raw.githubusercontent.com`, `models.dev`, and this project's GitHub Pages). These are plain downloads of public data — they carry no usage, log, or account information, and they run regardless of the analytics toggle. The spend tiles are computed from local CLI logs entirely on your Mac; no log data ever leaves it.
+Besides the provider API calls the vendor's own tools would make, HopUsage fetches public [model price lists](pricing.md) about once an hour (from `raw.githubusercontent.com`, including this repository's own list, and `models.dev`). These are plain downloads of public data — they carry no usage, log, or account information, and they run regardless of the analytics toggle. The spend tiles are computed from local CLI logs entirely on your Mac; no log data ever leaves it.
 
-To avoid re-reading unchanged Claude, Codex, and pi logs after every relaunch, HopUsage keeps their
+To avoid re-reading unchanged Claude, Codex, Grok, Gh Copilot, and pi logs after every relaunch, HopUsage keeps their
 parsed usage events in `~/Library/Application Support/HopUsage/log-scan-cache/`. These records contain
 the usage metadata needed for local totals, including any per-event cost already recorded by a provider,
 but not raw JSONL lines or conversation text. They are private to your macOS account and are never sent

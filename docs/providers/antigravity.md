@@ -15,17 +15,17 @@ Antigravity reports two shared quota pools, each with a rolling 5-hour and a wee
 | Usage Trend | Daily token usage from local Antigravity conversations |
 | Today / Yesterday / Last 30 Days | Local token usage and estimated API-equivalent spend |
 
-When Antigravity reports your subscription tier (such as `Pro` or `Ultra`), HopUsage shows it beside the provider name.
+When Antigravity reports your subscription tier (such as `Pro` or `Ultra`), HopUsage shows it in the card's header.
 
 The shared Gemini pool is named Session and Weekly to match the other providers' rows. Every Gemini model, including Gemini 4 Argon, Neon, Hydrogen, and Carbon, draws from it; Antigravity no longer reports a separate Argon quota. The shared non-Gemini pool — Antigravity's own "Claude and GPT models" group — is named Other and Other Weekly. The quota API reports fractions, while token usage and estimated spend come separately from local conversation databases.
 
-While a pool's rolling 5-hour window has no usage yet, that meter reads **Not started** on the trailing label instead of a reset countdown; hover explains that the session begins after your first message. The weekly meters always show a normal reset countdown.
+While a pool's rolling 5-hour window has no usage yet, that meter reads **Not started** on the trailing label instead of a reset time; hover explains that the session begins after your first message. The weekly meters always show a normal reset time.
 
 ## Where credentials come from
 
 HopUsage never asks for a token — it reads what Antigravity already has:
 
-- **Antigravity running** — HopUsage talks to the app's local language server (the richest source, and where the plan name comes from).
+- **Antigravity running** — HopUsage talks to the app's local language server (the richest source).
 - **App closed** — it falls back to the OAuth token Antigravity / `agy` store in your macOS Keychain and queries Google's Cloud Code API. An expired token is refreshed automatically (HopUsage never writes back to Antigravity's own keychain item). Its short-lived cache is reused only while the same Keychain login is present and readable.
 
 If neither is available you'll see *Start Antigravity or run `agy` and try again.*
@@ -42,7 +42,7 @@ Subagents that Antigravity launches with a model tier (`flash_lite`, `flash`, `p
 
 Gemini 4 Argon, Neon, Hydrogen, and Carbon use the bundled [Gemini 4 API rates](../pricing.md); their trial, preview, effort, and subagent variants share one breakdown row per model, such as `gemini-4-neon`. Pricing updates also restore token counts and estimated spend for previously scanned local conversations on refresh.
 
-Each generation is placed on the day of the first conversation step it lists, the way [ccusage](https://ccusage.com/guide/) reads it. A conversation has several steps per generation (tool calls and their results), so a generation's own number doesn't point to its step; following its list keeps long conversations' recent usage on the right day. Older records without that list fall back to the step with the generation's number.
+Each generation is dated by its own timestamp. One without a timestamp is placed on the day of the first conversation step it lists, the way [ccusage](https://ccusage.com/guide/) reads it. A conversation has several steps per generation (tool calls and their results), so a generation's own number doesn't point to its step; following its list keeps long conversations' recent usage on the right day. Older records without that list fall back to the step with the generation's number.
 
 The transcript logs don't include token accounting, so they aren't used. Missing or unpriced models aren't assigned an invented price, and generation records over 32 MB are skipped with a warning to keep memory usage bounded.
 

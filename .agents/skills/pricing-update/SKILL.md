@@ -1,13 +1,13 @@
 ---
 name: pricing-update
-description: Sync OpenUsage's pricing supplement with Cursor's published model pricing. Pulls https://cursor.com/docs/models-and-pricing.md, diffs it against pricing_supplement.json, updates entries/aliases/multipliers, validates, and opens a PR. Use when Cursor adds or re-prices models, a spend tile shows a warning triangle for an unpriced model, or a periodic pricing check is due.
+description: Sync HopUsage's pricing supplement with Cursor's published model pricing. Pulls https://cursor.com/docs/models-and-pricing.md, diffs it against pricing_supplement.json, updates entries/aliases/multipliers, validates, and commits to fork/v0.7-base. Use only when the owner asks to check or update prices, for example when Cursor adds or re-prices models or a spend tile shows a warning triangle for an unpriced model.
 ---
 
 # Pricing Update
 
-`Sources/OpenUsage/Resources/pricing_supplement.json` prices the models no public catalog carries (Cursor-native models like `auto`, `composer-*`, `github_bugbot`), supplies fast-variant multipliers, and maps provider log/CSV slugs to canonical pricing keys. On merge to `main`, `.github/workflows/pricing-supplement.yml` validates it and publishes it to GitHub Pages; installed apps pick it up within about an hour — no release needed. Full background: `docs/pricing.md`.
+`Sources/OpenUsage/Resources/pricing_supplement.json` prices the models no public catalog carries (Cursor-native models like `auto`, `composer-*`, `github_bugbot`), supplies fast-variant multipliers, and maps provider log/CSV slugs to canonical pricing keys. Installed apps fetch it straight from the `fork/v0.7-base` branch on `raw.githubusercontent.com`, so a push there reaches them within about an hour — no release needed, and no workflow validates it first. Full background: `docs/pricing.md`.
 
-Only the supplement needs manual care. Normal API models (new Claude/GPT/Gemini/Grok releases) are priced automatically by the daily LiteLLM and models.dev fetches — do not add them to the supplement unless they need an alias rule or the catalogs are wrong.
+Only the supplement needs manual care. Normal API models (new Claude/GPT/Gemini/Grok releases) are priced automatically by the hourly LiteLLM and models.dev fetches — do not add them to the supplement unless they need an alias rule or the catalogs are wrong.
 
 ## Steps
 
@@ -34,13 +34,13 @@ Where a model exists in LiteLLM or models.dev, prefer an alias to that canonical
 
 ### 3. Edit the supplement
 
-- Update `updated_at` to today (YYYY-MM-DD).
+- Update `updated_at` to the current UTC timestamp (`2026-12-21T19:45:00Z`). The app uses whichever copy is newer, and several changes can land on one day.
 - Keep the file's style: 2-space indent, rates as plain numbers, `$comment` explanations for non-obvious entries.
 - Rates are USD per million tokens; cache read defaults matter — copy the exact numbers from the Cursor page, don't infer.
 
 ### 4. Validate
 
-Run the same checks CI runs, plus the pricing tests:
+Nothing checks the file after the push, so run these checks and the pricing tests first:
 
 ```sh
 python3 - << 'PY'
@@ -67,20 +67,19 @@ swift test --filter "ModelPricing|PricingBundledResource"
 
 If a new alias rule maps a slug that appears in real usage, add a resolution test case in `Tests/OpenUsageTests/ModelPricingTests.swift`.
 
-### 5. Open a PR
+### 5. Commit
 
-Branch from `main`, commit (`fix(pricing): ...` or `feat(pricing): ...`), and open a PR following the repo's PR description structure (TL;DR / What was happening / What this changes). Cite the Cursor doc as the source and list each price or alias change explicitly so the owner can verify numbers at a glance. Never push pricing changes directly to `main`.
+List each price or alias change with its source for the owner, so they can verify the numbers at a glance. Commit on `fork/v0.7-base` as its own commit, `chore(fork): ...`, and push only on the owner's command. Never commit to `main`: it only mirrors the original project.
 
-### 6. Verify publication after merge
+### 6. Verify after the push
 
-Once merged, the `Publish pricing supplement` workflow runs. Confirm it landed:
+Confirm the new file is served:
 
 ```sh
-gh run list --workflow=pricing-supplement.yml --limit 1
-curl -s https://robinebers.github.io/openusage/pricing_supplement.json | python3 -c "import json,sys; print(json.load(sys.stdin)['updated_at'])"
+curl -s https://raw.githubusercontent.com/Holovin/hopusage/fork/v0.7-base/Sources/OpenUsage/Resources/pricing_supplement.json | python3 -c "import json,sys; print(json.load(sys.stdin)['updated_at'])"
 ```
 
-The `updated_at` served must match the merged file. Publishing is two hops: the supplement workflow pushes the file to the `gh-pages` branch, then `.github/workflows/deploy-pages.yml` on `main` deploys that branch to the live site (Pages source is "GitHub Actions"). If the URL is stale after ~10 minutes, check `gh run list --workflow=deploy-pages.yml` and re-run **`gh workflow run deploy-pages.yml --ref main`** (not `--ref gh-pages`).
+The `updated_at` served must match the committed file. GitHub caches raw files for a few minutes, so a stale answer right after the push is normal.
 
 ## Optional: refresh bundled snapshots
 
@@ -92,4 +91,4 @@ The bundled LiteLLM/models.dev snapshots (`pricing_*_snapshot.json`) are a separ
 - Prefer aliasing to LiteLLM/models.dev keys over duplicating prices in the supplement.
 - Never delete pricing entries that historical usage may reference.
 - `-fast` alias rules come before their base-model rules.
-- Always bump `updated_at`; always go through a PR.
+- Always bump `updated_at`.

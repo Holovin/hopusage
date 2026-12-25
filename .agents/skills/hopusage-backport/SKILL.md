@@ -91,8 +91,3 @@ What is and isn't renamed: see `AGENTS.md`.
   force-push, moving or rolling back `fork/v0.7-base`, deleting branches or tags.
 - Without a command, don't change `FORK_VERSION` and don't push anything.
 - Don't touch `pricing_supplement.json` during a backport.
-
-## Known noise
-- `CodexFallbackPricingTests.testKnownPricesAndExplicitPricingModelsWin` fails in about half of runs, as it has
-  since 0.7.16: model order is nondeterministic. It doesn't mean the backport broke anything; rerun, and don't
-  fix it unless asked.

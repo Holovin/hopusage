@@ -1,16 +1,17 @@
 # Grok
 
-Tracks Grok Build credit usage using the login from the Grok CLI.
+Tracks Grok credit usage using the login from the Grok CLI.
 
 ## What it tracks
 
 | Metric | Meaning |
 |---|---|
-| Weekly | The shared weekly pool's usage percent (the limit Grok's unified billing enforces), with the weekly reset countdown |
+| Weekly | The shared weekly pool's usage percent (the limit Grok's unified billing enforces), with the weekly reset time |
 | Extra Usage | Pay-as-you-go cap as a status in dollars (e.g. `$25.00 cap`) or `Disabled` |
+| Usage Trend | Daily token usage from completed Grok CLI sessions |
 | Today / Yesterday / Last 30 Days | Local cost and tokens from completed Grok CLI sessions |
 
-When Grok reports your subscription tier, HopUsage shows it beside the provider name.
+When Grok reports your subscription tier, HopUsage shows it in the card's header.
 
 The weekly shared pool is the limit Grok enforces for unified-billing accounts (the old monthly credits meter is legacy and no longer shown). Accounts that haven't been migrated to unified billing have no weekly pool, so the Weekly tile reads "No data" there.
 
@@ -24,7 +25,7 @@ Today / Yesterday / Last 30 Days are computed **locally** from completed Grok CL
 
 ## Troubleshooting
 
-- **"Session expired" / auth errors** — run `grok login` again, then refresh.
+- **"Grok auth expired", "Grok auth invalid", or "Grok not logged in"** — run `grok login` again, then refresh.
 - **Weekly shows "No data"** — your account still reports a monthly (non-weekly) period, meaning it hasn't been migrated to Grok's unified weekly billing yet.
 - **Weekly and Extra Usage stay blank on a team/business login** — Grok's credits endpoint only resolves a personal team (`HTTP 412` / "No personal team"). That's an account shape, not a failed login. HopUsage keeps the Grok card up, shows the plan name when settings returns it, and still fills Today / Yesterday / Last 30 Days from local session logs. A header note explains the blank quota rows.
 - **Spend tiles show "No data"** — they need completed Grok CLI turns under `~/.grok/sessions/`; a turn that is still running has not been recorded yet. Finish a Grok CLI session, then refresh.

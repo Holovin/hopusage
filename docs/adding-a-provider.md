@@ -12,7 +12,8 @@ A provider is a small Swift module under `Sources/OpenUsage/Providers/<Name>/` t
 - a **usage client** that calls the provider's API,
 - a **mapper** that turns the response into the app's metric vocabulary.
 
-HopUsage never asks the user to paste a token — if the provider's own CLI or app has already logged in,
+HopUsage never asks the user to paste a login token (providers with no local login take an API key; see
+[User-supplied API keys](#user-supplied-api-keys)) — if the provider's own CLI or app has already logged in,
 HopUsage reads those existing credentials.
 
 Besides `refresh()`, every provider implements `hasLocalCredentials()` — a cheap, local-only check
@@ -60,8 +61,11 @@ factory only when there is no typed error, and never return stale or empty data 
    credential-reading path. Reuse the shared helpers in `Support/` (`ProviderParse` for
    JSON/number/percent parsing, `OpenUsageISO8601` for timestamps) instead of copying them.
 3. **Declare its widgets.** Expose the provider's metrics as `WidgetDescriptor`s using the factories in
-   `WidgetDescriptor+Factories.swift` (`percent`, `boundedDollars`, `spend`, `tokenSpend`, `combined`, `values`, `badge`, and so on).
-4. **Register it.** Add the provider to the list in `AppContainer`.
+   `WidgetDescriptor+Factories.swift` (`percent`, `boundedDollars`, `boundedCount`, `values`, `combined`, `spendTiles`, `dollarBalance`,
+   `badge`, `usageTrend`). Add the metrics that should start on to `DefaultLayout.metricIDs`, and the ones
+   that start On Demand to `expandedMetricIDs`; a metric missing from `metricIDs` starts off.
+4. **Register it.** Add the provider to the list in `ProviderCatalog`, which sets the default order for the app
+   and the CLI alike.
 5. **Test it.** Add focused tests under `Tests/OpenUsageTests/`, including a mapper test that feeds a
    sample API response and checks the resulting metric lines.
 6. **Document it.** Add a page under `docs/providers/` covering what it tracks, where its credentials come
@@ -72,22 +76,22 @@ factory only when there is no typed error, and never return stale or empty data 
 
 - Validate only at the boundary (the API response); trust the app's internal types.
 - Match the metric labels and units the provider's own dashboard uses, so numbers are recognizable.
-- Declare the provider's **quick links** on its `Provider` value (`links:`). (Fork: the buttons are switched off with `ProviderLink.showsOnCards`, so they aren't shown; keep declaring them so backports conflict less.) Each link is a `ProviderLink(label:url:)` rendered as a button in the card's expanded area that opens the URL in the default browser. Ship the provider's own Status / Console / Dashboard pages where they exist; leave `links` off (it defaults to empty) for providers without any. Cap at **two** links per provider (standard labels: Status, Dashboard, API Keys, or Usage). Only `http(s)` URLs with a non-empty label render.
+- Declare the provider's **quick links** on its `Provider` value (`links:`). (Fork: the buttons are switched off with `ProviderLink.showsOnCards`, so they aren't shown; keep declaring them so backports conflict less.) Each link is a `ProviderLink(label:url:)` rendered as a button in the card's expanded area that opens the URL in the default browser. Ship the provider's own Status / Console / Dashboard pages where they exist; leave `links` off (it defaults to empty) for providers without any. Cap at **two** links per provider (usual labels: Status, Dashboard, API Keys, or Usage). Only `http(s)` URLs with a non-empty label render.
 
 ## User-supplied API keys
 
 Most providers read credentials already on the machine (a companion CLI/app's session, the keychain).
 A provider with nothing local to read — OpenRouter is the first — conforms to `APIKeyManaging` so the
-in-app **Settings → API Keys** card manages its key with no per-provider UI work:
+**API Key** section of its Customize page manages its key with no per-provider UI work:
 
 - The auth store exposes a four-state `keyStatus()` (`notSet` / `fromEnvironment` / `saved` /
   `overrideActive`), a `currentAPIKey()` for the reveal toggle, and `saveAPIKey(_:)` / `deleteAPIKey()`
   that write to a config file the auth store already reads. Config-file precedence over the env var is
   what makes a saved key an override for free.
-- The provider conforms by delegating those to its auth store, and reports its storage path and env
-  name for the card's copy.
-- `AppContainer` collects every `APIKeyManaging` provider into `apiKeyProviders`, which the card
-  lists. Add the provider to the registry as usual and the card picks it up.
+- The provider conforms by delegating those to its auth store. It can also set the empty field's hint
+  (`apiKeyPlaceholder`) and the section's title (`apiKeySectionTitle`).
+- `AppContainer` collects every `APIKeyManaging` provider into `apiKeyProviders`, and each
+  provider's Customize page shows its own entry. Register the provider as usual and the section appears.
 
 Persist the key to a file the auth store already checks (don't introduce a parallel store), so the
 file remains the source of truth and a user can still edit it by hand.

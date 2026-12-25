@@ -31,7 +31,7 @@ providers.
 Returns the legacy UI-oriented snapshots for all **enabled** providers, in your dashboard order. Existing
 consumers remain supported while this route is deprecated; new consumers should use `/v1/limits`.
 
-Both routes read the same rendered provider snapshots. When iCloud Sync is on, that means they both see
+Both routes read the same rendered provider snapshots. When iCloud Sync is on (it's switched off in this fork), that means they both see
 the same iCloud-combined usage as the dashboard; `/v1/usage` returns the old UI-oriented shape, while
 `/v1/limits` projects the data into stable resource IDs and raw scalar values.
 
@@ -117,13 +117,13 @@ that currency's lowercase code as `unit` (`eur`), with or without a monthly cap.
 | Gh Copilot (`copilot-cli`) | Same as Copilot |
 | Devin | `daily`, `weekly`, `extraUsageBalance` |
 | Grok | `weekly` |
-| Ollama | `session`, `weekly`, `monthly` |
+| Ollama | `session`, `weekly`, `monthly`, `purchasedCredits` |
 | OpenCode | `session`, `weekly`, `monthly` |
 | OpenRouter | `credits`, `balance`, `keyLimit` |
 | Z.ai | `session`, `weekly`, `webSearches` |
 
 Charts, colors, subtitles, formatted badges, layout state, and historical spend periods stay out of this
-contract. Codex's combined Credits UI row becomes two scalar resources: `credits` and `creditValue`.
+contract. Codex's combined Extra Usage row becomes two scalar resources: `credits` and `creditValue`.
 
 ## Legacy usage response shape
 
@@ -153,7 +153,7 @@ contract. Codex's combined Credits UI row becomes two scalar resources: `credits
     {
       "type": "badge",
       "label": "Pay as you go",
-      "text": "2500 cap",
+      "text": "$25.00 cap",
       "color": "#22c55e",
       "subtitle": null
     },
@@ -161,8 +161,8 @@ contract. Codex's combined Credits UI row becomes two scalar resources: `credits
       "type": "barChart",
       "label": "Usage Trend",
       "points": [
-        { "label": "Mar 25", "value": 1200000.0, "valueLabel": "1.2M tokens" },
-        { "label": "Mar 26", "value": 2400000.0, "valueLabel": "2.4M tokens" }
+        { "label": "25 Mar", "value": 1200000.0, "valueLabel": "1.2M tokens" },
+        { "label": "26 Mar", "value": 2400000.0, "valueLabel": "2.4M tokens" }
       ],
       "note": "Estimated from local Claude logs at API rates.",
       "color": null
@@ -172,7 +172,7 @@ contract. Codex's combined Credits UI row becomes two scalar resources: `credits
 }
 ```
 
-Line types are `progress`, `text`, `badge`, and `barChart`. A `barChart` line carries a `points` array — one `{ label, value, valueLabel? }` per day, oldest first — plus an optional `note`; `value` is the day's token count, `valueLabel` its pre-formatted readout, and `label` a localized month/day (e.g. "Mar 25"). `fetchedAt` is when the snapshot was last fetched successfully (ISO 8601).
+Line types are `progress`, `text`, `badge`, and `barChart`. A `barChart` line carries a `points` array — one `{ label, value, valueLabel? }` per day, oldest first — plus an optional `note`; `value` is the day's token count, `valueLabel` its pre-formatted readout, and `label` the day and localized month (e.g. "25 Mar"). `fetchedAt` is when the snapshot was last fetched successfully (ISO 8601).
 
 The in-app model breakdown shown when hovering spend rows is not included in this API yet. Spend rows continue to serialize as the same `text` lines so existing local integrations keep their current shape.
 
@@ -182,7 +182,7 @@ The in-app model breakdown shown when hovering spend rows is not included in thi
 { "error": "provider_not_found" }
 ```
 
-Codes: `provider_not_found`, `not_found`, `method_not_allowed`, `server_busy`.
+Codes: `bad_request`, `provider_not_found`, `not_found`, `method_not_allowed`, `server_busy`.
 
 ## CORS and privacy
 

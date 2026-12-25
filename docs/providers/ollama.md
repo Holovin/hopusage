@@ -7,21 +7,21 @@ settings page.
 
 | Metric | Meaning |
 |---|---|
-| Session | Legacy plans: 5-hour window usage (percentage of your plan's allowance), with a reset countdown |
-| Weekly | Legacy plans: 7-day window usage (percentage of your plan's allowance), with a reset countdown |
-| Monthly | Current plans: dollars of your monthly included credits used, with a countdown to the monthly reset |
+| Session | Legacy plans: 5-hour window usage (percentage of your plan's allowance), with the reset time |
+| Weekly | Legacy plans: 7-day window usage (percentage of your plan's allowance), with the reset time |
+| Monthly | Current plans: dollars of your monthly included credits used, with the monthly reset time |
 | Purchased Credits | Dollars left of the extra credits you bought, which are used after your included credits run out |
 
 Ollama's current plans come with a monthly dollar allowance; plans from before that change keep their
-session and weekly limits instead. Each account reports one or the other, so HopUsage shows whichever
-your plan has and leaves the other rows out. A free plan has neither, so its card shows only Purchased
-Credits.
+session and weekly limits instead. Each account reports one or the other, so HopUsage fills whichever
+your plan has and the other rows read "No data"; turn those off in **Customize**. A free plan has
+neither, so only Purchased Credits carries a value.
 
-Your plan (Free, Pro, Max) is shown beside the provider name. If Ollama can't tell HopUsage which plan
+Your plan (Free, Pro, Max) is shown in the card's header. If Ollama can't tell HopUsage which plan
 you're on, the badge is left off and the card explains why — the meters keep working either way.
 
-Session, Weekly, and Monthly are always visible, and Monthly starts pinned to the menu bar. On a legacy
-plan, star Session or Weekly in **Customize** to put them there. Purchased Credits sits behind the
+Session, Weekly, and Monthly are always visible. Nothing is pinned to the menu bar by default (fork);
+star a metric in **Customize** to put it there. Purchased Credits sits behind the
 provider's caret — you can move any of them in **Customize**. Local models don't count toward these
 limits; only cloud models do.
 
@@ -65,8 +65,9 @@ Ollama CLI uses, so a captured header can't be replayed later. Ollama allows 10 
 
 Ollama reports what *remains*; HopUsage shows what's used (Monthly used = allowance − balance; Session
 used = 100% − remaining). A meter that isn't in the response is omitted from the API and shows "No data"
-if its dashboard row is enabled, rather than being shown as zero usage. A response with no included
-credits or limits HopUsage can read is reported as an invalid response.
+if its dashboard row is enabled, rather than being shown as zero usage. A response without the
+`included` part, or with nothing in it HopUsage can read (not even purchased credits), is reported as an
+invalid response.
 
 ## Troubleshooting
 
@@ -79,5 +80,6 @@ credits or limits HopUsage can read is reported as an invalid response.
 - **"Couldn't read your Ollama plan"** (an amber notice by the name) — the plan badge is missing because
   Ollama either didn't answer that request or answered with something HopUsage couldn't read. Your
   meters are unaffected and still current; the badge comes back on its own once Ollama answers normally.
-- **"Usage response invalid"** — Ollama answered, but without credits or limits HopUsage can read.
+- **"Usage response invalid"** — Ollama answered, but without credits, limits, or a purchased
+  balance HopUsage can read.
   Check your usage at [ollama.com/settings](https://ollama.com/settings).

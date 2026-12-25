@@ -14,8 +14,9 @@ The code is grouped by role:
 - `Providers/` — one folder per provider (Claude, Codex, Cursor, Devin, Grok, OpenCode, …).
 - `Stores/` — the mutable state the UI observes.
 - `Services/` — shared infrastructure (HTTP, the local API, process running).
-- `Support/` — small shared helpers (formatting, parsing, animations).
-- `Views/` — the SwiftUI screens (dashboard, customize, settings, menu-bar strip).
+- `Pricing/` — the shared engine that turns token counts into estimated dollars.
+- `Support/` — small shared helpers (formatting, parsing, animations, drawing the menu-bar strip).
+- `Views/` — the SwiftUI screens (dashboard, customize, settings).
 
 ## Composition root
 
@@ -24,9 +25,9 @@ providers, turns it into a `WidgetRegistry`, creates the stores, starts the peri
 starts the local HTTP API. Everything else receives what it needs from here rather than reaching for
 globals, which keeps the pieces testable in isolation.
 
-The `hopusage` executable imports the same module. A normal invocation reads `ProviderSnapshotCache`
-and exits; `--force` constructs the canonical `ProviderCatalog` and calls `WidgetDataStore`'s forced
-refresh path before reading. Providers annotate the scalar resources they export through the stable
+The `hopusage` executable imports the same module. Every invocation constructs the
+canonical `ProviderCatalog`. A normal one reads `ProviderSnapshotCache` and refreshes only missing or
+stale entries; `--force` calls `WidgetDataStore`'s forced refresh path regardless of cache age. Providers annotate the scalar resources they export through the stable
 limits contract; the CLI and `/v1/limits` share one serializer over those same normalized snapshots.
 It never launches the GUI or duplicates provider, auth, pricing, or mapping logic.
 
@@ -35,7 +36,8 @@ It never launches the GUI or duplicates provider, auth, pricing, or mapping logi
 Each provider is a small module that conforms to `ProviderRuntime`. A refresh flows through three parts:
 
 1. **Auth store** — reads credentials that already exist on the machine (config files, keychain). HopUsage
-   never asks the user to paste tokens.
+   never asks the user to paste a login token. The exceptions are API and admin keys entered in Customize:
+   OpenRouter, Z.ai, and the optional API spend rows on Claude, Codex, and OpenCode.
 2. **Usage client** — makes the HTTP calls to the provider's API.
 3. **Mapper** — turns the provider's response into the app's own vocabulary: a `ProviderSnapshot`
    containing typed widget values (`.progress`, `.values`, `.badge`, `.chart`) plus `.text` notices that
@@ -45,7 +47,7 @@ Because every provider produces the same normalized `MetricLine` shapes, the UI 
 way and doesn't need to know provider-specific details. To add one, see
 [Adding a provider](adding-a-provider.md).
 
-Claude, Codex, Grok, and pi share `IncrementalJSONLScanner` for local JSONL history. Its per-file parsed events
+Claude, Codex, Grok, Gh Copilot, and pi share `IncrementalJSONLScanner` for local JSONL history. Its per-file parsed events
 are cached by path, size, and modification time in a versioned Application Support store, partitioned by
 provider/home identity. Provider instances reading the same home share one scanner actor, which avoids
 duplicate parsing across cards; the disk store provides the reuse across process launches. Scans drop
@@ -101,11 +103,11 @@ reuses its native controls.
 
 HopUsage runs on macOS 15 (Sequoia) and later. It is built against the latest SDK and back-deploys:
 on macOS 26 (Tahoe) it uses the system's Liquid Glass controls, and on macOS 15 it falls back to the
-standard controls with the same behavior (the footer still pins, the buttons keep their states). Every
-one of those version checks lives in a single file — `Support/LiquidGlassFallbacks.swift` — so the views
-stay free of `#available` checks.
+standard controls with the same behavior (the footer still pins, the buttons keep their states). Most
+of those version checks live in a single file, `Support/LiquidGlassFallbacks.swift`; the exceptions are
+the welcome screen (`OnboardingGlassStyle`, `FirstLaunchWelcomeView`) and `TooMuchTransparencyEffect`.
 
-The release build (`script/release.sh`) ships a universal binary (arm64 + x86_64), so a single DMG runs
+The release build (fork: `script/fork_release.sh`, ad-hoc signed and not notarized) ships a universal binary (arm64 + x86_64), so a single DMG runs
 natively on both Apple Silicon and Intel Macs. The dev build (`script/build_and_run.sh`) stays host-arch
 only — a universal dev build just doubles compile time on the maintainer's own machine for no benefit.
 

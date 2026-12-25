@@ -15,8 +15,8 @@ The project script owns the build/run loop. From the repo root:
 
 The script builds a signed app bundle under `dist/` and launches it in place — nothing is installed to
 `/Applications`. The dev build uses its own bundle id (`com.holovin-local.hopusage.dev`), so it keeps its
-own settings and keychain and never disturbs a released HopUsage. It ships no update feed, so it never
-checks for updates — test updates with a real signed, notarized release build.
+own settings and keychain and never disturbs a released HopUsage. It never checks for
+updates: the updater is switched off in every build of this fork.
 
 ## Stream logs
 

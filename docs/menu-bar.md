@@ -18,8 +18,8 @@ Star a metric from any row's right-click menu, or from the always-visible star b
 
 Settings → Appearance → Icon Style:
 
-- **Text** — provider icon plus values; two starred metrics from the same provider stack as a labeled pair.
-- **Bars** — a compact glyph containing the first four starred metrics that have a limit (metrics without limits only appear in Text style).
+- **Text** — provider icon plus values; two starred metrics from the same provider stack as two values without labels, in your Customize order.
+- **Bars** — a compact glyph containing the first four starred metrics that have a limit (metrics without limits only appear in Text style). With no such metric starred, the strip shows the app icon.
 
 ## Hiding usage while screen sharing
 

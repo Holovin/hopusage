@@ -10,26 +10,26 @@ Tracks [Z.ai](https://z.ai) (Zhipu AI) GLM Coding Plan usage quotas for coding s
 | Weekly | 7-day rolling window token usage (percentage) |
 | Web Searches | Monthly web-search / web-reader / Zread calls (used / limit) |
 
-When Z.ai reports your plan name, HopUsage shows it beside the provider name.
+When Z.ai reports your plan name, HopUsage shows it in the card's header.
 
 ## Where credentials come from
 
 Z.ai has no companion CLI/app that HopUsage can reuse a credential from, so you supply an API key.
 HopUsage reads it from the first place it finds one, in this order:
 
-1. `~/.config/hopusage/zai.json` — `{"apiKey":"…"}` (the file Settings writes to)
+1. `~/.config/hopusage/zai.json` — `{"apiKey":"…"}` (the file Customize writes to)
 2. `~/.config/zai/key.json`
 3. The `ZAI_API_KEY` environment variable
 4. The `GLM_API_KEY` environment variable (the legacy Zhipu name, still accepted)
 
-You can also add and rotate the key from **Settings → API Keys** without touching a file. Either
+You can also add and rotate the key from **Customize → Z.ai → API Key** without touching a file. Either
 way, nothing leaves your Mac except the same API calls Z.ai's own subscription UI makes.
 
 ## Setup
 
 1. [Subscribe to a GLM Coding plan](https://z.ai/subscribe) and get your API key from the
    [Z.ai console](https://z.ai/manage-apikey/apikey-list).
-2. Add the key to HopUsage via **Settings → API Keys**, **or** export it:
+2. Add the key to HopUsage via **Customize → Z.ai → API Key**, **or** export it:
 
 ```bash
 export ZAI_API_KEY="YOUR_API_KEY"
@@ -53,11 +53,11 @@ an invalid response instead of being shown as zero.
 
 ## Troubleshooting
 
-- **"No Z.ai API key"** — add a key in Settings → API Keys, or export `ZAI_API_KEY`.
-- **"Z.ai API key invalid"** — the key was rejected (401/403). Regenerate it in the
+- **"No Z.ai API key"** — add a key in Customize → Z.ai, or export `ZAI_API_KEY`.
+- **"Z.ai API key invalid"** — Z.ai rejected the key. Regenerate it in the
   [Z.ai console](https://z.ai/manage-apikey/apikey-list).
 - **"No active GLM Coding Plan"** (amber notice by the name) — the key is valid, but the account has no
   GLM Coding Plan, so there's nothing to meter. Subscribe at [z.ai/subscribe](https://z.ai/subscribe);
   usage appears once your plan is active.
-- **Meters show "No usage data"** — you have a plan, but the quota endpoint returned no usable limits
+- **Meters show "No data"** — you have a plan, but the quota endpoint returned no usable limits
   yet. Check your [plan](https://z.ai/manage-apikey/coding-plan/personal/my-plan).
