@@ -85,12 +85,12 @@ struct PopoverFooter: View {
 
     /// Fork: reads "Updated 3m ago"; the countdown to the next pass moved into its tooltip.
     private var nextUpdateButton: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        FooterClock { now in
             Button {
                 refreshNow()
             } label: {
                 HStack(spacing: 5) {
-                    Text(updateStatusText(now: context.date))
+                    Text(updateStatusText(now: now))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     if isUpdating {
@@ -101,7 +101,7 @@ struct PopoverFooter: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("r", modifiers: .command)
-            .hoverTooltip("\(Self.nextUpdateText(dataStore: dataStore, now: context.date))\nRefresh now (⌘R)")
+            .hoverTooltip("\(Self.nextUpdateText(dataStore: dataStore, now: now))\nRefresh now (⌘R)")
             .disabled(isUpdating)
         }
     }
@@ -142,5 +142,23 @@ struct PopoverFooter: View {
             return "Next update in \(minutes)m"
         }
         return "Next update in \(totalSeconds)s"
+    }
+}
+
+/// Fork: renders `content(now)` every second while the popover is on screen, and once otherwise. The view
+/// tree survives a close, and a clock left mounted makes AppKit lay out the hidden panel every second.
+/// The clock is mounted and unmounted rather than paused; see `\.popoverIsVisible` for why.
+struct FooterClock<Content: View>: View {
+    @Environment(\.popoverIsVisible) private var popoverIsVisible
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        if popoverIsVisible {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                content(context.date)
+            }
+        } else {
+            content(Date())
+        }
     }
 }
