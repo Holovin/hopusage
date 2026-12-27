@@ -55,9 +55,7 @@ public struct UsageReader {
         // so identity would read one home while the providers' off-main reads (which do trigger it)
         // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
         if providersOverride == nil {
-            await Task.detached(priority: .userInitiated) {
-                _ = LoginShellEnvironment.shared.ensureCaptured()
-            }.value
+            await LoginShellEnvironment.shared.waitForCapture()
         }
         // Only the families the request names: `hopusage cursor` reads no Claude or Codex login, and
         // an unknown id fails without one. A full read (no id) still observes every family.
@@ -126,7 +124,6 @@ public struct UsageReader {
         var errors: [String: String] = [:]
 
         if needsRefresh {
-            LoginShellEnvironment.shared.prewarm()
             let dataStore = WidgetDataStore(
                 registry: registry,
                 providers: providers,

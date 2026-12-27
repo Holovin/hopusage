@@ -81,6 +81,12 @@ final class LoginShellEnvironment: Sendable {
         return capturedSuccessfully
     }
 
+    /// Runs the one-time capture off the caller's actor and waits for it. Returns at once when it
+    /// already ran.
+    func waitForCapture() async {
+        await Task.detached(priority: .userInitiated) { _ = self.ensureCaptured() }.value
+    }
+
     private func cachedSnapshot() -> [String: String]? {
         cached.withLock { $0 }
     }

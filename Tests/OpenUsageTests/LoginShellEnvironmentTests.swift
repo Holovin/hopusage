@@ -61,6 +61,16 @@ final class LoginShellEnvironmentTests: XCTestCase {
         XCTAssertNil(env.value(for: "K"))
         XCTAssertEqual(runner.callCount, 0)
     }
+
+    @MainActor
+    func testWaitForCaptureFillsTheCacheOnceFromTheMainActor() async {
+        let runner = RecordingRunner(stdout: [begin, "K=v", end].joined(separator: "\0"))
+        let env = LoginShellEnvironment(runner: runner)
+        await env.waitForCapture()
+        await env.waitForCapture()
+        XCTAssertEqual(env.value(for: "K"), "v")
+        XCTAssertEqual(runner.callCount, 1)
+    }
 }
 
 /// Returns a fixed stdout and counts how many times it was invoked, so tests can assert the capture

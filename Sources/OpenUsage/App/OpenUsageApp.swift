@@ -75,17 +75,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // the Theme picker on the Settings screen re-applies it on change.
         AppearanceSetting.applyCurrent()
 
-        if ShellEnvironmentSnapshotStore.launchSnapshot == nil,
-           !LoginShellEnvironment.shared.capturedSuccessfully {
-            Task { [weak self] in
-                await Task.detached(priority: .userInitiated) {
-                    _ = LoginShellEnvironment.shared.ensureCaptured()
-                }.value
-                await self?.finishLaunching(isFreshInstall: isFreshInstall)
-            }
-            return
-        }
+        // Read before the Task: `launchSnapshot` is lazy and must first load right after the migration.
+        let needsShellCapture = ShellEnvironmentSnapshotStore.launchSnapshot == nil
         Task { [weak self] in
+            if needsShellCapture { await LoginShellEnvironment.shared.waitForCapture() }
             await self?.finishLaunching(isFreshInstall: isFreshInstall)
         }
     }
