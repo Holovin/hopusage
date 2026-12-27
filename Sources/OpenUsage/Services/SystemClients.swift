@@ -329,6 +329,9 @@ protocol SecurityItemAccessing: Sendable {
     func firstGenericPasswordAccount(service: String) -> (status: OSStatus, account: String?)
     func updateGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus
     func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus
+    /// Looks for an item without asking for its secret. Must never show UI or start a process: it
+    /// runs on the launch path.
+    func probeGenericPassword(service: String) -> OSStatus
 }
 
 struct SystemSecurityItemAccessor: SecurityItemAccessing {
@@ -375,6 +378,16 @@ struct SystemSecurityItemAccessor: SecurityItemAccessing {
         return SecItemAdd(attributes as CFDictionary, nil)
     }
 
+    func probeGenericPassword(service: String) -> OSStatus {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil)
+    }
+
     private func itemQuery(service: String, account: String?) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -412,13 +425,7 @@ struct SecurityKeychainAccessor: KeychainAccessing {
     /// keychain, denied) reports `nil` ("unknown"), never a definite answer, so callers can pick
     /// their safe side.
     func genericPasswordExists(service: String) -> Bool? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
-        ]
-        switch SecItemCopyMatching(query as CFDictionary, nil) {
+        switch itemAccessor.probeGenericPassword(service: service) {
         case errSecSuccess: return true
         case errSecItemNotFound: return false
         default: return nil

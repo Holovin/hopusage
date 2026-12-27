@@ -171,6 +171,36 @@ final class KeychainAccessorTests: XCTestCase {
         XCTAssertEqual(keychain.genericPasswordExists(service: "Codex Auth"), true)
     }
 
+    func testExistenceCheckAsksOnlyTheInjectedAccessorAndNeverReads() {
+        let service = "OpenUsage Tests Missing Login"
+        let cases: [(OSStatus, Bool?)] = [
+            (errSecSuccess, true), (errSecItemNotFound, false),
+            (errSecInteractionNotAllowed, nil), (errSecAuthFailed, nil),
+        ]
+        // The probe can't show a popup, so holding popups must not turn its answer into "unknown".
+        KeychainAccessGuard.holdPopups()
+        defer { KeychainAccessGuard.allowPopups() }
+
+        for (status, expected) in cases {
+            let itemAccessor = StubItemAccessor(probeStatus: status)
+            let accessor = SecurityKeychainAccessor(itemAccessor: itemAccessor)
+
+            XCTAssertEqual(accessor.genericPasswordExists(service: service), expected, "\(status)")
+            XCTAssertEqual(itemAccessor.requests, [.init(operation: .probe, service: service, account: nil)])
+        }
+        XCTAssertEqual(KeychainAccessGuard.denials(), [])
+    }
+
+    func testExistenceCheckNeverGoesThroughTheSecurityTool() {
+        let inProcess = StubItemAccessor()
+        let securityTool = StubItemAccessor()
+        let accessor = SecurityKeychainAccessor(itemAccessor: inProcess, securityTool: securityTool)
+
+        XCTAssertEqual(accessor.genericPasswordExists(service: "gemini"), true)
+        XCTAssertEqual(inProcess.requests.map(\.operation), [.probe])
+        XCTAssertEqual(securityTool.requests, [])
+    }
+
     func testDeniedOrCancelledPopupIsNotShownAgain() {
         for (service, status) in [("Denied Login", errSecAuthFailed), ("Cancelled Login", errSecUserCanceled)] {
             let itemAccessor = StubItemAccessor(readStatus: status)
@@ -284,6 +314,7 @@ final class KeychainAccessorTests: XCTestCase {
             case lookup
             case update
             case add
+            case probe
         }
 
         struct Request: Equatable {
@@ -298,6 +329,7 @@ final class KeychainAccessorTests: XCTestCase {
         let lookupAccount: String?
         let updateStatus: OSStatus
         let addStatus: OSStatus
+        let probeStatus: OSStatus
         var requests: [Request] = []
 
         init(
@@ -306,7 +338,8 @@ final class KeychainAccessorTests: XCTestCase {
             lookupStatus: OSStatus = errSecSuccess,
             lookupAccount: String? = "synthetic-account",
             updateStatus: OSStatus = errSecSuccess,
-            addStatus: OSStatus = errSecSuccess
+            addStatus: OSStatus = errSecSuccess,
+            probeStatus: OSStatus = errSecSuccess
         ) {
             self.readStatus = readStatus
             self.data = data
@@ -314,6 +347,7 @@ final class KeychainAccessorTests: XCTestCase {
             self.lookupAccount = lookupAccount
             self.updateStatus = updateStatus
             self.addStatus = addStatus
+            self.probeStatus = probeStatus
         }
 
         func readGenericPasswordData(service: String, account: String?) -> (status: OSStatus, data: Data?) {
@@ -334,6 +368,11 @@ final class KeychainAccessorTests: XCTestCase {
         func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
             requests.append(.init(operation: .add, service: service, account: account))
             return addStatus
+        }
+
+        func probeGenericPassword(service: String) -> OSStatus {
+            requests.append(.init(operation: .probe, service: service, account: nil))
+            return probeStatus
         }
     }
 
@@ -364,6 +403,10 @@ final class KeychainAccessorTests: XCTestCase {
 
         func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
             errSecSuccess
+        }
+
+        func probeGenericPassword(service: String) -> OSStatus {
+            errSecItemNotFound
         }
     }
 }

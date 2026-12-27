@@ -213,6 +213,10 @@ private struct DenyingItemAccessor: SecurityItemAccessing {
     func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
         errSecSuccess
     }
+
+    func probeGenericPassword(service: String) -> OSStatus {
+        errSecItemNotFound
+    }
 }
 
 /// A read that shows a popup and blocks until the test answers it.
@@ -249,5 +253,9 @@ private final class OpenPopupItemAccessor: SecurityItemAccessing, Sendable {
 
     func addGenericPasswordData(service: String, account: String?, data: Data) -> OSStatus {
         errSecSuccess
+    }
+
+    func probeGenericPassword(service: String) -> OSStatus {
+        errSecItemNotFound
     }
 }

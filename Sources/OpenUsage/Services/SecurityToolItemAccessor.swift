@@ -52,6 +52,11 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
         SystemSecurityItemAccessor().firstGenericPasswordAccount(service: service)
     }
 
+    /// Stays in-process: `security` would start a process on the launch path.
+    func probeGenericPassword(service: String) -> OSStatus {
+        SystemSecurityItemAccessor().probeGenericPassword(service: service)
+    }
+
     /// `-U` updates the matching item in place, or adds it when none exists. `security` refuses to
     /// save without `-a`, so a login without an account is saved under an empty one.
     ///
