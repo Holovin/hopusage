@@ -196,7 +196,7 @@ extension ProviderAccountAssembly {
         }
 
         return organizations.sorted { lhs, rhs in
-            lhs == activeOrganization ? true : rhs == activeOrganization ? false : lhs < rhs
+            (lhs == activeOrganization) != (rhs == activeOrganization) ? lhs == activeOrganization : lhs < rhs
         }.compactMap { organization in
             guard memberships.contains(organization)
                 || organization == activeOrganization || organization == cliOrganization

@@ -209,6 +209,29 @@ final class ClaudeDesktopAuthStoreTests: XCTestCase {
         XCTAssertEqual(legacy.identityKeysByCard["claude"], accountUUID)
     }
 
+    func testDesktopDiscoveryListsTheActiveOrganizationFirst() throws {
+        let fixture = try makeFixture(
+            activeOrganization: otherOrganization, // sorts after `organization` by UUID
+            v2: [
+                cacheKey(organization: organization): tokenEntry("a", expiresIn: 3_600),
+                cacheKey(organization: otherOrganization): tokenEntry("b", expiresIn: 3_600),
+            ],
+            accountUUID: accountUUID
+        )
+        let fixtureHome = home
+        let observer = DefaultAccountObserver(
+            environment: FakeEnvironment(), files: fixture.files, keychain: FakeKeychain(),
+            homeDirectory: { fixtureHome }
+        )
+        let organizations = [organization, otherOrganization]
+
+        let readout = ProviderAccountAssembly.readClaude(
+            observer: observer, enabled: true, desktop: fixture.store, listDirectories: { _ in organizations }
+        )
+
+        XCTAssertEqual(readout?.desktopOrganizations.map(\.id), [otherOrganization, organization])
+    }
+
     func testV1FallbackDoesNotOverrideTombstonedV2Key() throws {
         let key = cacheKey(organization: organization)
         let selection = ClaudeDesktopAuthStore.selectCredential(
