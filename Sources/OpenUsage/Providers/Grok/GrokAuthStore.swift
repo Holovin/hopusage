@@ -84,7 +84,8 @@ struct GrokAuthStore: Sendable {
     /// Persist a token rotation into the entry it was minted for, re-reading auth.json first.
     /// Returns `false` without writing when that login is gone (file deleted by `grok logout`, entry
     /// removed) or replaced (its access or refresh token no longer matches `original`), so a late
-    /// refresh answer never revives a signed-out file or overwrites another account's login.
+    /// refresh answer never revives a signed-out file or overwrites another account's login. Any other
+    /// change to the file while it is being rewritten returns `false` too.
     /// A present-but-unreadable file still throws: rebuilding it would drop other accounts' entries.
     func save(_ state: GrokAuthState, replacing original: GrokAuthEntry) throws -> Bool {
         guard files.exists(Self.authPath) else { return false }
@@ -119,6 +120,9 @@ struct GrokAuthStore: Sendable {
         guard let text = String(data: data, encoding: .utf8) else {
             throw GrokAuthError.invalidAuth
         }
+        // The whole file is rewritten from the read above. Re-reading right before the write narrows the
+        // window in which another entry's newer login could be put back to its old one.
+        guard try files.readTextIfPresent(Self.authPath) == existingText else { return false }
         try files.writeText(Self.authPath, text)
         return true
     }

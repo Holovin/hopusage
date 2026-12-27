@@ -41,6 +41,44 @@ final class GrokAuthStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.save(state, replacing: original))
         XCTAssertEqual(files.files[GrokAuthStore.authPath], corrupt, "corrupt file must be left untouched, not clobbered")
     }
+
+    func testSaveKeepsAnotherEntryThatChangedWhileTheFileWasRewritten() throws {
+        func authFile(otherToken: String) -> String {
+            #"{"https://auth.x.ai::a":{"key":"a","refresh_token":"a-refresh"},"https://auth.x.ai::b":{"key":"\#(otherToken)"}}"#
+        }
+        let rotatedElsewhere = authFile(otherToken: "b-rotated")
+        let files = FilesChangedAfterRead(authFile(otherToken: "b"))
+        let store = GrokAuthStore(files: files)
+        var state = try XCTUnwrap(store.loadAuthCandidates().first { $0.token == "a" })
+        let original = state.entry
+        state.entry.key = "a-rotated"
+
+        files.textAfterNextRead = rotatedElsewhere
+
+        XCTAssertFalse(try store.save(state, replacing: original))
+        XCTAssertEqual(files.text, rotatedElsewhere, "the other entry's newer token must survive")
+    }
+}
+
+/// One auth file that another writer replaces right after it is read.
+private final class FilesChangedAfterRead: TextFileAccessing, @unchecked Sendable {
+    private(set) var text: String
+    var textAfterNextRead: String?
+
+    init(_ text: String) { self.text = text }
+
+    func exists(_ path: String) -> Bool { true }
+
+    func readText(_ path: String) throws -> String {
+        defer {
+            if let next = textAfterNextRead { text = next }
+            textAfterNextRead = nil
+        }
+        return text
+    }
+
+    func writeText(_ path: String, _ text: String) throws { self.text = text }
+    func remove(_ path: String) throws {}
 }
 
 private func makeJWT(exp: Int) -> String {

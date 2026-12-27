@@ -69,6 +69,65 @@ final class CredentialThreadingTests: XCTestCase {
         XCTAssertTrue(files.readPaths.contains(Self.codexPath))
         XCTAssertEqual(files.mainThreadPaths, [])
     }
+
+    // MARK: - Grok
+
+    private func grokProvider(
+        files: ThreadRecordingFiles, onRefresh: @escaping @Sendable () -> Void = {}
+    ) -> GrokProvider {
+        let http = RoutingHTTPClient { request in
+            guard request.url == GrokUsageClient.refreshURL else {
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+            onRefresh()
+            let body = #"{"access_token":"rotated","refresh_token":"refresh-2","expires_in":3600}"#
+            return HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8))
+        }
+        return GrokProvider(
+            authStore: GrokAuthStore(files: files, now: { Self.now }),
+            usageClient: GrokUsageClient(httpClient: http),
+            logUsageScanner: GrokLogFixture.scanner(home: nil),
+            now: { Self.now },
+            pricing: { TestPricing.bundled }
+        )
+    }
+
+    private func expiredGrokFiles() -> ThreadRecordingFiles {
+        ThreadRecordingFiles([
+            GrokAuthStore.authPath: #"""
+            {"https://auth.x.ai::client":{"key":"expired","refresh_token":"refresh","expires_at":"2026-01-01T00:00:00.000Z"}}
+            """#,
+        ])
+    }
+
+    func testGrokTokenRotationKeepsTheAuthFileOffTheMainThread() async {
+        let files = expiredGrokFiles()
+
+        _ = await grokProvider(files: files).refresh()
+
+        XCTAssertTrue(files.readPaths.contains(GrokAuthStore.authPath))
+        XCTAssertEqual(files.writtenPaths, [GrokAuthStore.authPath], "the rotated token is saved")
+        XCTAssertEqual(files.mainThreadPaths, [])
+    }
+
+    /// The old refresh token is already spent, so losing the new one would sign the user out.
+    func testGrokRefreshCancelledDuringRotationStillSavesTheNewToken() async throws {
+        let files = expiredGrokFiles()
+        let provider = grokProvider(files: files) {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        let refresh = Task {
+            _ = await provider.refresh()
+            return Task.isCancelled
+        }
+
+        let wasCancelled = await refresh.value
+
+        XCTAssertTrue(wasCancelled)
+        let saved = try XCTUnwrap(GrokAuthStore.parseAuth(files.readText(GrokAuthStore.authPath)))
+        XCTAssertEqual(saved["https://auth.x.ai::client"]?.key, "rotated")
+        XCTAssertEqual(saved["https://auth.x.ai::client"]?.refreshToken, "refresh-2")
+    }
 }
 
 /// Records every access and which of them ran on the main thread.

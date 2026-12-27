@@ -70,7 +70,7 @@ final class GrokProvider: ProviderRuntime {
     }
 
     private func loadAndProbe() async throws -> ProviderSnapshot {
-        let candidates = try authStore.loadAuthCandidates()
+        let candidates = try await loadOffMainActor { [authStore] in try authStore.loadAuthCandidates() }
         var sawExpiredCandidate = false
 
         for var state in candidates {
@@ -212,9 +212,10 @@ final class GrokProvider: ProviderRuntime {
         // can surface a false "auth expired"). The refreshed token works for this session, so log and
         // continue rather than fail the live fetch.
         do {
-            guard try authStore.save(state, replacing: original) else {
-                throw GrokAuthError.credentialsChanged
+            let saved = try await loadOffMainActor { [authStore, rotated = state] in
+                try authStore.save(rotated, replacing: original)
             }
+            guard saved else { throw GrokAuthError.credentialsChanged }
         } catch GrokAuthError.credentialsChanged {
             throw GrokAuthError.credentialsChanged
         } catch {
