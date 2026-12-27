@@ -49,15 +49,7 @@ struct CopilotCLIEventLogScanner: Sendable {
     func entries(since: Date) async -> [Entry]? {
         let directory = URL(fileURLWithPath: (directoryPath as NSString).expandingTildeInPath, isDirectory: true)
         let identity = directory.resolvingSymlinksInPath().standardizedFileURL.path
-        // Only each session's own log; checkpoints and research folders hold no usage. The file list
-        // comes from the resolved folder, so it is compared with the resolved path: a symlinked
-        // `session-state` must not filter out every session.
-        let files = JSONLScanning.jsonlFiles(under: directory).filter { file in
-            let url = URL(fileURLWithPath: file.path)
-            return url.lastPathComponent == "events.jsonl"
-                && url.deletingLastPathComponent().deletingLastPathComponent()
-                    .resolvingSymlinksInPath().standardizedFileURL.path == identity
-        }
+        let files = Self.sessionLogs(under: directory)
         // The reader hands the parser a file in batches, so the session id from the file's first
         // `session.start` is carried across batches as the per-file state.
         guard let entries = await scanner.items(
@@ -67,6 +59,32 @@ struct CopilotCLIEventLogScanner: Sendable {
         ), !Task.isCancelled
         else { return nil }
         return Self.dedup(entries)
+    }
+
+    /// Each session's own `<session>/events.jsonl`, path-sorted. Checkpoints, files and research folders
+    /// hold no usage and make up most of the tree, so they aren't walked. The result is what
+    /// `JSONLScanning.jsonlFiles` finds at that depth, spelled the same: the paths key the parse cache.
+    static func sessionLogs(under directory: URL) -> [JSONLScanning.DiscoveredFile] {
+        let name = "events.jsonl"
+        // The enumerator yields nothing for a folder that is itself a symlink, so resolve it first.
+        guard let sessions = FileManager.default.enumerator(
+            at: directory.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isDirectoryKey],
+            options: .skipsSubdirectoryDescendants
+        ) else { return [] }
+        var files: [JSONLScanning.DiscoveredFile] = []
+        for case let session as URL in sessions {
+            let log = session.appendingPathComponent(name, isDirectory: false)
+            // Most sessions have no log, and a missing file is cheapest to rule out with `access`.
+            guard access(log.path, F_OK) == 0,
+                  // False for a symlinked session, which isn't followed.
+                  (try? session.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+                  // The listing has the exact spelling: the disk also opens `Events.jsonl` by this name.
+                  (try? FileManager.default.contentsOfDirectory(atPath: session.path))?.contains(name) == true,
+                  let file = JSONLScanning.regularFile(at: log)
+            else { continue }
+            files.append(file)
+        }
+        return files.sorted { $0.path < $1.path }
     }
 
     /// Keep the first copy of each usage id (a forked session can replay its parent's records).

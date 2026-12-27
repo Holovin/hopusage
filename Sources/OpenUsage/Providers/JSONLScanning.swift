@@ -23,22 +23,26 @@ enum JSONLScanning {
         // `FileManager.enumerator` silently yields nothing when `dir` itself is a symlink.
         // Resolve first so the enumeration sees the real directory.
         let dir = dir.resolvingSymlinksInPath()
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         guard let enumerator = FileManager.default.enumerator(
-            at: dir, includingPropertiesForKeys: keys, options: []
+            at: dir, includingPropertiesForKeys: Array(fileKeys), options: []
         ) else { return [] }
         var files: [DiscoveredFile] = []
         for case let url as URL in enumerator {
-            guard url.pathExtension == "jsonl",
-                  let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true
-            else { continue }
-            files.append(DiscoveredFile(
-                path: url.path,
-                size: values.fileSize ?? 0,
-                mtime: values.contentModificationDate ?? .distantPast
-            ))
+            guard url.pathExtension == "jsonl", let file = regularFile(at: url) else { continue }
+            files.append(file)
         }
         return files.sorted { $0.path < $1.path }
+    }
+
+    private static let fileKeys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+
+    /// The file at `url`; nil for anything but a regular file (a symlink isn't followed).
+    static func regularFile(at url: URL) -> DiscoveredFile? {
+        guard let values = try? url.resourceValues(forKeys: fileKeys), values.isRegularFile == true else { return nil }
+        return DiscoveredFile(
+            path: url.path,
+            size: values.fileSize ?? 0,
+            mtime: values.contentModificationDate ?? .distantPast
+        )
     }
 }
