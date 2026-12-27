@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Synchronization
 
 struct ProcessResult: Sendable, Equatable {
     var exitCode: Int32
@@ -109,10 +110,10 @@ struct SystemProcessRunner: ProcessRunning {
         if let stdinPipe, let standardInput {
             // Small payloads (a SQL statement, one security command) fit the pipe buffer; write on a
             // background queue anyway so a child that never reads cannot block this thread.
-            let writer = FileHandleBox(stdinPipe.fileHandleForWriting)
+            let writer = stdinPipe.fileHandleForWriting
             DispatchQueue(label: "com.openusage.process-stdin", qos: .utility).async {
-                try? writer.handle.write(contentsOf: standardInput)
-                try? writer.handle.close()
+                try? writer.write(contentsOf: standardInput)
+                try? writer.close()
             }
         }
 
@@ -196,21 +197,17 @@ enum ProcessRunnerError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Passes a non-Sendable `FileHandle` into the background drain closure under Swift 6 strict
-/// concurrency. The handle is read by exactly one queue, so the unchecked conformance is sound.
-private final class FileHandleBox: @unchecked Sendable {
-    let handle: FileHandle
-    init(_ handle: FileHandle) { self.handle = handle }
-}
-
 /// Reads one pipe on its own queue until EOF or `cancel()`, so the caller can stop waiting for a pipe
 /// a stray descendant holds open and the reading thread still ends. `poll` with a short timeout keeps
 /// the loop responsive to cancellation without busy-waiting; data read so far is always available.
-private final class PipeDrain: @unchecked Sendable {
+private final class PipeDrain: Sendable {
+    private struct State {
+        var data = Data()
+        var cancelled = false
+    }
+
     private let fd: Int32
-    private let lock = NSLock()
-    private var data = Data()
-    private var cancelled = false
+    private let state = Mutex(State())
 
     init(_ fd: Int32) { self.fd = fd }
 
@@ -219,7 +216,7 @@ private final class PipeDrain: @unchecked Sendable {
         queue.async { [self] in
             defer { group.leave() }
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            while !isCancelled {
+            while !state.withLock({ $0.cancelled }) {
                 var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
                 let ready = poll(&descriptor, 1, 100)
                 if ready < 0 {
@@ -229,7 +226,7 @@ private final class PipeDrain: @unchecked Sendable {
                 if ready == 0 { continue }
                 let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
                 if count > 0 {
-                    append(buffer[0..<count])
+                    state.withLock { $0.data.append(contentsOf: buffer[0..<count]) }
                 } else if count == 0 {
                     return // EOF
                 } else if errno != EINTR && errno != EAGAIN {
@@ -239,11 +236,7 @@ private final class PipeDrain: @unchecked Sendable {
         }
     }
 
-    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    func cancel() { state.withLock { $0.cancelled = true } }
 
-    var string: String { lock.lock(); defer { lock.unlock() }; return String(data: data, encoding: .utf8) ?? "" }
-
-    private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
-
-    private func append(_ bytes: ArraySlice<UInt8>) { lock.lock(); data.append(contentsOf: bytes); lock.unlock() }
+    var string: String { String(data: state.withLock { $0.data }, encoding: .utf8) ?? "" }
 }
