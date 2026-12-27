@@ -26,6 +26,14 @@ final class ProcessRunnerTests: XCTestCase {
         XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "hello")
     }
 
+    /// Launching throws before the child exists, so the termination handler never fires. The absolute
+    /// path matters: a bare name goes through `/usr/bin/env`, which launches and exits 127.
+    func testMissingExecutableThrows() {
+        XCTAssertThrowsError(try SystemProcessRunner().run(
+            executable: "/nonexistent/openusage-tool", arguments: [], environment: [:], timeout: 5
+        ))
+    }
+
     /// Queue ownership is checked directly rather than depending on a machine's worker-pool size.
     func testEveryPipeGetsItsOwnPrivateDrainQueue() {
         let queues = [true, false, true, false].map { SystemProcessRunner.makeDrainQueue(isStdout: $0) }

@@ -98,12 +98,12 @@ struct SystemProcessRunner: ProcessRunning {
         }
         let deadline = DispatchTime.now() + timeout
 
-        // One kernel-level wait instead of a 50ms poll loop: the termination handler trips the
-        // group (registered before `run()` so an instantly-exiting child can't race it), and
-        // `wait` blocks this thread exactly once until exit or the deadline.
-        let exited = DispatchGroup()
-        exited.enter()
-        process.terminationHandler = { _ in exited.leave() }
+        // One kernel-level wait instead of a 50ms poll loop: the termination handler signals
+        // (registered before `run()` so an instantly-exiting child can't race it), and `wait` blocks
+        // this thread until exit or the deadline. A semaphore, not a group: when `run()` throws the
+        // handler never fires, and a semaphore has no `enter()` left unbalanced.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
 
         try process.run()
         if let stdinPipe, let standardInput {
