@@ -46,7 +46,7 @@ enum GrokAuthError: Error, LocalizedError, Equatable {
     }
 }
 
-/// Only ever logged: the refreshed token still serves the session (see `GrokProvider`).
+/// Only ever logged: the refresh under way still uses the new token (see `GrokProvider`).
 struct GrokAuthFileUnstable: LocalizedError {
     var errorDescription: String? { "auth.json kept changing while it was being saved." }
 }

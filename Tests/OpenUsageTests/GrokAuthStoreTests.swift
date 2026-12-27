@@ -62,7 +62,7 @@ final class GrokAuthStoreTests: XCTestCase {
         )
     }
 
-    /// Throwing, not `false`: the caller then keeps the rotated token for the session instead of
+    /// Throwing, not `false`: the caller then finishes its refresh with the rotated token instead of
     /// reloading the login whose refresh token is already spent.
     func testSaveGivesUpWithAnErrorWhenTheFileNeverStopsChanging() throws {
         let files = FilesChangedAfterRead(#"{"https://auth.x.ai::a":{"key":"a","refresh_token":"a-refresh"}}"#)
