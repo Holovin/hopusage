@@ -150,18 +150,23 @@ final class CodexHistoryRefreshTests: XCTestCase {
             await withCheckedContinuation { releaseOld = $0 }
         } }
         while releaseOld == nil { await Task.yield() }
-        let new = Task { await refresh.value(wait: .seconds(10), key: "new") {
+        // No wait, so the old waiter is the only one there to take the new scan's result.
+        let early = await refresh.value(wait: .zero, key: "new") {
             await withCheckedContinuation { releaseNew = $0 }
-        } }
+        }
+        XCTAssertNil(early)
         while releaseNew == nil { await Task.yield() }
         releaseNew?.resume(returning: 2)
 
         let oldValue = await old.value
-        let newValue = await new.value
-        releaseOld?.resume(returning: 1)
         XCTAssertNil(oldValue)
+        let newValue = await refresh.value(wait: .seconds(1), key: "new") {
+            XCTFail("the finished scan must be kept, not repeated")
+            return 0
+        }
         XCTAssertEqual(newValue, 2)
         XCTAssertLessThan(start.duration(to: clock.now), .seconds(5))
+        releaseOld?.resume(returning: 1)
     }
 
     func testFastScanIsIncludedInSameRefresh() async {
