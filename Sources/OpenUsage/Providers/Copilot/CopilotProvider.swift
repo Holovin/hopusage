@@ -143,7 +143,10 @@ final class CopilotProvider: ProviderRuntime {
             return ProviderSnapshot.make(
                 provider: provider, plan: mapped.plan, lines: lines, refreshedAt: now(),
                 usageHistory: usage.map {
-                    ProviderUsageHistory(series: $0.series, modelUsage: $0.modelUsage, unknownModelsByDay: $0.unknownModelsByDay)
+                    ProviderUsageHistory(
+                        series: $0.series, modelUsage: $0.modelUsage, unknownModelsByDay: $0.unknownModelsByDay,
+                        fallbackPricingModelsByDay: $0.fallbackPricingModelsByDay
+                    )
                 }
             )
         } catch let error as CopilotUsageError {
