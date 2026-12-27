@@ -116,6 +116,54 @@ final class CodexHistoryRefreshTests: XCTestCase {
         XCTAssertLessThan(start.duration(to: clock.now), .seconds(10))
     }
 
+    func testFinishedScanWakesEveryOverlappingWaiter() async {
+        let refresh = CodexHistoryRefresh<Int, Int>()
+        var release: CheckedContinuation<Int, Never>?
+        let clock = ContinuousClock()
+        let start = clock.now
+        var waiting = 0
+        let waiters = (0..<2).map { _ in
+            Task {
+                waiting += 1
+                return await refresh.value(wait: .seconds(10), key: 0) {
+                    await withCheckedContinuation { release = $0 }
+                }
+            }
+        }
+        while waiting < 2 || release == nil { await Task.yield() }
+        release?.resume(returning: 8)
+
+        var values: [Int?] = []
+        for waiter in waiters { values.append(await waiter.value) }
+        XCTAssertEqual(values.compactMap { $0 }, [8], "one waiter takes the result")
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(5))
+    }
+
+    /// The earlier waiter asked for another Fallback Model, so it must not take the new scan's result.
+    func testWaiterForAnotherKeyNeverTakesTheResult() async {
+        let refresh = CodexHistoryRefresh<Int, String>()
+        var releaseOld: CheckedContinuation<Int, Never>?
+        var releaseNew: CheckedContinuation<Int, Never>?
+        let clock = ContinuousClock()
+        let start = clock.now
+        let old = Task { await refresh.value(wait: .seconds(10), key: "old") {
+            await withCheckedContinuation { releaseOld = $0 }
+        } }
+        while releaseOld == nil { await Task.yield() }
+        let new = Task { await refresh.value(wait: .seconds(10), key: "new") {
+            await withCheckedContinuation { releaseNew = $0 }
+        } }
+        while releaseNew == nil { await Task.yield() }
+        releaseNew?.resume(returning: 2)
+
+        let oldValue = await old.value
+        let newValue = await new.value
+        releaseOld?.resume(returning: 1)
+        XCTAssertNil(oldValue)
+        XCTAssertEqual(newValue, 2)
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(5))
+    }
+
     func testFastScanIsIncludedInSameRefresh() async {
         let refresh = CodexHistoryRefresh<Int, Int>()
         let value = await refresh.value(wait: .seconds(1), key: 0) { 7 }
