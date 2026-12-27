@@ -12,16 +12,16 @@ final class OpenCodeConsoleMapperTests: XCTestCase {
     }
 
     func testLineShowsWhicheverHalfAnswered() {
-        let models = [ClaudeAPIUsageMapper.ModelUsage(model: "m", costUSD: 0.04, tokens: 10)]
+        let models = [BilledUsageItem(name: "m", costUSD: 0.04, tokens: 10)]
         func values(_ line: MetricLine?) -> [MetricValue]? {
             guard case .values(_, let values, _, _, _, _)? = line else { return nil }
             return values
         }
-        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: models, balance: nil, now: Date())),
+        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: models, balance: nil)),
                        [MetricValue(number: 0.04, kind: .dollars)])
-        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: nil, balance: 5, now: Date())),
+        XCTAssertEqual(values(OpenCodeConsoleMapper.line(models: nil, balance: 5)),
                        [MetricValue(number: 5, kind: .dollars, label: "left")])
-        XCTAssertNil(OpenCodeConsoleMapper.line(models: nil, balance: nil, now: Date()))
+        XCTAssertNil(OpenCodeConsoleMapper.line(models: nil, balance: nil))
     }
 
     func testIdentityReadsWorkspaceAndScopes() throws {
@@ -42,7 +42,7 @@ final class OpenCodeConsoleMapperTests: XCTestCase {
         """
         let models = try OpenCodeConsoleMapper.models(csv: Data(csv.utf8))
 
-        XCTAssertEqual(models.map(\.model), ["gpt-6.3-astra", "claude-opus"])
+        XCTAssertEqual(models.map(\.name), ["gpt-6.3-astra", "claude-opus"])
         XCTAssertEqual(models[0].costUSD, 2, accuracy: 0.000001)
         XCTAssertEqual(models[0].tokens, 60)
         XCTAssertEqual(models[1].costUSD, 1.00126672, accuracy: 0.000001)

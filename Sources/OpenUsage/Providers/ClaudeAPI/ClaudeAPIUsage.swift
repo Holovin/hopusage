@@ -116,7 +116,7 @@ final class ClaudeAPIUsage {
             includesTokens = false
             AppLog.warn(logTag, "API usage tokens unavailable, showing dollars only: \(error.localizedDescription)")
         }
-        let models = ClaudeAPIUsageMapper.models(costs: costs, tokens: tokens)
+        let models = BilledUsage.items(costs: costs, tokens: tokens)
         return ClaudeAPIUsageMapper.usageLine(models: models, includesTokens: includesTokens, periodStart: periodStart)
     }
 }

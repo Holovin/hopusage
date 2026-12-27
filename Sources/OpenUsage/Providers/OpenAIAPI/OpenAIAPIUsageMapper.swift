@@ -4,8 +4,6 @@ import Foundation
 /// row and its per-project hover breakdown.
 enum OpenAIAPIUsageMapper {
     static let label = "API Usage"
-    /// Projects shown by name in the breakdown before the rest fold into "Other", like the model lists.
-    static let namedProjectCap = 5
 
     struct BucketPage {
         var buckets: [[String: Any]]
@@ -18,14 +16,6 @@ enum OpenAIAPIUsageMapper {
         var names: [String: String]
         var hasMore: Bool
         var lastID: String?
-    }
-
-    /// One project's totals for the period. `projectID` is empty for spend OpenAI reports without one.
-    struct ProjectUsage: Equatable {
-        var projectID: String
-        var name: String
-        var costUSD: Double
-        var tokens: Int
     }
 
     static func bucketPage(_ body: Data) -> BucketPage? {
@@ -77,55 +67,17 @@ enum OpenAIAPIUsageMapper {
         return totals
     }
 
-    /// Projects ranked by cost (then tokens), with names resolved from `names` (falling back to the id).
-    static func projects(costs: [String: Double], tokens: [String: Int], names: [String: String]) -> [ProjectUsage] {
-        Set(costs.keys).union(tokens.keys)
-            .map { id in
-                ProjectUsage(
-                    projectID: id,
-                    name: id.isEmpty ? ModelUsageEntry.unattributedModelName : names[id] ?? id,
-                    costUSD: costs[id] ?? 0,
-                    tokens: tokens[id] ?? 0
-                )
-            }
-            .filter { $0.costUSD != 0 || $0.tokens != 0 }
-            .sorted { lhs, rhs in
-                if lhs.costUSD != rhs.costUSD { return lhs.costUSD > rhs.costUSD }
-                if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
-                return lhs.name < rhs.name
-            }
+    /// Projects ranked by cost, with names resolved from `names` (falling back to the id).
+    static func projects(costs: [String: Double], tokens: [String: Int], names: [String: String]) -> [BilledUsageItem] {
+        BilledUsage.items(costs: costs, tokens: tokens) { names[$0] ?? $0 }
     }
 
     /// The API Usage row: billed dollars, plus tokens when the usage endpoint answered, with the
-    /// per-project breakdown on hover. Dollars come from OpenAI's own billing, so they aren't estimated.
-    static func usageLine(projects: [ProjectUsage], includesTokens: Bool, periodStart: Date) -> MetricLine {
-        let totalCost = max(0, projects.reduce(0) { $0 + $1.costUSD })
-        let totalTokens = projects.reduce(0) { $0.addingSaturated($1.tokens) }
-
-        var values = [MetricValue(number: totalCost, kind: .dollars)]
-        if includesTokens {
-            values.append(MetricValue(number: Double(totalTokens), kind: .count, label: "tokens"))
-        }
-
-        var entries = projects.prefix(namedProjectCap).map {
-            ModelUsageEntry(model: $0.name, totalTokens: $0.tokens, costUSD: $0.costUSD)
-        }
-        let rest = projects.dropFirst(namedProjectCap)
-        if !rest.isEmpty {
-            entries.append(ModelUsageEntry(
-                model: ModelUsageEntry.otherModelName,
-                totalTokens: rest.reduce(0) { $0.addingSaturated($1.tokens) },
-                costUSD: rest.reduce(0) { $0 + $1.costUSD },
-                variants: rest.map { ModelUsageVariant(model: $0.name, totalTokens: $0.tokens, costUSD: $0.costUSD) }
-            ))
-        }
-        let breakdown = entries.isEmpty ? nil : ModelUsageBreakdown(
-            totalTokens: totalTokens,
-            totalCostUSD: totalCost,
-            models: entries,
-            sourceNote: "From the OpenAI Costs API since \(periodLabel(periodStart))"
-        )
-        return .values(label: label, values: values, modelBreakdown: breakdown)
+    /// per-project breakdown on hover.
+    static func usageLine(projects: [BilledUsageItem], includesTokens: Bool, periodStart: Date) -> MetricLine {
+        let row = BilledUsage.row(projects, includesTokens: includesTokens,
+                                  sourceNote: "From the OpenAI Costs API since \(periodLabel(periodStart))")
+        return .values(label: label, values: row.values, modelBreakdown: row.breakdown)
     }
 
     private static func results(_ buckets: [[String: Any]]) -> [[String: Any]] {

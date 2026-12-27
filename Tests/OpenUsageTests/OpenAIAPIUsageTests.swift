@@ -59,7 +59,7 @@ final class OpenAIAPIUsageMapperTests: XCTestCase {
 
     func testUsageLineCarriesTotalsAndFoldsTheTailIntoOther() throws {
         let projects = (1...7).map {
-            OpenAIAPIUsageMapper.ProjectUsage(projectID: "proj_\($0)", name: "P\($0)", costUSD: Double(10 - $0), tokens: $0 * 100)
+            BilledUsageItem(name: "P\($0)", costUSD: Double(10 - $0), tokens: $0 * 100)
         }
         let line = OpenAIAPIUsageMapper.usageLine(projects: projects, includesTokens: true, periodStart: Date())
 
@@ -119,7 +119,7 @@ final class OpenAIAPIUsageMapperTests: XCTestCase {
 
     func testUsageLineWithoutTokensShowsDollarsOnly() {
         let line = OpenAIAPIUsageMapper.usageLine(
-            projects: [.init(projectID: "proj_a", name: "A", costUSD: 3, tokens: 0)],
+            projects: [BilledUsageItem(name: "A", costUSD: 3, tokens: 0)],
             includesTokens: false, periodStart: Date()
         )
         guard case .values(_, let values, _, _, _, _) = line else { return XCTFail("expected a values line") }

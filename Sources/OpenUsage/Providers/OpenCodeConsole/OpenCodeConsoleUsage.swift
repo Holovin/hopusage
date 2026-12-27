@@ -24,7 +24,7 @@ final class OpenCodeConsoleUsage {
     private struct UsageFetch {
         var apiKey: String
         var retryAt: Date
-        var models: [ClaudeAPIUsageMapper.ModelUsage]?
+        var models: [BilledUsageItem]?
         var warning: String?
     }
 
@@ -77,7 +77,7 @@ final class OpenCodeConsoleUsage {
             me = try await loadIdentity(apiKey: apiKey)
         } catch {
             AppLog.error(logTag, "OpenCode API key check failed: \(error.localizedDescription)")
-            let kept = OpenCodeConsoleMapper.line(models: usage?.models, balance: balance?.dollars, now: now())
+            let kept = OpenCodeConsoleMapper.line(models: usage?.models, balance: balance?.dollars)
             return Result(lines: kept.map { [$0] } ?? [], warning: "OpenCode API: \(error.localizedDescription)")
         }
 
@@ -95,7 +95,7 @@ final class OpenCodeConsoleUsage {
 
         let usageResult = await currentUsage(apiKey: apiKey, identity: me)
         if let warning = usageResult.warning { warnings.append(warning) }
-        let line = OpenCodeConsoleMapper.line(models: usageResult.models, balance: balance?.dollars, now: now())
+        let line = OpenCodeConsoleMapper.line(models: usageResult.models, balance: balance?.dollars)
         return Result(lines: line.map { [$0] } ?? [], warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
     }
 
@@ -106,7 +106,7 @@ final class OpenCodeConsoleUsage {
         return value
     }
 
-    private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (models: [ClaudeAPIUsageMapper.ModelUsage]?, warning: String?) {
+    private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (models: [BilledUsageItem]?, warning: String?) {
         if let usage, now() < usage.retryAt {
             return (usage.models, usage.warning)
         }

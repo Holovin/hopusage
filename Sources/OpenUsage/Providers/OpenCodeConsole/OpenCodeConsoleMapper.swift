@@ -34,7 +34,7 @@ enum OpenCodeConsoleMapper {
     }
 
     /// Spend per model across every row of the usage export.
-    static func models(csv data: Data) throws -> [ClaudeAPIUsageMapper.ModelUsage] {
+    static func models(csv data: Data) throws -> [BilledUsageItem] {
         guard let text = String(data: data, encoding: .utf8) else { throw OpenCodeConsoleError.invalidResponse }
         let rows = parseCSV(text)
         guard let header = rows.first else { throw OpenCodeConsoleError.invalidResponse }
@@ -56,21 +56,19 @@ enum OpenCodeConsoleMapper {
             let count = tokenIndexes.map { ProviderParse.counter(row[$0]) ?? 0 }.reduce(0) { $0.addingSaturated($1) }
             tokens[model] = (tokens[model] ?? 0).addingSaturated(count)
         }
-        return ClaudeAPIUsageMapper.models(costs: costs, tokens: tokens)
+        return BilledUsage.items(costs: costs, tokens: tokens)
     }
 
     /// "$0.04 · $5.00 left": the last 30 days' spend, then the balance left, with the per-model
     /// breakdown on hover. Either half shows alone when only it answered; `nil` when neither did.
-    static func line(models: [ClaudeAPIUsageMapper.ModelUsage]?, balance: Double?, now: Date) -> MetricLine? {
+    static func line(models: [BilledUsageItem]?, balance: Double?) -> MetricLine? {
         var values: [MetricValue] = []
         var breakdown: ModelUsageBreakdown?
         if let models {
-            let usage = ClaudeAPIUsageMapper.usageLine(models: models, includesTokens: false, periodStart: now,
-                                                       sourceNote: "From the OpenCode usage export, last 30 days")
-            if case .values(_, let spent, _, _, _, let models) = usage {
-                values += spent
-                breakdown = models
-            }
+            let row = BilledUsage.row(models, includesTokens: false,
+                                      sourceNote: "From the OpenCode usage export, last 30 days")
+            values += row.values
+            breakdown = row.breakdown
         }
         if let balance {
             values.append(MetricValue(number: balance, kind: .dollars, label: "left"))
