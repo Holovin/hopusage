@@ -59,12 +59,13 @@ enum PricingCatalogCodecs {
                       let cost = model["cost"] as? [String: Any],
                       let input = doubleValue(cost["input"]),
                       let output = doubleValue(cost["output"]) else { continue }
+                let cacheRead = doubleValue(cost["cache_read"])
                 entries[modelID] = ModelRates(
                     inputPerMillion: input,
                     outputPerMillion: output,
                     cacheWritePerMillion: doubleValue(cost["cache_write"]) ?? input,
-                    cacheReadPerMillion: doubleValue(cost["cache_read"]) ?? input * 0.1,
-                    cacheReadIsExplicit: cost["cache_read"] != nil
+                    cacheReadPerMillion: cacheRead ?? input * 0.1,
+                    cacheReadIsExplicit: cacheRead != nil
                 )
             }
         }

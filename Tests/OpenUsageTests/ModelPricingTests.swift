@@ -259,6 +259,24 @@ final class ModelPricingTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(restored.entries["missing"]).cacheReadIsExplicit)
     }
 
+    func testModelsDevCacheReadIsExplicitOnlyWhenItIsANumber() throws {
+        let source = Data(#"""
+        {"p": {"models": {
+            "explicit": {"cost": {"input": 5, "output": 30, "cache_read": 0.5}},
+            "free": {"cost": {"input": 5, "output": 30, "cache_read": 0}},
+            "missing": {"cost": {"input": 5, "output": 30}},
+            "null": {"cost": {"input": 5, "output": 30, "cache_read": null}},
+            "text": {"cost": {"input": 5, "output": 30, "cache_read": "0.5"}}
+        }}}
+        """#.utf8)
+
+        let entries = try PricingCatalogCodecs.catalogFromModelsDev(source).entries
+
+        XCTAssertEqual(entries.filter(\.value.cacheReadIsExplicit).keys.sorted(), ["explicit", "free"])
+        XCTAssertEqual(entries["free"]?.cacheReadPerMillion, 0)
+        XCTAssertEqual(try XCTUnwrap(entries["null"]).cacheReadPerMillion, 0.5, accuracy: 1e-9)
+    }
+
     func testLegacyCompactCatalogTreatsUnmarkedCacheReadAsExplicit() throws {
         // Snapshots created before `cre` existed cannot distinguish source and synthesized rates.
         // Treating omission as explicit preserves their historical behavior; refreshed snapshots
