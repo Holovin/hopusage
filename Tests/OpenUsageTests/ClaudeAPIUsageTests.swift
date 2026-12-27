@@ -39,6 +39,26 @@ final class ClaudeAPIUsageTests: XCTestCase {
         var now = Date(timeIntervalSince1970: 1_795_000_000)
     }
 
+    /// What the cost report answers instead of a good row, while set.
+    private final class CostFailure: @unchecked Sendable {
+        var response: HTTPResponse?
+
+        func rateLimit(retryAfter: String? = nil) {
+            response = HTTPResponse(statusCode: 429, headers: retryAfter.map { ["retry-after": $0] } ?? [:], body: Data())
+        }
+    }
+
+    private func usage(clock: Clock, failure: CostFailure) -> (ClaudeAPIUsage, RoutingHTTPClient) {
+        usage(clock: clock) { request in
+            if request.url.path.hasSuffix("/cost_report"), let response = failure.response { return response }
+            return try await Self.handler(request)
+        }
+    }
+
+    private func costCalls(_ http: RoutingHTTPClient) -> Int {
+        http.requests.filter { $0.url.path.hasSuffix("/cost_report") }.count
+    }
+
     private func usage(
         files: FakeFiles = FakeFiles([ClaudeAPIAuthStore.configPath(cardID: "claude"): #"{"apiKey":"sk-ant-admin01-test"}"#]),
         clock: Clock = Clock(),
@@ -104,6 +124,93 @@ final class ClaudeAPIUsageTests: XCTestCase {
         clock.now += 200
         _ = await usage.current()
         XCTAssertEqual(costCalls(), 4)
+    }
+
+    func testASingleRateLimitKeepsTheRowWithoutAWarningAndARepeatWarns() async {
+        let clock = Clock()
+        let failure = CostFailure()
+        let (usage, _) = usage(clock: clock, failure: failure)
+        let good = await usage.current()
+        XCTAssertNotNil(good.line)
+        failure.rateLimit(retryAfter: "60")
+
+        clock.now += 8_000
+        let first = await usage.current()
+        XCTAssertEqual(first.line, good.line)
+        XCTAssertNil(first.warning)
+
+        clock.now += 61
+        let second = await usage.current()
+        XCTAssertEqual(second.line, good.line)
+        XCTAssertEqual(second.warning, "API Usage: Anthropic request failed (HTTP 429).")
+    }
+
+    func testARateLimitWithNoRowWarnsAtOnceAndIsRetriedInFifteenMinutes() async {
+        let clock = Clock()
+        let failure = CostFailure()
+        failure.rateLimit()
+        let (usage, http) = usage(clock: clock, failure: failure)
+
+        let result = await usage.current()
+        XCTAssertNil(result.line)
+        XCTAssertEqual(result.warning, "API Usage: Anthropic request failed (HTTP 429).")
+
+        clock.now += 14 * 60
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), 1)
+
+        clock.now += 60
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), 2)
+    }
+
+    func testARateLimitIsRetriedAfterRetryAfter() async {
+        let clock = Clock()
+        let failure = CostFailure()
+        failure.rateLimit(retryAfter: "120")
+        let (usage, http) = usage(clock: clock, failure: failure)
+        _ = await usage.current()
+
+        clock.now += 119
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), 1)
+
+        clock.now += 1
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), 2)
+    }
+
+    func testFailureKeepsTheLastRowAndWarns() async {
+        let clock = Clock()
+        let failure = CostFailure()
+        let (usage, _) = usage(clock: clock, failure: failure)
+        let good = await usage.current()
+        XCTAssertNotNil(good.line)
+        failure.response = HTTPResponse(statusCode: 500, headers: [:], body: Data())
+
+        clock.now += 8_000
+        let result = await usage.current()
+
+        XCTAssertEqual(result.line, good.line)
+        XCTAssertEqual(result.warning, "API Usage: Anthropic request failed (HTTP 500).")
+    }
+
+    func testSpendWithoutAModelIsUnattributedAndTheNoteNamesTheSource() async throws {
+        let clock = Clock()
+        let (usage, _) = usage(clock: clock) { request in
+            request.url.path.hasSuffix("/cost_report")
+                ? claudeOK(#"{"data":[{"results":[{"amount":"300","currency":"USD","model":null}]}],"has_more":false}"#)
+                : claudeOK(#"{"data":[],"has_more":false}"#)
+        }
+
+        let result = await usage.current()
+
+        guard case .values(_, _, _, _, _, let breakdown) = try XCTUnwrap(result.line) else {
+            return XCTFail("expected a values line")
+        }
+        XCTAssertEqual(breakdown?.models, [ModelUsageEntry(model: "Unattributed", totalTokens: 0, costUSD: 3)])
+        let start = OpenAIAPIPeriod.start(day: 1, now: clock.now)
+        XCTAssertEqual(breakdown?.sourceNote, "From the Anthropic Cost API since \(OpenAIAPIUsageMapper.periodLabel(start))")
     }
 
     func testTokenFailureStillShowsDollars() async throws {

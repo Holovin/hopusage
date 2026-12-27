@@ -14,12 +14,17 @@ final class OpenAIAPIRateLimitTests: XCTestCase {
     /// What the costs endpoint answers next; everything else succeeds.
     private final class CostsAnswer: @unchecked Sendable {
         var limited: (code: String, retryAfter: String?)?
+        /// Any other failure status, checked before `limited`.
+        var failedStatus: Int?
     }
 
     nonisolated private static let orgSecret = "org-SECRETSECRET"
 
     nonisolated private static func respond(_ request: HTTPRequest, _ answer: CostsAnswer) -> HTTPResponse {
         let path = request.url.path
+        if path.hasSuffix("/costs"), let status = answer.failedStatus {
+            return HTTPResponse(statusCode: status, headers: [:], body: Data())
+        }
         if path.hasSuffix("/costs"), let limited = answer.limited {
             var headers: [String: String] = [:]
             if let retryAfter = limited.retryAfter { headers["retry-after"] = retryAfter }
@@ -136,6 +141,23 @@ final class OpenAIAPIRateLimitTests: XCTestCase {
         XCTAssertEqual(costCalls(http), afterLimit + 1)
     }
 
+    func testARetryAfterLongerThanTheRefreshIntervalIsCappedAtTheInterval() async {
+        let clock = Clock()
+        let answer = CostsAnswer()
+        answer.limited = ("rate_limit_exceeded", "100000")
+        let (usage, http) = usage(clock: clock, answer: answer)
+        _ = await usage.current()
+        let afterLimit = costCalls(http)
+
+        clock.now += 7_199
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), afterLimit)
+
+        clock.now += 1
+        _ = await usage.current()
+        XCTAssertEqual(costCalls(http), afterLimit + 1)
+    }
+
     // MARK: 3. A single rate limit over a good row is not flagged
 
     func testASingleRateLimitKeepsTheRowWithoutAWarningAndARepeatWarns() async {
@@ -166,6 +188,45 @@ final class OpenAIAPIRateLimitTests: XCTestCase {
 
         XCTAssertNil(result.line)
         XCTAssertEqual(result.warning, "API Usage: OpenAI request failed (HTTP 429, rate_limit_exceeded).")
+    }
+
+    func testAnExhaustedQuotaOverAGoodRowWarnsAtOnce() async {
+        let clock = Clock()
+        let answer = CostsAnswer()
+        let (usage, _) = usage(clock: clock, answer: answer)
+        let good = await usage.current()
+        answer.limited = ("insufficient_quota", nil)
+
+        clock.now += 8_000
+        let result = await usage.current()
+
+        XCTAssertNotNil(good.line)
+        XCTAssertEqual(result.line, good.line)
+        XCTAssertEqual(result.warning, "API Usage: OpenAI request failed (HTTP 429, insufficient_quota).")
+    }
+
+    func testAnotherFailureBetweenRateLimitsStartsTheCountAgain() async {
+        let clock = Clock()
+        let answer = CostsAnswer()
+        let (usage, _) = usage(clock: clock, answer: answer)
+        let good = await usage.current()
+        answer.limited = ("rate_limit_exceeded", "60")
+
+        clock.now += 8_000
+        let first = await usage.current()
+        XCTAssertNil(first.warning)
+
+        answer.failedStatus = 500
+        clock.now += 61
+        let failed = await usage.current()
+        XCTAssertEqual(failed.warning, "API Usage: OpenAI request failed (HTTP 500).")
+
+        answer.failedStatus = nil
+        clock.now += 8_000
+        let second = await usage.current()
+        XCTAssertNotNil(good.line)
+        XCTAssertEqual(second.line, good.line)
+        XCTAssertNil(second.warning, "the 500 in between ended the run of rate limits")
     }
 
     func testRetryAfterAsAnHTTPDateIsReadAsSecondsFromNow() {

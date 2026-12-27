@@ -78,6 +78,45 @@ final class OpenAIAPIUsageMapperTests: XCTestCase {
         XCTAssertEqual(breakdown?.totalCostUSD, 42)
     }
 
+    func testEqualProjectsAreOrderedByTheirDisplayedNameAndEmptyOnesAreDropped() {
+        let projects = OpenAIAPIUsageMapper.projects(
+            costs: ["proj_1": 2, "proj_2": 2, "proj_3": 0, "proj_4": 2],
+            tokens: ["proj_1": 10, "proj_2": 10, "proj_3": 0, "proj_4": 20],
+            names: ["proj_1": "Zeta", "proj_2": "Alpha", "proj_4": "Omega"]
+        )
+        XCTAssertEqual(projects.map(\.name), ["Omega", "Alpha", "Zeta"])
+    }
+
+    func testANegativeCostStaysInTheListWhileTheTotalStopsAtZero() {
+        let projects = OpenAIAPIUsageMapper.projects(costs: ["proj_a": 1, "proj_b": -3], tokens: [:], names: [:])
+        let line = OpenAIAPIUsageMapper.usageLine(projects: projects, includesTokens: false, periodStart: Date())
+
+        guard case .values(_, let values, _, _, _, let breakdown) = line else { return XCTFail("expected a values line") }
+        XCTAssertEqual(values, [MetricValue(number: 0, kind: .dollars)])
+        XCTAssertEqual(breakdown?.totalCostUSD, 0)
+        XCTAssertEqual(breakdown?.models, [
+            ModelUsageEntry(model: "proj_a", totalTokens: 0, costUSD: 1),
+            ModelUsageEntry(model: "proj_b", totalTokens: 0, costUSD: -3)
+        ])
+    }
+
+    func testOtherListsEveryFoldedProjectAndTheNoteNamesTheSource() {
+        let start = Date(timeIntervalSince1970: 1_795_000_000)
+        let costs = Dictionary(uniqueKeysWithValues: (1...7).map { ("proj_\($0)", Double(10 - $0)) })
+        let projects = OpenAIAPIUsageMapper.projects(costs: costs, tokens: ["proj_6": 60, "proj_7": 70], names: ["proj_7": "Last"])
+        let line = OpenAIAPIUsageMapper.usageLine(projects: projects, includesTokens: true, periodStart: start)
+
+        guard case .values(_, _, _, _, _, let breakdown) = line else { return XCTFail("expected a values line") }
+        XCTAssertEqual(breakdown?.models.last, ModelUsageEntry(
+            model: ModelUsageEntry.otherModelName, totalTokens: 130, costUSD: 7,
+            variants: [
+                ModelUsageVariant(model: "proj_6", totalTokens: 60, costUSD: 4),
+                ModelUsageVariant(model: "Last", totalTokens: 70, costUSD: 3)
+            ]
+        ))
+        XCTAssertEqual(breakdown?.sourceNote, "From the OpenAI Costs API since \(OpenAIAPIUsageMapper.periodLabel(start))")
+    }
+
     func testUsageLineWithoutTokensShowsDollarsOnly() {
         let line = OpenAIAPIUsageMapper.usageLine(
             projects: [.init(projectID: "proj_a", name: "A", costUSD: 3, tokens: 0)],
@@ -182,6 +221,29 @@ final class OpenAIAPIUsageTests: XCTestCase {
         usage.invalidate()
         _ = await usage.current()
         XCTAssertEqual(costCalls(), 6)
+    }
+
+    func testRemovingTheKeyKeepsTheProjectNamesButInvalidateForgetsThem() async {
+        let path = OpenAIAPIAuthStore.configPath(cardID: "codex@ab12cd34")
+        let files = FakeFiles([path: #"{"apiKey":"sk-admin-test"}"#])
+        let (usage, http) = usage(files: files, handler: Self.handler)
+        func calls(_ suffix: String) -> Int { http.requests.filter { $0.url.path.hasSuffix(suffix) }.count }
+        let first = await usage.current()
+        XCTAssertNotNil(first.line)
+
+        let key = files.files.removeValue(forKey: path)
+        let withoutKey = await usage.current()
+        XCTAssertEqual(withoutKey, OpenAIAPIUsage.Result())
+
+        files.files[path] = key
+        let restored = await usage.current()
+        XCTAssertEqual(restored, first)
+        XCTAssertEqual(calls("/costs"), 4, "the row itself is asked for again")
+        XCTAssertEqual(calls("/projects"), 1, "names stay valid for a day")
+
+        usage.invalidate()
+        _ = await usage.current()
+        XCTAssertEqual(calls("/projects"), 2)
     }
 
     func testFailureKeepsTheLastRowAndWarns() async {

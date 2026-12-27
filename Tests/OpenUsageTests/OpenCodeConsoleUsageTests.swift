@@ -134,6 +134,61 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         XCTAssertEqual(calls("/usage/export"), 2)
     }
 
+    func testTheBreakdownNamesItsSourceAndKeepsTokensTheRowDoesNotShow() async {
+        let (usage, _) = usage(handler: Self.handler())
+
+        let result = await usage.current()
+
+        guard case .values(_, let values, _, _, _, let breakdown)? = result.lines.first else { return XCTFail("expected a values line") }
+        XCTAssertFalse(values.contains { $0.label == "tokens" })
+        XCTAssertEqual(breakdown?.totalTokens, 120)
+        XCTAssertEqual(breakdown?.sourceNote, "From the OpenCode usage export, last 30 days")
+    }
+
+    func testAnExportWithOnlyAHeaderShowsZeroSpendWithoutABreakdown() async {
+        let (usage, _) = usage { request in
+            request.url.path.hasSuffix("/usage/export")
+                ? ok("day,model,input_tokens,output_tokens,cost_micro_cents\n")
+                : try await Self.handler()(request)
+        }
+
+        let result = await usage.current()
+
+        XCTAssertNil(result.warning)
+        guard case .values(_, let values, _, _, _, let breakdown)? = result.lines.first else { return XCTFail("expected a values line") }
+        XCTAssertEqual(values, [MetricValue(number: 0, kind: .dollars), MetricValue(number: 5, kind: .dollars, label: "left")])
+        XCTAssertNil(breakdown)
+    }
+
+    func testAFailedExportKeepsTheLastSpendWarnsAndIsRetriedInFifteenMinutes() async {
+        let clock = Clock()
+        let failing = OSAllocatedUnfairLock(initialState: false)
+        let (usage, http) = usage(clock: clock) { request in
+            if request.url.path.hasSuffix("/usage/export"), failing.withLock({ $0 }) {
+                return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+            }
+            return try await Self.handler()(request)
+        }
+        func exportCalls() -> Int { http.requests.filter { $0.url.path.hasSuffix("/usage/export") }.count }
+        let good = await usage.current()
+        XCTAssertFalse(good.lines.isEmpty)
+        failing.withLock { $0 = true }
+
+        clock.now += 7_200
+        let failed = await usage.current()
+        XCTAssertEqual(failed.lines, good.lines)
+        XCTAssertEqual(failed.warning, "API usage: OpenCode request failed (HTTP 500).")
+        XCTAssertEqual(exportCalls(), 2)
+
+        clock.now += 14 * 60
+        _ = await usage.current()
+        XCTAssertEqual(exportCalls(), 2)
+
+        clock.now += 60
+        _ = await usage.current()
+        XCTAssertEqual(exportCalls(), 3)
+    }
+
     func testMissingScopeWarnsAndShowsOnlyTheSpend() async {
         let (usage, http) = usage(handler: Self.handler(scopes: #"["usage:read"]"#))
 
