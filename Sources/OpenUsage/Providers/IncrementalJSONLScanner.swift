@@ -21,7 +21,6 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
     /// so same-home multi-account cards reuse both memory and disk without letting disjoint homes prune
     /// one another's files.
     private var caches: [String: [String: CachedFile]] = [:]
-    private var persistedMetadata: [String: [String: JSONLScanCacheFileMetadata]] = [:]
     private var dirtyUpsertPaths: [String: Set<String>] = [:]
     private var dirtyRemovals: [String: [String: JSONLScanCacheFileMetadata]] = [:]
     private var invalidPersistenceIdentities: Set<String> = []
@@ -364,7 +363,6 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 invalidPersistenceIdentities.insert(identity)
                 return
             }
-            persistedMetadata[identity] = manifest.files
             caches[identity] = snapshot.files
             dirtyRemovals[identity, default: [:]].merge(snapshot.invalidRecords) { _, new in new }
             if !snapshot.invalidRecords.isEmpty {
@@ -462,7 +460,6 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 )
             )
             guard writeGenerations[identity] == generation else { return }
-            persistedMetadata[identity] = result.manifest.files
             dirtyUpsertPaths[identity, default: []].subtract(result.acceptedUpsertPaths)
             for path in removalSnapshot.keys {
                 dirtyRemovals[identity]?[path] = nil

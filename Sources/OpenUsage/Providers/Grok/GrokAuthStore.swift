@@ -21,7 +21,6 @@ struct GrokAuthEntry: Codable, Hashable, Sendable {
 }
 
 struct GrokAuthState: Hashable, Sendable {
-    var auth: [String: GrokAuthEntry]
     var entryKey: String
     var entry: GrokAuthEntry
     var token: String
@@ -73,7 +72,7 @@ struct GrokAuthStore: Sendable {
 
         let candidates = auth.compactMap { entryKey, entry -> GrokAuthState? in
             guard let token = trimmed(entry.key) else { return nil }
-            return GrokAuthState(auth: auth, entryKey: entryKey, entry: entry, token: token)
+            return GrokAuthState(entryKey: entryKey, entry: entry, token: token)
         }
 
         guard !candidates.isEmpty else {
