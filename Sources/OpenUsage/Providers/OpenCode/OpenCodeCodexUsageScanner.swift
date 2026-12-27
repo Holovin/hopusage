@@ -87,7 +87,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
         // by its raw slug alone would let historical and free requests reuse each other's rates.
         var preparedByModel: [String: CodexUsagePricing.Prepared?] = [:]
         for row in Self.deduplicated(rows) where row.timestamp >= since {
-            let day = DailyUsageAccumulator.dayKey(from: row.timestamp)
+            let day = accumulator.dayKey(from: row.timestamp)
             guard let model = row.model.nilIfEmpty else { continue }
             let pricingModel = CodexUsagePricing.pricingModel(for: model, at: row.timestamp)
             let prepared: CodexUsagePricing.Prepared?

@@ -103,8 +103,9 @@ struct OpenCodeUsageScanner: Sendable {
             if let id = row.id, !seenIDs.insert(id).inserted { continue }
             let date = Date(timeIntervalSince1970: row.ms / 1000)
             guard date >= tileSince else { continue }
+            let day = accumulator.dayKey(from: date)
             accumulator.add(
-                day: DailyUsageAccumulator.dayKey(from: date),
+                day: day,
                 tokens: row.tokens, cost: row.cost, model: row.model
             )
         }

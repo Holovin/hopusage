@@ -34,7 +34,7 @@ extension CodexLogUsageScanner {
             )
             guard seen.insert(key).inserted else { continue }
 
-            let day = DailyUsageAccumulator.dayKey(from: event.timestamp)
+            let day = accumulator.dayKey(from: event.timestamp)
             // One trimmed slug for pricing, the unknown-model warning, and the breakdown key alike —
             // diverging spellings would let the warning triangle and the hover panel disagree.
             let trimmedModel = event.model.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty

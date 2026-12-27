@@ -647,7 +647,7 @@ actor ClaudeLogUsageScanner {
         var accumulator = DailyUsageAccumulator()
 
         for entry in entries where entry.timestamp >= since {
-            let day = DailyUsageAccumulator.dayKey(from: entry.timestamp)
+            let day = accumulator.dayKey(from: entry.timestamp)
             // One trimmed slug for pricing, the unknown-model warning, and the breakdown key alike —
             // diverging spellings would let the warning triangle and the hover panel disagree.
             let trimmedModel = entry.model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty

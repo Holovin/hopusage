@@ -17,12 +17,51 @@ struct DailyUsageAccumulator {
     private var modelsByDay: [String: [String: ModelAccumulator]] = [:]
     private var fallbackPricingModelsByDay: [String: Set<String>] = [:]
 
+    /// A stretch of instants that all fall on the local day `key`; `end` is exclusive.
+    private struct KnownDay {
+        var start: Date
+        var end: Date
+        var key: String
+    }
+
+    /// Taken once per scan, so a new time zone or calendar applies from the next scan.
+    private let calendar: Calendar
+    private var knownDays: [KnownDay] = []
+    private var lastKnownDay: KnownDay?
+
+    init(calendar: Calendar = .current) {
+        self.calendar = calendar
+    }
+
     /// Local calendar day as `yyyy-MM-dd`. The single day-key contract shared by the accumulator,
     /// `SpendTileMapper`, and the Cursor usage-history aggregation. `calendar` is injectable for tests; production
     /// uses `.current`.
     static func dayKey(from date: Date, calendar: Calendar = .current) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+    }
+
+    /// The same key as the static `dayKey`, computed once per day instead of once per record: a scan
+    /// holds tens of thousands of records on a few dozen days.
+    mutating func dayKey(from date: Date) -> String {
+        if let day = lastKnownDay, date >= day.start, date < day.end { return day.key }
+        if let day = knownDays.first(where: { date >= $0.start && date < $0.end }) {
+            lastKnownDay = day
+            return day.key
+        }
+        let key = Self.dayKey(from: date, calendar: calendar)
+        // Only plain 24-hour days are remembered. A clock change can split a day in two (Newfoundland's
+        // ran from 00:01 back to 23:01), so no single interval describes it. The last millisecond is
+        // left out because just before a skipped midnight Calendar can already report the next day.
+        if let interval = calendar.dateInterval(of: .day, for: date), interval.duration == 86_400 {
+            let day = KnownDay(start: interval.start, end: interval.end.addingTimeInterval(-0.001), key: key)
+            // `date` may lie outside (the second half of a split day); its key says nothing then.
+            if date >= day.start, date < day.end {
+                knownDays.append(day)
+                lastKnownDay = day
+            }
+        }
+        return key
     }
 
     /// Add a priced row's tokens + cost, attributed to `model` on `day`.

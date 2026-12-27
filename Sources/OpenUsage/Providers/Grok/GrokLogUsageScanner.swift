@@ -178,7 +178,7 @@ actor GrokLogUsageScanner {
     static func aggregate(entries: [Entry], since: Date, pricing: ModelPricing) -> LogUsageScan {
         var accumulator = DailyUsageAccumulator()
         for entry in entries where entry.timestamp >= since {
-            let day = DailyUsageAccumulator.dayKey(from: entry.timestamp)
+            let day = accumulator.dayKey(from: entry.timestamp)
             guard let cost = entry.carriedCost
                 ?? pricing.estimatedCostDollars(model: entry.model, tokens: entry.tokens)
             else {

@@ -153,8 +153,9 @@ struct CopilotCLIUsageScanner: Sendable {
     static func aggregate(_ rows: [Row], since: Date) -> LogUsageScan {
         var accumulator = DailyUsageAccumulator()
         for row in rows where row.createdAt >= since {
+            let day = accumulator.dayKey(from: row.createdAt)
             accumulator.add(
-                day: DailyUsageAccumulator.dayKey(from: row.createdAt),
+                day: day,
                 tokens: row.tokens,
                 cost: row.nanoCredits / nanoPerCredit * dollarsPerCredit,
                 model: row.model
