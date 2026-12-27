@@ -310,6 +310,19 @@ final class ClaudeDesktopAuthStoreTests: XCTestCase {
         XCTAssertEqual(fixture.keyReader.calls, [false, true])
     }
 
+    func testTokenRotatedDuringTheKeychainPromptIsUsed() throws {
+        let key = cacheKey(organization: organization)
+        let fixture = try makeFixture(
+            activeOrganization: organization, v2: [key: tokenEntry("before-prompt", expiresIn: 3_600)]
+        )
+        let rotated = try makeFixture(
+            activeOrganization: organization, v2: [key: tokenEntry("after-prompt", expiresIn: 3_600)]
+        )
+        fixture.keyReader.onRead = { fixture.files.files = rotated.files.files }
+
+        XCTAssertEqual(fixture.store.load(allowInteraction: true).oauth?.accessToken, "after-prompt")
+    }
+
     func testExpiredDesktopTokenIsStale() throws {
         let fixture = try makeFixture(
             activeOrganization: organization,

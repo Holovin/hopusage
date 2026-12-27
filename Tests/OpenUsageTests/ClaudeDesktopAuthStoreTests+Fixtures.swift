@@ -157,6 +157,8 @@ final class FakeClaudeDesktopKeyReader: ClaudeDesktopSafeStorageKeyReading, @unc
     let password: String
     let requiresInteraction: Bool
     var calls: [Bool] = []
+    /// Runs while the password is being read, standing in for what happens behind a Keychain popup.
+    var onRead: () -> Void = {}
 
     init(password: String, requiresInteraction: Bool) {
         self.password = password
@@ -165,6 +167,7 @@ final class FakeClaudeDesktopKeyReader: ClaudeDesktopSafeStorageKeyReading, @unc
 
     func readPassword(allowInteraction: Bool) throws -> String? {
         calls.append(allowInteraction)
+        onRead()
         if requiresInteraction, !allowInteraction {
             throw ClaudeDesktopCredentialError.permissionRequired
         }

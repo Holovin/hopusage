@@ -114,10 +114,7 @@ struct ClaudeDesktopAuthStore: Sendable {
 
     /// Cheap, prompt-free evidence for first-run detection. The real refresh still decrypts and validates.
     func hasCredentialMaterial() -> Bool {
-        let configPath = path(Self.configRelativePath)
-        guard let text = try? files.readTextIfPresent(configPath),
-              let data = text.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let root = try? readConfig(),
               root[Self.cacheV2Key] is String || root[Self.cacheV1Key] is String
         else {
             return false
@@ -131,9 +128,7 @@ struct ClaudeDesktopAuthStore: Sendable {
     }
 
     func lastKnownAccountUUID() -> String? {
-        guard let text = try? files.readTextIfPresent(path(Self.configRelativePath)),
-              let data = text.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let root = try? readConfig(),
               let user = root["lastKnownAccountUuid"] as? String,
               UUID(uuidString: user) != nil
         else { return nil }
@@ -251,16 +246,17 @@ struct ClaudeDesktopAuthStore: Sendable {
     }
 
     private func loadCaches(key: Data) throws -> (v2: [String: Any]?, v1: [String: Any]?)? {
-        guard let text = try files.readTextIfPresent(path(Self.configRelativePath)),
-              let data = text.data(using: .utf8),
-              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            return nil
-        }
+        guard let root = try readConfig() else { return nil }
         return (
             v2: try Self.decodeCache(root[Self.cacheV2Key], key: key),
             v1: try Self.decodeCache(root[Self.cacheV1Key], key: key)
         )
+    }
+
+    /// Re-read on every call: Desktop may rotate its tokens while a Keychain popup is open.
+    private func readConfig() throws -> [String: Any]? {
+        guard let text = try files.readTextIfPresent(path(Self.configRelativePath)) else { return nil }
+        return try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     }
 
     private static func decodeCache(_ stored: Any?, key: Data) throws -> [String: Any]? {
