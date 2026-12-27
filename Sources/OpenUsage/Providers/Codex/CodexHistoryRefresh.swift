@@ -12,6 +12,8 @@ final class CodexHistoryRefresh<Value: Sendable, Key: Equatable & Sendable> {
     private var task: Task<Void, Never>?
     private var completed: Value?
     private var taskKey: Key?
+    /// The current wait. A finished scan cancels it, which wakes the waiter early.
+    private var waitTimer: Task<Void, Never>?
 
     deinit { task?.cancel() }
 
@@ -28,13 +30,18 @@ final class CodexHistoryRefresh<Value: Sendable, Key: Equatable & Sendable> {
                 let value = await operation()
                 guard !Task.isCancelled else { return }
                 self?.completed = value
+                self?.waitTimer?.cancel()
             }
         }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: wait)
-        while completed == nil && clock.now < deadline && !Task.isCancelled {
-            // Only active while waiting for a scan, never an idle application timer.
-            try? await Task.sleep(for: min(.milliseconds(25), clock.now.duration(to: deadline)))
+        if completed == nil, wait > .zero {
+            // Never await the scan itself: it may ignore cancellation.
+            let timer = Task<Void, Never> { try? await Task.sleep(for: wait) }
+            waitTimer = timer
+            await withTaskCancellationHandler {
+                await timer.value
+            } onCancel: {
+                timer.cancel()
+            }
         }
         guard !Task.isCancelled, let result = completed else { return nil }
         completed = nil

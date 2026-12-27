@@ -72,6 +72,50 @@ final class CodexHistoryRefreshTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 1)
     }
 
+    func testFinishedScanWakesTheWaiterBeforeItsBudgetRunsOut() async {
+        let refresh = CodexHistoryRefresh<Int, Int>()
+        var release: CheckedContinuation<Int, Never>?
+        let clock = ContinuousClock()
+        let start = clock.now
+        let waiter = Task { await refresh.value(wait: .seconds(30), key: 0) {
+            await withCheckedContinuation { release = $0 }
+        } }
+        while release == nil { await Task.yield() }
+        release?.resume(returning: 5)
+        let value = await waiter.value
+        XCTAssertEqual(value, 5)
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(10))
+    }
+
+    func testWaiterStartedAfterACancelledOneGetsTheSameScan() async {
+        let refresh = CodexHistoryRefresh<Int, Int>()
+        var release: CheckedContinuation<Int, Never>?
+        var starts = 0
+        let operation: @MainActor () async -> Int = {
+            starts += 1
+            return await withCheckedContinuation { release = $0 }
+        }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let cancelled = Task { await refresh.value(wait: .seconds(30), key: 0, operation: operation) }
+        while release == nil { await Task.yield() }
+        cancelled.cancel()
+        var secondIsWaiting = false
+        let second = Task {
+            secondIsWaiting = true
+            return await refresh.value(wait: .seconds(30), key: 0, operation: operation)
+        }
+        while !secondIsWaiting { await Task.yield() }
+        release?.resume(returning: 6)
+
+        let cancelledValue = await cancelled.value
+        let secondValue = await second.value
+        XCTAssertNil(cancelledValue)
+        XCTAssertEqual(secondValue, 6)
+        XCTAssertEqual(starts, 1)
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(10))
+    }
+
     func testFastScanIsIncludedInSameRefresh() async {
         let refresh = CodexHistoryRefresh<Int, Int>()
         let value = await refresh.value(wait: .seconds(1), key: 0) { 7 }
