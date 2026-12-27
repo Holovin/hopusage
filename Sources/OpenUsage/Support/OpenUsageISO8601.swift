@@ -9,10 +9,45 @@ enum OpenUsageISO8601 {
     }
 
     static func date(from value: String) -> Date? {
+        if let date = canonicalDate(from: value) { return date }
         let normalized = normalizeTimestamp(value)
         return formatter(fractionalSeconds: true).date(from: normalized) ??
         formatter(fractionalSeconds: false).date(from: normalized)
     }
+
+    /// Reads exactly `YYYY-MM-DDTHH:MM:SS.mmmZ`, the form usage logs write on every line, without the slow
+    /// formatter. Returns nil unless every field is valid, so the general path decides every other input.
+    static func canonicalDate(from value: String) -> Date? {
+        guard value.utf8.count == canonicalShape.count else { return nil }
+        var value = value
+        return value.withUTF8 { bytes in
+            let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+            guard zip(bytes, canonicalShape).allSatisfy({ byte, shape in
+                shape == digits.lowerBound ? digits.contains(byte) : byte == shape
+            }) else { return nil }
+            func number(_ range: Range<Int>) -> Int {
+                bytes[range].reduce(0) { $0 * 10 + Int($1 - digits.lowerBound) }
+            }
+
+            let (year, month, day) = (number(0..<4), number(5..<7), number(8..<10))
+            let (hour, minute, second) = (number(11..<13), number(14..<16), number(17..<19))
+            guard year >= 1970, (1...12).contains(month), hour < 24, minute < 60, second < 60 else { return nil }
+            let isLeapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+            let leapDay = isLeapYear ? 1 : 0
+            guard day >= 1, day <= monthLengths[month - 1] + (month == 2 ? leapDay : 0) else { return nil }
+
+            // Leap days in the years 1970..<year, then the days of this year before `day`.
+            let pastLeapDays = (year - 1969) / 4 - (year - 1901) / 100 + (year - 1601) / 400
+            let days = (year - 1970) * 365 + pastLeapDays
+                + monthLengths[..<(month - 1)].reduce(0, +) + (month > 2 ? leapDay : 0) + day - 1
+            let seconds = ((days * 24 + hour) * 60 + minute) * 60 + second
+            return Date(timeIntervalSince1970: Double(seconds) + Double(number(20..<23)) / 1000)
+        }
+    }
+
+    /// `0` stands for any ASCII digit.
+    private static let canonicalShape = Array("0000-00-00T00:00:00.000Z".utf8)
+    private static let monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
     /// Aligns with the JavaScript plugin `ctx.util.toIso` string normalization (Claude `resets_at`, etc.).
     private static func normalizeTimestamp(_ raw: String) -> String {

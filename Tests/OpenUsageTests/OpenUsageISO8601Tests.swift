@@ -97,4 +97,63 @@ struct OpenUsageISO8601Tests {
             #expect(OpenUsageISO8601.date(from: value) == expected, "\(value.debugDescription)")
         }
     }
+
+    @Test func canonicalDateMatchesTheFormatterBitForBit() {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        var stamps: [String] = []
+        // 4000 even steps over 1970...9999. The step is coprime with 1000, so every millisecond value comes up.
+        for index in 0..<4000 {
+            let milliseconds = index * 63_350_575_199
+            stamps.append(formatter.string(from: Date(timeIntervalSince1970: Double(milliseconds) / 1000)))
+        }
+        for millisecond in 0..<1000 {
+            stamps.append("2026-12-27T18:25:59." + String(format: "%03d", millisecond) + "Z")
+        }
+        // First and last moments of every month, around leap, common, and century years.
+        let monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        let leapYears: Set = [1972, 2000, 2024, 2400, 9996]
+        for year in leapYears.union([1970, 1971, 1999, 2001, 2026, 2100, 2200, 2300, 9999]) {
+            for month in 1...12 {
+                let lastDay = monthLengths[month - 1] + (month == 2 && leapYears.contains(year) ? 1 : 0)
+                let prefix = String(format: "%04d-%02d-", year, month)
+                stamps.append(prefix + "01T00:00:00.000Z")
+                stamps.append(prefix + "\(lastDay)T23:59:59.999Z")
+            }
+        }
+
+        let mismatches = stamps.filter { stamp in
+            let expected = formatter.date(from: stamp)?.timeIntervalSinceReferenceDate.bitPattern
+            let actual = OpenUsageISO8601.canonicalDate(from: stamp)?.timeIntervalSinceReferenceDate.bitPattern
+            return expected == nil || actual != expected
+        }
+        #expect(mismatches == [])
+    }
+
+    @Test func canonicalDateLeavesEveryOtherShapeToTheFormatter() {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        let stamps = [
+            "2026-02-29T00:00:00.000Z", "2026-02-30T00:00:00.000Z", "2024-02-30T00:00:00.000Z",
+            "2100-02-29T00:00:00.000Z", "2026-04-31T00:00:00.000Z", "2026-01-32T00:00:00.000Z",
+            "2026-01-00T00:00:00.000Z", "2026-00-01T00:00:00.000Z", "2026-13-01T00:00:00.000Z",
+            "2026-01-01T24:00:00.000Z", "2026-01-01T23:60:00.000Z", "2026-01-01T23:59:60.000Z",
+            "1969-12-31T23:59:59.999Z", "0000-01-01T00:00:00.000Z",
+            "2026-01-01t00:00:00.000Z", "2026-01-01T00:00:00.000z", "2026/01/01T00:00:00.000Z",
+            "2026-01-01T00:00:00,000Z", "2026-01-01T00-00-00.000Z",
+            "+026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.-01Z", "2026-01-01T00:00:0/.000Z",
+            "2026-01-01T00:00:0:.000Z",
+        ]
+        for stamp in stamps {
+            #expect(OpenUsageISO8601.canonicalDate(from: stamp) == nil, "\(stamp)")
+            #expect(OpenUsageISO8601.date(from: stamp) == formatter.date(from: stamp), "\(stamp)")
+        }
+        // 24 UTF-8 bytes, but not 24 ASCII characters; the table above pins their instants.
+        for stamp in ["2026-01-01T00:00:00.１Z", "2026-01-01T00:00:00.1٢Z"] {
+            #expect(stamp.utf8.count == 24)
+            #expect(OpenUsageISO8601.canonicalDate(from: stamp) == nil, "\(stamp)")
+        }
+    }
 }
