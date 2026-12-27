@@ -349,11 +349,13 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
     private func loadCacheIfNeeded(identity: String) async {
         guard loadedIdentities.insert(identity).inserted, let persistence else { return }
         do {
-            guard let snapshot = try JSONLScanCacheWriter.shared.load(
-                persistence: persistence,
-                identity: identity,
-                itemType: Item.self
-            ) else { return }
+            // Detached, so another home's scan isn't held up and a cancelled scan still keeps the result.
+            let loaded = try await Task.detached(priority: .utility) {
+                try JSONLScanCacheWriter.shared.load(
+                    persistence: persistence, identity: identity, itemType: Item.self
+                )
+            }.value
+            guard let snapshot = loaded else { return }
             let manifest = snapshot.manifest
             guard manifest.formatVersion == JSONLScanCachePaths.formatVersion,
                   manifest.schemaVersion == persistence.schemaVersion,
