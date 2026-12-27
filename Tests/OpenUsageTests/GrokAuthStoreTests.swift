@@ -42,7 +42,7 @@ final class GrokAuthStoreTests: XCTestCase {
         XCTAssertEqual(files.files[GrokAuthStore.authPath], corrupt, "corrupt file must be left untouched, not clobbered")
     }
 
-    func testSaveKeepsAnotherEntryThatChangedWhileTheFileWasRewritten() throws {
+    func testSaveKeepsBothLoginsWhenAnotherEntryChangesWhileTheFileIsRewritten() throws {
         func authFile(otherToken: String) -> String {
             #"{"https://auth.x.ai::a":{"key":"a","refresh_token":"a-refresh"},"https://auth.x.ai::b":{"key":"\#(otherToken)"}}"#
         }
@@ -55,8 +55,11 @@ final class GrokAuthStoreTests: XCTestCase {
 
         files.textAfterNextRead = rotatedElsewhere
 
-        XCTAssertFalse(try store.save(state, replacing: original))
-        XCTAssertEqual(files.text, rotatedElsewhere, "the other entry's newer token must survive")
+        XCTAssertTrue(try store.save(state, replacing: original))
+        XCTAssertEqual(
+            Set(try store.loadAuthCandidates().map(\.token)), ["a-rotated", "b-rotated"],
+            "neither login's newer token may be lost"
+        )
     }
 }
 
