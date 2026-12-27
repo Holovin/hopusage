@@ -61,12 +61,32 @@ final class GrokAuthStoreTests: XCTestCase {
             "neither login's newer token may be lost"
         )
     }
+
+    /// Throwing, not `false`: the caller then keeps the rotated token for the session instead of
+    /// reloading the login whose refresh token is already spent.
+    func testSaveGivesUpWithAnErrorWhenTheFileNeverStopsChanging() throws {
+        let files = FilesChangedAfterRead(#"{"https://auth.x.ai::a":{"key":"a","refresh_token":"a-refresh"}}"#)
+        let store = GrokAuthStore(files: files)
+        var state = try XCTUnwrap(store.loadAuthCandidates().first)
+        let original = state.entry
+        state.entry.key = "a-rotated"
+
+        files.changesLeft = 50
+
+        XCTAssertThrowsError(try store.save(state, replacing: original)) {
+            XCTAssertNotEqual($0 as? GrokAuthError, .credentialsChanged)
+        }
+        XCTAssertGreaterThan(files.changesLeft, 30, "the number of attempts must be bounded")
+        XCTAssertFalse(files.text.contains("a-rotated"))
+    }
 }
 
 /// One auth file that another writer replaces right after it is read.
 private final class FilesChangedAfterRead: TextFileAccessing, @unchecked Sendable {
     private(set) var text: String
     var textAfterNextRead: String?
+    /// How many more reads are each followed by a harmless change to the file.
+    var changesLeft = 0
 
     init(_ text: String) { self.text = text }
 
@@ -76,6 +96,10 @@ private final class FilesChangedAfterRead: TextFileAccessing, @unchecked Sendabl
         defer {
             if let next = textAfterNextRead { text = next }
             textAfterNextRead = nil
+            if changesLeft > 0 {
+                text += "\n"
+                changesLeft -= 1
+            }
         }
         return text
     }

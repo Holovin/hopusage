@@ -46,6 +46,11 @@ enum GrokAuthError: Error, LocalizedError, Equatable {
     }
 }
 
+/// Only ever logged: the refreshed token still serves the session (see `GrokProvider`).
+struct GrokAuthFileUnstable: LocalizedError {
+    var errorDescription: String? { "auth.json kept changing while it was being saved." }
+}
+
 struct GrokAuthStore: Sendable {
     static let authPath = "~/.grok/auth.json"
     static let defaultClientID = "b1a00492-073a-47ea-816f-4c329264a828"
@@ -86,7 +91,7 @@ struct GrokAuthStore: Sendable {
     /// removed) or replaced (its access or refresh token no longer matches `original`), so a late
     /// refresh answer never revives a signed-out file or overwrites another account's login.
     /// A present-but-unreadable file still throws: rebuilding it would drop other accounts' entries.
-    func save(_ state: GrokAuthState, replacing original: GrokAuthEntry) throws -> Bool {
+    func save(_ state: GrokAuthState, replacing original: GrokAuthEntry, attempts: Int = 5) throws -> Bool {
         guard files.exists(Self.authPath) else { return false }
         guard let existingText = try? files.readText(Self.authPath),
               var authObject = Self.parseJSONObject(existingText)
@@ -123,7 +128,8 @@ struct GrokAuthStore: Sendable {
         // window in which another entry's newer login could be put back to its old one. Start over on the
         // changed file rather than give up: the old refresh token is already spent.
         guard try files.readTextIfPresent(Self.authPath) == existingText else {
-            return try save(state, replacing: original)
+            guard attempts > 1 else { throw GrokAuthFileUnstable() }
+            return try save(state, replacing: original, attempts: attempts - 1)
         }
         try files.writeText(Self.authPath, text)
         return true
