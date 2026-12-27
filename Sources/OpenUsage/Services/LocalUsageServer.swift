@@ -181,6 +181,7 @@ final class LocalUsageServer {
         let reason: String = switch response.status {
         case 200: "OK"
         case 204: "No Content"
+        case 400: "Bad Request"
         case 404: "Not Found"
         case 405: "Method Not Allowed"
         case 503: "Service Unavailable"

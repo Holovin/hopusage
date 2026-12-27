@@ -44,16 +44,22 @@ final class LocalUsageConnectionSlotsTests: XCTestCase {
 final class LocalUsageServerSendSlotTests: XCTestCase {
     final class SlowConnection: LocalUsageConnection, @unchecked Sendable {
         private let lock = NSLock()
+        private let request: String
         private var pendingSend: (@Sendable () -> Void)?
         private(set) var sendCount = 0
         private(set) var cancelCount = 0
+        private(set) var sent = Data()
+
+        init(request: String = "GET /v1/usage HTTP/1.1\r\nHost: x\r\n\r\n") {
+            self.request = request
+        }
 
         func start(queue: DispatchQueue) {}
         func receive(maximumLength: Int, completion: @escaping @Sendable (Data?, Bool, Bool) -> Void) {
-            completion(Data("GET /v1/usage HTTP/1.1\r\nHost: x\r\n\r\n".utf8), false, false)
+            completion(Data(request.utf8), false, false)
         }
         func send(_ data: Data, completion: @escaping @Sendable () -> Void) {
-            lock.withLock { sendCount += 1; pendingSend = completion }
+            lock.withLock { sendCount += 1; sent = data; pendingSend = completion }
         }
         func cancel() { lock.withLock { cancelCount += 1 } }
         var isSending: Bool { lock.withLock { pendingSend != nil } }
@@ -89,6 +95,20 @@ final class LocalUsageServerSendSlotTests: XCTestCase {
         try? await Task.sleep(for: .seconds(LocalUsageServer.headTimeout + 0.2))
         XCTAssertEqual(server.slots.inUse, 0)
         XCTAssertEqual(connection.sendCount, 1)
+    }
+
+    func testAMalformedTargetIsAnsweredWithABadRequestStatusLine() async {
+        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let connection = SlowConnection(request: "GET * HTTP/1.1\r\nHost: x\r\n\r\n")
+
+        server.accept(connection)
+        await settle { connection.isSending }
+        let head = String(decoding: connection.sent, as: UTF8.self)
+        XCTAssertTrue(head.hasPrefix("HTTP/1.1 400 Bad Request\r\n"), head)
+
+        connection.completeSend()
+        await settle { server.slots.inUse == 0 }
+        XCTAssertEqual(server.slots.inUse, 0)
     }
 
     func testAFullServerStaysBusyWhileResponsesAreStillBeingSent() async {
