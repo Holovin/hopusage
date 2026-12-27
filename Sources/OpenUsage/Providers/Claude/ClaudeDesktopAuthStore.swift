@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
+import Synchronization
 
 enum ClaudeDesktopCredentialStatus: Sendable, Equatable {
     case notChecked
@@ -348,21 +349,12 @@ struct ClaudeDesktopAuthStore: Sendable {
     }
 }
 
-final class SafeStorageKeyCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Data?
+final class SafeStorageKeyCache: Sendable {
+    private let stored = Mutex<Data?>(nil)
 
     var value: Data? {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return stored
-        }
-        set {
-            lock.lock()
-            stored = newValue
-            lock.unlock()
-        }
+        get { stored.withLock { $0 } }
+        set { stored.withLock { $0 = newValue } }
     }
 }
 
