@@ -62,11 +62,10 @@ final class OpenCodeConsoleUsage {
     }
 
     func current() async -> Result {
-        guard let auth = await loadOffMainActor({ [authStore] in authStore.loadAPIKey() }) else {
+        guard let apiKey = await loadOffMainActor({ [authStore] in authStore.currentAPIKey() }) else {
             invalidate()
             return Result()
         }
-        let apiKey = auth.apiKey
         // Answers for another key never carry over.
         if identity?.apiKey != apiKey { identity = nil }
         if balance?.apiKey != apiKey { balance = nil }

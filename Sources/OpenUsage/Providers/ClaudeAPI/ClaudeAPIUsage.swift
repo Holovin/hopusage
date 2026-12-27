@@ -50,13 +50,13 @@ final class ClaudeAPIUsage {
     }
 
     func current() async -> Result {
-        guard let auth = await loadOffMainActor({ [authStore] in authStore.loadAPIKey() }) else {
+        guard let apiKey = await loadOffMainActor({ [authStore] in authStore.currentAPIKey() }) else {
             cache.invalidate()
             return Result()
         }
         let start = OpenAIAPIPeriod.start(day: periodStartDay(), now: now())
-        return await cache.current(apiKey: auth.apiKey, periodStart: start, rateLimit: Self.rateLimit) {
-            try await fetchLine(apiKey: auth.apiKey, periodStart: start)
+        return await cache.current(apiKey: apiKey, periodStart: start, rateLimit: Self.rateLimit) {
+            try await fetchLine(apiKey: apiKey, periodStart: start)
         }
     }
 

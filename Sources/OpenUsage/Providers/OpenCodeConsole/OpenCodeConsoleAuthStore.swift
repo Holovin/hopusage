@@ -1,22 +1,12 @@
 import Foundation
 
-struct OpenCodeConsoleAuth: Hashable, Sendable {
-    var apiKey: String
-}
-
-enum OpenCodeConsoleAuthError: Error, LocalizedError, Equatable {
+enum OpenCodeConsoleAuthError: CardAPIKeyError, Equatable {
     case missingKey
     case invalidKey
     case saveFailed
     case deleteFailed
 
-    init(_ failure: UserAPIKeyStore.Failure) {
-        switch failure {
-        case .missingKey: self = .missingKey
-        case .saveFailed: self = .saveFailed
-        case .deleteFailed: self = .deleteFailed
-        }
-    }
+    static let configDirectory = "~/.config/hopusage/opencode-console"
 
     var errorDescription: String? {
         switch self {
@@ -36,32 +26,4 @@ enum OpenCodeConsoleAuthError: Error, LocalizedError, Equatable {
 /// row, saved in Customize ▸ OpenCode ▸ OpenCode API Key. It's a separate key from the local
 /// `opencode-go` login: the default "Models only" key can't read billing or usage, so the user creates
 /// one with those scopes. No environment fallback, like the Anthropic Admin key.
-struct OpenCodeConsoleAuthStore: Sendable {
-    static let configDirectory = "~/.config/hopusage/opencode-console"
-
-    static func configPath(cardID: String) -> String {
-        "\(configDirectory)/\(cardID).json"
-    }
-
-    private let store: UserAPIKeyStore
-
-    init(
-        cardID: String,
-        files: TextFileAccessing = LocalTextFileAccessor(),
-        environment: EnvironmentReading = ProcessEnvironmentReader()
-    ) {
-        store = UserAPIKeyStore(
-            configPaths: [Self.configPath(cardID: cardID)],
-            environmentNames: [],
-            files: files,
-            environment: environment,
-            makeError: { OpenCodeConsoleAuthError($0) }
-        )
-    }
-
-    func loadAPIKey() -> OpenCodeConsoleAuth? { store.loadKey().map(OpenCodeConsoleAuth.init(apiKey:)) }
-    func currentAPIKey() -> String? { store.loadKey() }
-    func keyStatus() -> APIKeyStatus { store.keyStatus() }
-    func saveAPIKey(_ key: String) throws { try store.saveKey(key) }
-    func deleteAPIKey() throws { try store.deleteKey() }
-}
+typealias OpenCodeConsoleAuthStore = CardAPIKeyStore<OpenCodeConsoleAuthError>

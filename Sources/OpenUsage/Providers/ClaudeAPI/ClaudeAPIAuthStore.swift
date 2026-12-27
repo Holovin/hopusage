@@ -1,22 +1,12 @@
 import Foundation
 
-struct ClaudeAPIAuth: Hashable, Sendable {
-    var apiKey: String
-}
-
-enum ClaudeAPIAuthError: Error, LocalizedError, Equatable {
+enum ClaudeAPIAuthError: CardAPIKeyError, Equatable {
     case missingKey
     case invalidKey
     case saveFailed
     case deleteFailed
 
-    init(_ failure: UserAPIKeyStore.Failure) {
-        switch failure {
-        case .missingKey: self = .missingKey
-        case .saveFailed: self = .saveFailed
-        case .deleteFailed: self = .deleteFailed
-        }
-    }
+    static let configDirectory = "~/.config/hopusage/anthropic-api"
 
     var errorDescription: String? {
         switch self {
@@ -36,32 +26,4 @@ enum ClaudeAPIAuthError: Error, LocalizedError, Equatable {
 /// Anthropic Admin Key to a file named after the card id. No environment fallback: one variable can't
 /// say which account it belongs to, and a regular API key (`ANTHROPIC_API_KEY`) can't read the
 /// organization's cost report anyway.
-struct ClaudeAPIAuthStore: Sendable {
-    static let configDirectory = "~/.config/hopusage/anthropic-api"
-
-    static func configPath(cardID: String) -> String {
-        "\(configDirectory)/\(cardID).json"
-    }
-
-    private let store: UserAPIKeyStore
-
-    init(
-        cardID: String,
-        files: TextFileAccessing = LocalTextFileAccessor(),
-        environment: EnvironmentReading = ProcessEnvironmentReader()
-    ) {
-        store = UserAPIKeyStore(
-            configPaths: [Self.configPath(cardID: cardID)],
-            environmentNames: [],
-            files: files,
-            environment: environment,
-            makeError: { ClaudeAPIAuthError($0) }
-        )
-    }
-
-    func loadAPIKey() -> ClaudeAPIAuth? { store.loadKey().map(ClaudeAPIAuth.init(apiKey:)) }
-    func currentAPIKey() -> String? { store.loadKey() }
-    func keyStatus() -> APIKeyStatus { store.keyStatus() }
-    func saveAPIKey(_ key: String) throws { try store.saveKey(key) }
-    func deleteAPIKey() throws { try store.deleteKey() }
-}
+typealias ClaudeAPIAuthStore = CardAPIKeyStore<ClaudeAPIAuthError>

@@ -302,11 +302,11 @@ final class OpenAIAPIAuthStoreTests: XCTestCase {
         let first = OpenAIAPIAuthStore(cardID: "codex@aaaa0001", files: files, environment: environment)
         let second = OpenAIAPIAuthStore(cardID: "codex@bbbb0002", files: files, environment: environment)
 
-        XCTAssertNil(first.loadAPIKey())
+        XCTAssertNil(first.currentAPIKey())
         try first.saveAPIKey("sk-admin-first")
 
-        XCTAssertEqual(first.loadAPIKey()?.apiKey, "sk-admin-first")
-        XCTAssertNil(second.loadAPIKey())
+        XCTAssertEqual(first.currentAPIKey(), "sk-admin-first")
+        XCTAssertNil(second.currentAPIKey())
         XCTAssertNotNil(files.files["~/.config/hopusage/openai-api/codex@aaaa0001.json"])
     }
 

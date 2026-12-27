@@ -55,14 +55,14 @@ final class OpenAIAPIUsage {
     }
 
     func current() async -> Result {
-        guard let auth = await loadOffMainActor({ [authStore] in authStore.loadAPIKey() }) else {
+        guard let apiKey = await loadOffMainActor({ [authStore] in authStore.currentAPIKey() }) else {
             // Not `invalidate()`: the project names stay valid if the key comes back.
             cache.invalidate()
             return Result()
         }
         let start = OpenAIAPIPeriod.start(day: periodStartDay(), now: now())
-        return await cache.current(apiKey: auth.apiKey, periodStart: start, rateLimit: Self.rateLimit) {
-            try await fetchLine(apiKey: auth.apiKey, periodStart: start)
+        return await cache.current(apiKey: apiKey, periodStart: start, rateLimit: Self.rateLimit) {
+            try await fetchLine(apiKey: apiKey, periodStart: start)
         }
     }
 
@@ -105,16 +105,4 @@ final class OpenAIAPIUsage {
             return projectNames?.apiKey == apiKey ? projectNames?.names ?? [:] : [:]
         }
     }
-}
-
-/// A file store that holds nothing and accepts nothing — the key store of an inert `OpenAIAPIUsage`
-/// or `ClaudeAPIUsage`.
-struct EmptyTextFiles: TextFileAccessing {
-    struct Unavailable: Error {}
-
-    func exists(_ path: String) -> Bool { false }
-    func readTextIfPresent(_ path: String) throws -> String? { nil }
-    func readText(_ path: String) throws -> String { throw Unavailable() }
-    func writeText(_ path: String, _ text: String) throws { throw Unavailable() }
-    func remove(_ path: String) throws {}
 }

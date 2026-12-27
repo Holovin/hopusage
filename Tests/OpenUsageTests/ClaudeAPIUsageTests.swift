@@ -247,8 +247,8 @@ final class ClaudeAPIUsageTests: XCTestCase {
         let first = ClaudeAPIAuthStore(cardID: "claude@aaaa0001", files: files, environment: FakeEnvironment())
         let second = ClaudeAPIAuthStore(cardID: "claude@bbbb0002", files: files, environment: FakeEnvironment())
         try first.saveAPIKey("sk-ant-admin01-first")
-        XCTAssertEqual(first.loadAPIKey()?.apiKey, "sk-ant-admin01-first")
-        XCTAssertNil(second.loadAPIKey())
+        XCTAssertEqual(first.currentAPIKey(), "sk-ant-admin01-first")
+        XCTAssertNil(second.currentAPIKey())
         XCTAssertNotNil(files.files["~/.config/hopusage/anthropic-api/claude@aaaa0001.json"])
     }
 }
