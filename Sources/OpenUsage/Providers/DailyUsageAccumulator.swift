@@ -17,11 +17,12 @@ struct DailyUsageAccumulator {
     private var modelsByDay: [String: [String: ModelAccumulator]] = [:]
     private var fallbackPricingModelsByDay: [String: Set<String>] = [:]
 
-    /// A stretch of instants that all fall on the local day `key`; `end` is exclusive.
+    /// A local day seen before; `end` is exclusive. `key` is nil when it may differ within the day, so
+    /// each record there needs its own.
     private struct KnownDay {
         var start: Date
         var end: Date
-        var key: String
+        var key: String?
     }
 
     /// Taken once per scan, so a new time zone or calendar applies from the next scan.
@@ -41,30 +42,35 @@ struct DailyUsageAccumulator {
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 
-    /// The same key as the static `dayKey`, computed once per day instead of once per record: a scan
-    /// holds tens of thousands of records on a few dozen days.
+    /// The same key as the static `dayKey`, computed once per ordinary day instead of once per record: a
+    /// scan holds tens of thousands of records on a few dozen days.
     mutating func dayKey(from date: Date) -> String {
-        if let day = lastKnownDay, date >= day.start, date < day.end { return day.key }
+        if let day = knownDay(containing: date), let key = day.key { return key }
+        return Self.dayKey(from: date, calendar: calendar)
+    }
+
+    private mutating func knownDay(containing date: Date) -> KnownDay? {
+        if let day = lastKnownDay, date >= day.start, date < day.end { return day }
         if let day = knownDays.first(where: { date >= $0.start && date < $0.end }) {
             lastKnownDay = day
-            return day.key
+            return day
         }
-        let key = Self.dayKey(from: date, calendar: calendar)
-        // Only plain 24-hour days are remembered. A clock change can split a day in two (Newfoundland's
-        // ran from 00:01 back to 23:01), so no single interval describes it. The last millisecond is
-        // left out because just before a skipped midnight Calendar can already report the next day.
-        if let interval = calendar.dateInterval(of: .day, for: date), interval.duration == 86_400 {
-            let day = KnownDay(start: interval.start, end: interval.end.addingTimeInterval(-0.001), key: key)
-            // `date` may lie outside (the second half of a split day); its key says nothing then.
-            // The astronomical Islamic calendar can start a month during a day, so both ends must agree.
-            if date >= day.start, date < day.end,
-               Self.dayKey(from: day.start, calendar: calendar) == key,
-               Self.dayKey(from: day.end, calendar: calendar) == key {
-                knownDays.append(day)
-                lastKnownDay = day
-            }
+        guard let interval = calendar.dateInterval(of: .day, for: date) else { return nil }
+        // The last millisecond is left out because just before a skipped midnight Calendar can already
+        // report the next day.
+        var day = KnownDay(start: interval.start, end: interval.end.addingTimeInterval(-0.001))
+        // `date` may lie outside (the second half of a split day); the interval says nothing about it then.
+        guard date >= day.start, date < day.end else { return nil }
+        // Only plain 24-hour days get a key. A clock change can split a day in two (Newfoundland's ran
+        // from 00:01 back to 23:01), so no single interval describes it. The astronomical Islamic calendar
+        // can start a month during a day, so both ends must agree.
+        if interval.duration == 86_400 {
+            let key = Self.dayKey(from: day.start, calendar: calendar)
+            if Self.dayKey(from: day.end, calendar: calendar) == key { day.key = key }
         }
-        return key
+        knownDays.append(day)
+        lastKnownDay = day
+        return day
     }
 
     /// Add a priced row's tokens + cost, attributed to `model` on `day`.
