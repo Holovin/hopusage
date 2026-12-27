@@ -9,9 +9,8 @@ extension CodexProvider {
     /// the source against what the probe last read or wrote there, not against the working copy.
     func refreshAccount() async -> ProviderSnapshot {
         for _ in 0..<2 {
-            var candidates = authStore.loadAuthCandidates()
-            if let keychain = await loadOffMainActor({ [authStore] in authStore.loadKeychainAuth() }) {
-                candidates.append(keychain)
+            let candidates = await loadOffMainActor { [authStore] in
+                authStore.loadAuthCandidates() + [authStore.loadKeychainAuth()].compactMap { $0 }
             }
             var changed = false
             for candidate in candidates {

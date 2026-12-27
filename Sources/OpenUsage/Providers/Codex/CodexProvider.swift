@@ -85,23 +85,19 @@ final class CodexProvider: ProviderRuntime {
         // Same sources as `refresh()`: auth.json candidates first, keychain as the fallback. Only a
         // usable access token counts (see `hasUsableAccessToken`) — an API-key-only auth.json can't
         // serve the usage API, so seeding it on would just show an error row.
-        let fileCandidates = authStore.loadAuthCandidates()
-        if fileCandidates.contains(where: \.hasUsableAccessToken) {
-            return true
-        }
-        let keychain = await loadOffMainActor { [authStore] in authStore.loadKeychainAuth() }
-        if let keychain { return keychain.hasUsableAccessToken }
-        // A Keychain login macOS hasn't let OpenUsage read yet is still a login on this Mac. An account
-        // card can't tell whose login it is without reading it.
-        guard authStore.expectedIdentity == nil else { return false }
-        return await loadOffMainActor { [authStore] in
-            authStore.keychain.genericPasswordExists(service: CodexAuthStore.keychainService) == true
+        await loadOffMainActor { [authStore] in
+            if authStore.loadAuthCandidates().contains(where: \.hasUsableAccessToken) { return true }
+            if let keychain = authStore.loadKeychainAuth() { return keychain.hasUsableAccessToken }
+            // A Keychain login macOS hasn't let OpenUsage read yet is still a login on this Mac. An account
+            // card can't tell whose login it is without reading it.
+            guard authStore.expectedIdentity == nil else { return false }
+            return authStore.keychain.genericPasswordExists(service: CodexAuthStore.keychainService) == true
         }
     }
 
     func refresh() async -> ProviderSnapshot {
         if authStore.expectedIdentity != nil { return await refreshAccount() }
-        let fileCandidates = authStore.loadAuthCandidates()
+        let fileCandidates = await loadOffMainActor { [authStore] in authStore.loadAuthCandidates() }
         var lastFallbackError: Error?
 
         for candidate in fileCandidates {
@@ -152,7 +148,7 @@ final class CodexProvider: ProviderRuntime {
             // The `codex` CLI may have rotated the token on disk since we loaded it. Re-read the live
             // credential first and adopt its (newer) access token — refreshing our stale copy would send
             // an already-rotated refresh_token and trip `refresh_token_reused` (issue #516).
-            if let live = await reloadLiveAuth(source: authState.source),
+            if let live = await authStore.reload(authState.source),
                let liveToken = live.auth.tokens?.accessToken, !liveToken.isEmpty {
                 authState = live
                 onDisk = live
@@ -349,27 +345,12 @@ final class CodexProvider: ProviderRuntime {
         )
     }
 
-    /// Re-reads the credential from its original source (the same on-disk file or keychain entry) so a
-    /// token the `codex` CLI rotated out-of-band is picked up before we attempt our own refresh. Reads
-    /// only that one source — matching how `codex` reads the single `auth.json` from `CODEX_HOME` —
-    /// rather than re-scanning every candidate path.
-    private func reloadLiveAuth(source: CodexAuthState.Source) async -> CodexAuthState? {
-        switch source {
-        case .file(let path):
-            return authStore.loadAuth(at: path)
-        case .keychain(let account):
-            return await loadOffMainActor { [authStore] in authStore.loadKeychainAuth(account: account) }
-        case .pi(let source):
-            return authStore.loadPiAuth(source)
-        }
-    }
-
     private func refreshAccessToken(
         authState: inout CodexAuthState, onDisk: inout CodexAuthState, refreshToken: String
     ) async throws -> String {
         let response = try await usageClient.refreshToken(refreshToken)
         // A login that changed while our request was in flight is newer than ours; never write over it.
-        guard await reloadLiveAuth(source: authState.source) == onDisk else {
+        guard await authStore.reload(authState.source) == onDisk else {
             AppLog.warn(LogTag.auth("codex"), "login changed while refreshing the token; keeping the login on disk")
             throw CodexAuthError.tokenConflict
         }

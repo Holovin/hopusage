@@ -57,11 +57,20 @@ extension CodexAuthStore {
         return writableAuthHomes.contains(CodexHomeScanner.canonicalHome((path as NSString).deletingLastPathComponent))
     }
 
-    func isCurrent(_ candidate: CodexAuthState) async -> Bool {
-        switch candidate.source {
-        case .file(let path): loadAuth(at: path) == candidate
-        case .keychain(let account): await loadOffMainActor { loadKeychainAuth(account: account) } == candidate
-        case .pi(let source): loadPiAuth(source) == candidate
+    /// Re-reads the credential from its original source (the same on-disk file, Keychain entry, or pi
+    /// login), so a token its owner rotated out-of-band is picked up. Reads only that one source, not
+    /// every candidate path, and never a kept copy: conflict checks depend on it being fresh.
+    func reload(_ source: CodexAuthState.Source) async -> CodexAuthState? {
+        await loadOffMainActor {
+            switch source {
+            case .file(let path): loadAuth(at: path)
+            case .keychain(let account): loadKeychainAuth(account: account)
+            case .pi(let source): loadPiAuth(source)
+            }
         }
+    }
+
+    func isCurrent(_ candidate: CodexAuthState) async -> Bool {
+        await reload(candidate.source) == candidate
     }
 }
