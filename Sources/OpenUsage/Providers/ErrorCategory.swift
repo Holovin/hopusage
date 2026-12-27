@@ -3,7 +3,8 @@ import Foundation
 /// A stable, machine-readable bucket for a refresh failure, so telemetry can group "what kind of
 /// errors happen" without sending the free-form (localized, user-facing) error message — which is not
 /// groupable and risks leaking detail. Every provider error enum maps its cases to one of these via
-/// `CategorizedError`; the raw values are the strings reported to telemetry, so keep them stable.
+/// `CategorizedError` (fork: except the API row errors, see "Provider conformances" below); the raw
+/// values are the strings reported to telemetry, so keep them stable.
 ///
 /// `notLoggedIn` is split out deliberately: a large share of refresh "failures" are simply providers
 /// the user has not authenticated, which is expected noise rather than a bug — keeping it as its own
@@ -40,7 +41,7 @@ enum ErrorCategory: String, Sendable, CaseIterable, Codable {
     }
 }
 
-/// An error that knows its own telemetry bucket. Conformed by every provider error enum below so the
+/// An error that knows its own telemetry bucket. Conformed by the provider error enums below so the
 /// classification lives next to the cases it describes and stays exhaustive as cases are added.
 protocol CategorizedError: Error {
     var errorCategory: ErrorCategory { get }
@@ -50,6 +51,10 @@ protocol CategorizedError: Error {
 //
 // Retroactive conformances kept in one file so the full mapping is reviewable at a glance and a new
 // error case forces a compile error here (exhaustive switches) rather than silently falling to `.other`.
+//
+// Fork: the API Usage / API Balance errors (`OpenAIAPI*`, `ClaudeAPI*`, `OpenCodeConsole*`) have no
+// category. They reach a snapshot only as text (a warning, or for OpenCode an error with an explicit
+// `.other`), never through `ProviderSnapshot.error(provider:error:)`.
 
 extension ClaudeAuthError: CategorizedError {
     var errorCategory: ErrorCategory {
@@ -205,70 +210,6 @@ extension OpenCodeUsageError: CategorizedError {
         case .connectionFailed: .network
         case .invalidResponse: .decoding
         case .requestFailed(let status): ErrorCategory.http(status)
-        }
-    }
-}
-
-extension OpenAIAPIAuthError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .missingKey: .notLoggedIn
-        case .invalidKey: .authInvalid
-        case .saveFailed, .deleteFailed: .other
-        }
-    }
-}
-
-extension OpenAIAPIUsageError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .connectionFailed: .network
-        case .invalidResponse, .incompleteResults: .decoding
-        case .requestFailed(let status): ErrorCategory.http(status)
-        case .rateLimited: ErrorCategory.http(429)
-        }
-    }
-}
-
-extension ClaudeAPIAuthError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .missingKey: .notLoggedIn
-        case .invalidKey: .authInvalid
-        case .saveFailed, .deleteFailed: .other
-        }
-    }
-}
-
-extension ClaudeAPIUsageError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .connectionFailed: .network
-        case .invalidResponse, .incompleteResults: .decoding
-        case .requestFailed(let status): ErrorCategory.http(status)
-        case .rateLimited: ErrorCategory.http(429)
-        }
-    }
-}
-
-extension OpenCodeConsoleAuthError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .missingKey: .notLoggedIn
-        case .invalidKey: .authInvalid
-        case .saveFailed, .deleteFailed: .other
-        }
-    }
-}
-
-extension OpenCodeConsoleError: CategorizedError {
-    var errorCategory: ErrorCategory {
-        switch self {
-        case .connectionFailed: .network
-        case .invalidResponse: .decoding
-        case .requestFailed(let status): ErrorCategory.http(status)
-        case .rateLimited: ErrorCategory.http(429)
-        case .forbidden, .missingScope: .authInvalid
         }
     }
 }
