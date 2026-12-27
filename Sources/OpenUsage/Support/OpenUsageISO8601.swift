@@ -78,14 +78,14 @@ enum OpenUsageISO8601 {
         return s[head] + frac + zone
     }
 
-    /// Head, optional fraction, optional zone; a missing zone means UTC. Compiled once: log scans parse
-    /// one timestamp per line.
+    /// Head, optional fraction, optional zone; a missing zone means UTC. Compiled once: a log whose
+    /// timestamps `canonicalDate` does not read needs it on every line.
     private static let timestampRegex = try! NSRegularExpression(
         pattern: #"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$"#
     )
 
-    // ISO8601DateFormatter is expensive to construct and is hit on every log line and local-API encode, so
-    // the two fixed configurations are built once. Log scans parse on several threads at a time, off the
+    // ISO8601DateFormatter is expensive to construct and serves every timestamp `canonicalDate` does not
+    // read and every formatted date, so the two fixed configurations are built once. Log scans parse on several threads at a time, off the
     // main actor: `ISO8601DateFormatter` is thread-safe for parsing/formatting, and `nonisolated(unsafe)`
     // shares the two instances, which are never changed after creation.
     private nonisolated(unsafe) static let fractionalFormatter = makeFormatter(fractionalSeconds: true)
