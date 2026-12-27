@@ -72,6 +72,19 @@ final class DailyUsageAccumulatorDayKeyTests: XCTestCase {
         }
     }
 
+    /// The astronomical Islamic calendar starts this month in the middle of an ordinary 24-hour day.
+    func testMatchesTheStaticKeyWhenTheMonthChangesDuringADay() throws {
+        let sydney = try calendar("Australia/Sydney", .islamic)
+        let morning = try date("2025-04-27T15:00:00Z")
+        let afternoon = try date("2025-04-28T05:00:00Z")
+        XCTAssertEqual(sydney.startOfDay(for: morning), sydney.startOfDay(for: afternoon))
+        XCTAssertNotEqual(
+            DailyUsageAccumulator.dayKey(from: morning, calendar: sydney),
+            DailyUsageAccumulator.dayKey(from: afternoon, calendar: sydney)
+        )
+        assertMatches(dates(around: afternoon), sydney)
+    }
+
     /// The last clock change before 2027 in every zone.
     func testMatchesTheStaticKeyInEveryZone() throws {
         let end = try date("2027-01-01T00:00:00Z")

@@ -56,7 +56,10 @@ struct DailyUsageAccumulator {
         if let interval = calendar.dateInterval(of: .day, for: date), interval.duration == 86_400 {
             let day = KnownDay(start: interval.start, end: interval.end.addingTimeInterval(-0.001), key: key)
             // `date` may lie outside (the second half of a split day); its key says nothing then.
-            if date >= day.start, date < day.end {
+            // The astronomical Islamic calendar can start a month during a day, so both ends must agree.
+            if date >= day.start, date < day.end,
+               Self.dayKey(from: day.start, calendar: calendar) == key,
+               Self.dayKey(from: day.end, calendar: calendar) == key {
                 knownDays.append(day)
                 lastKnownDay = day
             }
