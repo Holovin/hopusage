@@ -31,7 +31,7 @@ struct EmptyDashboardView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 3)
             }
-            .onboardingPrimaryAction()
+            .glassButtonStyle(prominent: true)
             .controlSize(.large)
         }
         .frame(maxWidth: .infinity)

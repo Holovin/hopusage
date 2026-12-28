@@ -97,18 +97,18 @@ struct FirstLaunchWelcomeView: View {
                 setup.skip()
                 finish()
             }
-                .onboardingSecondaryAction()
+                .glassButtonStyle()
                 .disabled(setup.isDetecting || setup.isConnecting)
             Spacer()
             if setup.hasAttemptedConnection, setup.hasFailures {
                 Button("Retry") { connect() }
-                    .onboardingSecondaryAction()
+                    .glassButtonStyle()
                     .disabled(setup.isConnecting)
             }
             Button(primaryActionTitle) {
                 if setup.hasAttemptedConnection { finish() } else { connect() }
             }
-            .onboardingPrimaryAction()
+            .glassButtonStyle(prominent: true)
             .keyboardShortcut(.defaultAction)
             .disabled(setup.isDetecting || setup.isConnecting || (!setup.hasAttemptedConnection && setup.selectedIDs.isEmpty))
         }

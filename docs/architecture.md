@@ -105,7 +105,7 @@ HopUsage runs on macOS 15 (Sequoia) and later. It is built against the latest SD
 on macOS 26 (Tahoe) it uses the system's Liquid Glass controls, and on macOS 15 it falls back to the
 standard controls with the same behavior (the footer still pins, the buttons keep their states). Most
 of those version checks live in a single file, `Support/LiquidGlassFallbacks.swift`; the exceptions are
-the welcome screen (`OnboardingGlassStyle`, `FirstLaunchWelcomeView`) and `TooMuchTransparencyEffect`.
+the welcome screen (`FirstLaunchWelcomeView`) and `TooMuchTransparencyEffect`.
 
 The release build (fork: `script/fork_release.sh`, ad-hoc signed and not notarized) ships a universal binary (arm64 + x86_64), so a single DMG runs
 natively on both Apple Silicon and Intel Macs. The dev build (`script/build_and_run.sh`) stays host-arch
