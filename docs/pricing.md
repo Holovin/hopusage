@@ -1,6 +1,6 @@
 # Model Pricing
 
-How HopUsage turns token counts into the estimated dollars on the Claude, Codex, Antigravity, Grok Build (formerly Cursor), and Grok spend tiles. Grok uses the cost recorded in its session logs when available and only estimates older turns without one. OpenRouter, OpenCode, and Gh Copilot do not use these estimates because their sources already report the cost directly.
+How HopUsage turns token counts into the estimated dollars on the Claude, Codex, Antigravity, Grok Build (formerly Cursor), and Grok spend tiles. Grok uses the cost recorded in its session logs when available and only estimates older turns without one. OpenRouter, OpenCode, and Copilot do not use these estimates because their sources already report the cost directly.
 
 ## Where prices come from
 

@@ -57,7 +57,8 @@ final class CopilotCLIProviderTests: XCTestCase {
         let provider = CopilotProvider.cli(defaults: UserDefaults(suiteName: #function)!)
 
         XCTAssertEqual(provider.provider.id, "copilot-cli")
-        XCTAssertEqual(provider.provider.displayName, "Gh Copilot")
+        XCTAssertEqual(provider.provider.displayName, "Copilot")
+        XCTAssertEqual(CopilotProvider().provider.displayName, "Gh Copilot")
         XCTAssertEqual(
             provider.widgetDescriptors.map(\.id),
             ["copilot-cli.premium", "copilot-cli.today", "copilot-cli.yesterday", "copilot-cli.trend", "copilot-cli.period",
@@ -72,7 +73,7 @@ final class CopilotCLIProviderTests: XCTestCase {
 
     func testAppSpecificErrorsWhenSignedOutOrRejected() async {
         let signedOut = CopilotProvider(
-            provider: CopilotProvider.makeProvider(id: CopilotProvider.cliProviderID, displayName: "Gh Copilot"),
+            provider: CopilotProvider.makeProvider(id: CopilotProvider.cliProviderID, displayName: "Copilot"),
             authStore: CopilotCLIAuthStore(files: FakeFiles(), keychain: AccountKeychain())
         )
         let signedOutSnapshot = await signedOut.refresh()
@@ -80,7 +81,7 @@ final class CopilotCLIProviderTests: XCTestCase {
         XCTAssertEqual(signedOutSnapshot.lines, [.badge(label: MetricLine.errorBadgeLabel, text: CopilotAuthError.appNotLoggedIn.errorDescription!, colorHex: "#EF4444")])
 
         let rejected = CopilotProvider(
-            provider: CopilotProvider.makeProvider(id: CopilotProvider.cliProviderID, displayName: "Gh Copilot"),
+            provider: CopilotProvider.makeProvider(id: CopilotProvider.cliProviderID, displayName: "Copilot"),
             authStore: CopilotCLIAuthStore(
                 files: FakeFiles([CopilotCLIAuthStore.configPath: #"{ "lastLoggedInUser": { "host": "https://github.com", "login": "work" } }"#]),
                 keychain: AccountKeychain(["https://github.com:work": "gho_work"])

@@ -37,7 +37,7 @@ enum DefaultLayout {
         "copilot.premium", "copilot.extra", "copilot.orgCredits", "copilot.orgSpend",
         "copilot.chat", "copilot.completions",
 
-        // Gh Copilot: Credits, Today, Yesterday, Usage Trend, and This Period; the other
+        // Copilot: Credits, Today, Yesterday, Usage Trend, and This Period; the other
         // meters and Last 30 Days are opt-in.
         "copilot-cli.premium", "copilot-cli.today", "copilot-cli.yesterday", "copilot-cli.trend", "copilot-cli.period",
 
@@ -99,12 +99,12 @@ enum DefaultLayout {
         "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage",
         "cursor.grokBot", "cursor.onDemand", "cursor.requests", "cursor.credits",
         "cursor.today", "cursor.yesterday", "cursor.last30",
-        // Copilot: Credits (the metered premium pool) + Extra Usage stay above the fold; the org
+        // Gh Copilot: Credits (the metered premium pool) + Extra Usage stay above the fold; the org
         // billing pair (org-managed Business/Enterprise seats) and Chat + Completions sit below the
         // caret. Chat/Completions carry real counts on free only — on paid they're unlimited
         // (suppressed), so they read "No data" there.
         "copilot.orgCredits", "copilot.orgSpend", "copilot.chat", "copilot.completions",
-        // Gh Copilot: the opt-in meters, Extra Usage, and Last 30 Days sit below the caret.
+        // Copilot: the opt-in meters, Extra Usage, and Last 30 Days sit below the caret.
         "copilot-cli.orgCredits", "copilot-cli.orgSpend", "copilot-cli.chat", "copilot-cli.completions",
         "copilot-cli.extra", "copilot-cli.last30",
         "devin.extra",

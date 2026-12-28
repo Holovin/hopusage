@@ -13,11 +13,12 @@ and adds on top:
 - **Backported fixes** from OpenUsage 0.8.x (Claude Max and Ultra plan names, Claude Extra Usage in
   your billing currency, Antigravity's Gemini quotas, Ollama free plans, Grok pay-as-you-go in dollars,
   named rate limit resets, Cursor shown as Grok Build, and more — see the [changelog](CHANGELOG.md)).
-- **[Gh Copilot](docs/providers/copilot-cli.md).** The Copilot card only reads the token
-  of an editor plugin (`~/.config/github-copilot`) or the GitHub CLI (`gh`), never the login of the
-  GitHub Copilot desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or
-  none. This separate card reads the app's login and adds its spend per day, for the current billing
-  period, and per model.
+- **[Copilot](docs/providers/copilot-cli.md) & [Gh Copilot](docs/providers/copilot.md).** The
+  original card (renamed **Gh Copilot**) only reads the token of an editor plugin
+  (`~/.config/github-copilot`) or the GitHub CLI (`gh`), never the login of the GitHub Copilot
+  desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or none. The
+  **Copilot** card reads the app's login and adds its spend per day, for the current billing period,
+  and per model.
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
   organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
   days of Zen spend, without Go plan usage, and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
@@ -39,7 +40,7 @@ and adds on top:
   and **Share Screenshot ▸ All** puts every provider card in one image, open or collapsed as on the dashboard.
 - **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter
   style, absolute reset times, pacing always visible, nothing pinned to the menu bar, and the provider order
-  Claude, Codex, Antigravity, OpenCode, Gh Copilot, Grok Build, then the rest alphabetically.
+  Claude, Codex, Antigravity, OpenCode, Copilot, Grok Build, then the rest alphabetically.
 - **Fork build:** telemetry, self-updates, and iCloud Sync are switched off (the app is signed without
   an Apple developer certificate and isn't notarized); model prices are fetched from this repository
   instead of the original project's site, and also cover Claude Opus 5.6 and Sonnet 5.6 and

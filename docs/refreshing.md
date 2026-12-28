@@ -31,7 +31,7 @@ other's fresher data, and the dashboard shows the newer result the cache kept.
 
 A cached value only counts as *fresh* (skip-a-refresh fresh) when it was fetched **during the current running session**. So a value cached in an earlier session always re-fetches on the first pass after launch — you still see it instantly, but the app never waits out the old interval before getting live numbers. This matters after an update: a new app version refreshes right away instead of showing the previous version's data until its interval lapses. Within a session, a freshly fetched value then counts as fresh for one refresh interval before the next pass re-fetches it.
 
-Claude, Codex, Grok, Gh Copilot, and pi spend history has a separate local-log parse cache under
+Claude, Codex, Grok, Copilot, and pi spend history has a separate local-log parse cache under
 `~/Library/Application Support/HopUsage/log-scan-cache/`. It stores parsed usage events before HopUsage
 applies model-rate estimates, so pricing updates take effect without re-reading unchanged JSONL. On
 relaunch, an entry is reused only when its path, size, modification time, and parser version still match.

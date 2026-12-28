@@ -8,7 +8,7 @@ final class ProviderCatalogOrderTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "ProviderCatalogOrderTests.\(UUID().uuidString)")!
         XCTAssertEqual(ProviderCatalog.make(defaults: defaults).map(\.provider.id), [
             "claude", "codex", "antigravity", "opencode", "copilot-cli", "cursor",
-            "copilot", "devin", "grok", "ollama", "openrouter", "zai"
+            "devin", "copilot", "grok", "ollama", "openrouter", "zai"
         ])
     }
 }

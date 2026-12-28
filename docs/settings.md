@@ -6,7 +6,7 @@ Settings lives inside the popover — there is no separate window. Open it with 
 
 | Setting | Options | What it does |
 |---|---|---|
-| Show Total Spend | on/off | Whether the cross-provider [Total Spend](dashboard.md#total-spend) card shows at the top of the dashboard. Off by default in this fork; when on, the card appears whenever at least one enabled provider tracks spend (Claude, Codex, Antigravity, OpenCode, Gh Copilot, Grok Build, or Grok). |
+| Show Total Spend | on/off | Whether the cross-provider [Total Spend](dashboard.md#total-spend) card shows at the top of the dashboard. Off by default in this fork; when on, the card appears whenever at least one enabled provider tracks spend (Claude, Codex, Antigravity, OpenCode, Copilot, Grok Build, or Grok). |
 | Launch at Login | on/off | Registers the app as a login item (the system's login-item registry is the source of truth). |
 | Global Shortcut | record a shortcut | Global shortcut that toggles the popover from anywhere. Click the field and press a combo; the ⓧ clears it and disables the shortcut. |
 

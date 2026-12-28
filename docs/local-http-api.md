@@ -113,8 +113,8 @@ that currency's lowercase code as `unit` (`eur`), with or without a monthly cap.
 | Codex | `session`, `weekly`, `credits`, `creditValue`, `rateLimitResets` |
 | Grok Build | `totalUsage`, `grokBot`, `autoUsage`, `apiUsage`, `onDemand`, `requests`, `credits` |
 | Antigravity | `geminiSession`, `geminiWeekly`, `nonGeminiSession`, `nonGeminiWeekly` |
-| Copilot | `premiumCredits`, `extraUsage`, `orgCredits`, `orgSpend`, `chat`, `completions` |
-| Gh Copilot (`copilot-cli`) | Same as Copilot |
+| Gh Copilot (`copilot`) | `premiumCredits`, `extraUsage`, `orgCredits`, `orgSpend`, `chat`, `completions` |
+| Copilot (`copilot-cli`) | Same as Gh Copilot |
 | Devin | `daily`, `weekly`, `extraUsageBalance` |
 | Grok | `weekly` |
 | Ollama | `session`, `weekly`, `monthly`, `purchasedCredits` |

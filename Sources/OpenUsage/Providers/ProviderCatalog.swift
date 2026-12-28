@@ -10,7 +10,7 @@ enum ProviderCatalog {
         codex: CodexAccountDiscovery = CodexAccountDiscovery(),
         claudeIdentityKeys: [String: String] = [:]
     ) -> [ProviderRuntime] {
-        // Fork: default provider order is Claude, Codex, Antigravity, OpenCode, Gh Copilot,
+        // Fork: default provider order is Claude, Codex, Antigravity, OpenCode, Copilot,
         // Grok Build (Cursor), then the rest alphabetically by display name.
         var providers: [ProviderRuntime]
         if claudeCards.isEmpty {
@@ -75,8 +75,8 @@ enum ProviderCatalog {
             OpenCodeProvider(consoleUsage: OpenCodeConsoleUsage(cardID: "opencode", defaults: defaults)),
             CopilotProvider.cli(defaults: defaults),
             CursorProvider(),
-            CopilotProvider(defaults: defaults),
             DevinProvider(),
+            CopilotProvider(defaults: defaults),
             GrokProvider(),
             OllamaProvider(),
             OpenRouterProvider(),

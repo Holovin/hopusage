@@ -7,11 +7,11 @@ final class CopilotProvider: ProviderRuntime {
     /// standard card's key; every card keys it by its own id (`billingOrgKey`).
     static let billingOrgDefaultsKey = "copilot.billingOrg"
 
-    /// Id of the "Gh Copilot" card, which reads the GitHub Copilot desktop app / `copilot`
+    /// Id of the "Copilot" card, which reads the GitHub Copilot desktop app / `copilot`
     /// CLI login instead of editor and GitHub CLI tokens.
     static let cliProviderID = "copilot-cli"
 
-    static func makeProvider(id: String = "copilot", displayName: String = "Copilot") -> Provider {
+    static func makeProvider(id: String = "copilot", displayName: String = "Gh Copilot") -> Provider {
         Provider(
             id: id,
             displayName: displayName,
@@ -23,10 +23,10 @@ final class CopilotProvider: ProviderRuntime {
         )
     }
 
-    /// The "Gh Copilot" card: same meters as Copilot, token from `~/.copilot` + Keychain.
+    /// The "Copilot" card: same meters as Gh Copilot, token from `~/.copilot` + Keychain.
     static func cli(defaults: UserDefaults = .standard) -> CopilotProvider {
         CopilotProvider(
-            provider: makeProvider(id: cliProviderID, displayName: "Gh Copilot"),
+            provider: makeProvider(id: cliProviderID, displayName: "Copilot"),
             authStore: CopilotCLIAuthStore(),
             defaults: defaults,
             usageScanner: CopilotCLIUsageScanner()
@@ -39,7 +39,7 @@ final class CopilotProvider: ProviderRuntime {
     let orgBillingClient: CopilotOrgBillingClient
     let defaults: UserDefaults
     let now: @Sendable () -> Date
-    /// Local usage log of the Copilot desktop app / CLI; only the "Gh Copilot" card has one.
+    /// Local usage log of the Copilot desktop app / CLI; only the "Copilot" card has one.
     let usageScanner: CopilotCLIUsageScanner?
 
     init(
