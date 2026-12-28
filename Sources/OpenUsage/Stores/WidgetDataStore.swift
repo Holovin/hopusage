@@ -368,7 +368,7 @@ final class WidgetDataStore {
             if localSnapshots[providerID] != cached {
                 localSnapshots[providerID] = cached
                 requestSnapshotRebuild()
-                resetNotices?.observe(cached, providerID: providerID, account: ownerBefore)
+                observeResets(cached, providerID: providerID, account: ownerBefore)
             }
             return .cacheHit
         }
@@ -485,7 +485,7 @@ final class WidgetDataStore {
             localSnapshots[providerID] = snapshot
         }
         if let published = localSnapshots[providerID] {
-            resetNotices?.observe(published, providerID: providerID, account: ownerAfter)
+            observeResets(published, providerID: providerID, account: ownerAfter)
         }
         if !persistNow { deferredOwners[providerID] = ownerAfter }
         requestSnapshotRebuild()
@@ -493,6 +493,21 @@ final class WidgetDataStore {
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         onRefreshOutcome?(providerID, .refreshed, nil, force)
         return .refreshed
+    }
+
+    /// Fork: feeds a reading to the early-reset notices with the limits turned on for the card, a row's
+    /// companions (Fable under Weekly) included. Cards without a resolved owner use the account the
+    /// provider recorded itself, when it did.
+    private func observeResets(_ snapshot: ProviderSnapshot, providerID: String, account: String?) {
+        guard let resetNotices else { return }
+        let shown = orderedDescriptors()
+            .filter { $0.providerID == providerID }
+            .flatMap { [$0] + $0.companions }
+            .map(\.metricLabel)
+        resetNotices.observe(
+            snapshot, providerID: providerID,
+            account: account ?? snapshot.producedByAccount, shownLimits: Set(shown)
+        )
     }
 
     /// A card whose current owner is known must not keep painting a snapshot another account

@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import OpenUsage
 
-/// Fork: "• Reset was 14:20" on a Codex card — shown after an early server reset, kept until the user has
+/// Fork: "• Reset was 14:20" on a card — shown after an early server reset, kept until the user has
 /// seen it and a reset limit is in use again.
 @MainActor
 final class ResetNoticeTests: XCTestCase {
@@ -21,7 +21,8 @@ final class ResetNoticeTests: XCTestCase {
     /// One reading `after` seconds from the start; the weekly window resets at `resetsIn` from the start.
     private func observe(
         _ store: ResetNoticeStore, after: TimeInterval, weekly: Double, session: Double = 0,
-        resetsIn: TimeInterval? = nil, account: String? = "a", card: String = "codex"
+        resetsIn: TimeInterval? = nil, account: String? = "a", card: String = "codex",
+        shown: Set<String> = ["Session", "Weekly"]
     ) {
         let weeklyReset = start.addingTimeInterval(resetsIn ?? 3 * day)
         store.observe(
@@ -35,7 +36,7 @@ final class ResetNoticeTests: XCTestCase {
                 ],
                 refreshedAt: start.addingTimeInterval(after)
             ),
-            providerID: card, account: account
+            providerID: card, account: account, shownLimits: shown
         )
     }
 
@@ -113,14 +114,54 @@ final class ResetNoticeTests: XCTestCase {
         XCTAssertEqual(store.notice(for: "codex")?.at, start.addingTimeInterval(2 * 3600))
     }
 
-    func testOnlyCodexCardsAreTracked() {
+    func testEveryProvidersCardIsTrackedOnItsOwn() {
         let store = ResetNoticeStore(defaults: defaults)
-        for card in ["claude", "codex@ab12cd34"] {
+        for card in ["claude", "codex@ab12cd34", "antigravity"] {
             observe(store, after: 0, weekly: 100, card: card)
             observe(store, after: 5 * minute, weekly: 0, card: card)
+            XCTAssertNotNil(store.notice(for: card), card)
         }
-        XCTAssertNil(store.notice(for: "claude"))
-        XCTAssertNotNil(store.notice(for: "codex@ab12cd34"))
+        XCTAssertNil(store.notice(for: "codex"))
+    }
+
+    func testAResetOfALimitTurnedOffShowsNothing() {
+        let store = ResetNoticeStore(defaults: defaults)
+        observe(store, after: 0, weekly: 100, shown: ["Session"])
+        observe(store, after: 5 * minute, weekly: 0, shown: ["Session"])
+        XCTAssertNil(store.notice(for: "codex"))
+    }
+
+    /// The case this was missing for: Antigravity's weekly pool dropped to 0% days before its reset. The
+    /// Other pool, reset at the same moment, is off and stays out of the notice.
+    func testAnAntigravityRefreshNotesItsShownPools() async throws {
+        let antigravity = AntigravityProvider()
+        let notices = ResetNoticeStore(defaults: defaults)
+        let shown = antigravity.widgetDescriptors.filter { $0.id != AntigravityMetric.claudeWeeklyID }
+        let weekly = [AntigravityMetric.geminiWeeklyID, AntigravityMetric.claudeWeeklyID].map { id in
+            antigravity.widgetDescriptors.first { $0.id == id }!.metricLabel
+        }
+        func snapshot(used: Double, after: TimeInterval) -> ProviderSnapshot {
+            ProviderSnapshot(
+                providerID: "antigravity", displayName: "Antigravity",
+                lines: weekly.map {
+                    .progress(label: $0, used: used, limit: 100, format: .percent,
+                              resetsAt: start.addingTimeInterval(6 * day), periodDurationMs: Int(7 * day) * 1000)
+                },
+                refreshedAt: start.addingTimeInterval(after)
+            )
+        }
+        notices.observe(snapshot(used: 30, after: 0), providerID: "antigravity", account: nil, shownLimits: [])
+        let data = WidgetDataStore(
+            registry: WidgetRegistry(providers: [antigravity.provider], descriptors: antigravity.widgetDescriptors),
+            providers: [TestProviderRuntime(
+                provider: antigravity.provider, descriptors: antigravity.widgetDescriptors,
+                snapshot: snapshot(used: 0, after: 5 * minute)
+            )],
+            cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots", ttl: 600, now: { Date() }),
+            defaults: defaults, orderedDescriptors: { shown }, resetNotices: notices
+        )
+        await data.refreshAll()
+        XCTAssertEqual(notices.notice(for: "antigravity")?.limits, [weekly[0]])
     }
 
     func testARefreshFeedsTheStore() async {

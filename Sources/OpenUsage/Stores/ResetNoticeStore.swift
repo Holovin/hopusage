@@ -58,19 +58,14 @@ final class ResetNoticeStore {
         }
     }
 
-    /// Only Codex cards (each account's included) show the notice.
-    static func isTracked(_ providerID: String) -> Bool {
-        ProviderAccountID.family(of: providerID) == "codex"
-    }
-
     func notice(for providerID: String) -> Notice? {
         cards[providerID]?.notice
     }
 
     /// Compares a fresh snapshot with the previous one. `account` is the login that produced it: another
-    /// account starts over instead of looking like a reset.
-    func observe(_ snapshot: ProviderSnapshot, providerID: String, account: String?) {
-        guard Self.isTracked(providerID) else { return }
+    /// account starts over instead of looking like a reset. `shownLimits` are the limits turned on for the
+    /// card: a reset of one the user doesn't see would leave a notice they can't explain or clear.
+    func observe(_ snapshot: ProviderSnapshot, providerID: String, account: String?, shownLimits: Set<String>) {
         let now = snapshot.refreshedAt
         var limits: [String: Reading.Limit] = [:]
         var periods: [String: TimeInterval] = [:]
@@ -90,7 +85,7 @@ final class ResetNoticeStore {
         guard now > previous.at else { return }
 
         let reset = limits.filter { label, limit in
-            PaceNotificationLogic.unexpectedReset(
+            shownLimits.contains(label) && PaceNotificationLogic.unexpectedReset(
                 usedFraction: limit.usedFraction,
                 resetsAt: limit.resetsAt,
                 previousUsedFraction: previous.limits[label]?.usedFraction,

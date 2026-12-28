@@ -12,7 +12,7 @@ Updates never change the providers you already have on or off — but when an up
 
 Each provider card opens with a header line inside the card — the provider's name, then its plan and mark at the right edge — then its **Always Visible** metrics. When a card is collapsed, On Demand metrics and quick links are hidden. Fork: click any empty spot of the card to expand it — the On Demand rows and quick links follow the Always Visible ones — and again to collapse. A caret in the middle of the card's header shows while the pointer is over the card (beside an early-reset note it moves to the free space before the plan). Open cards stay open across popover closes and app restarts. A provider with neither On Demand metrics nor quick links shows no caret.
 
-Fork: when Codex resets a limit before its scheduled time, the header also reads `• Reset was 14:20` beside the name until you've seen it and started using the limit again. See [Codex § Early resets](providers/codex.md#early-resets).
+Fork: when a provider resets a limit before its scheduled time, its header also reads `• Reset was 14:20` beside the name until you've seen it and started using the limit again. See [Early Resets](#early-resets).
 
 When you expand a card, the tucked-away metrics follow the Always Visible ones directly, with no divider, as a single-column list, so each detail row keeps the full card width.
 
@@ -61,6 +61,23 @@ model breakdowns are rebuilt from all synced Macs. Grok Build stays unchanged be
 already account-wide. Quotas, plans, balances, and provider errors always describe this Mac's refresh.
 
 Rows with a reset date tick every 30 seconds, so countdowns and pace stay live between refreshes.
+
+## Early Resets
+
+Fork: when a provider resets a percent limit before its scheduled time, the card's header says so beside
+the name: `• Reset was 14:20` (`Wed 14:20` on a later day, `15 Feb 14:20` after a week).
+
+- The note stays until you have had it on screen in the popover, however many background refreshes
+  or app restarts pass. After that it goes away once a limit that was reset is above 0% again; while
+  it reads 0%, the note stays.
+- It counts as a reset when usage drops by more than 1 point over 5 minutes before the scheduled
+  reset — the same rule as the Server Resets alert, whose toggle doesn't affect the note. Using a reset
+  credit or upgrading the plan looks the same to HopUsage and shows the note too.
+- Only limits turned on in Customize count.
+- Switching accounts doesn't show it on Claude, Codex, and Grok Build. HopUsage can't tell accounts
+  apart on the other cards, so there a switch to an account with less usage can look like a reset.
+- The time is when HopUsage noticed the reset, or the start of the new window when the provider reports
+  one that began since the previous refresh.
 
 ## Right-click menus
 
