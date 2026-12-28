@@ -4,6 +4,16 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.34-fork.0.8.2
+
+### Fork
+- Use less than half the CPU in the background: the footer's clock stops while the popover is closed, and refreshes read Gh Copilot's session logs and add up each day's usage with less work
+- Redraw only the caret when the pointer moves between cards, instead of the whole dashboard
+- Refresh every Codex card at once after a Fallback Model change, and drop a refresh already running for the old model, so its old estimates no longer appear after the change
+- Keep a renewed Grok login when another one changes in the same file while it is being saved
+- Price Codex cached input at the full input rate when models.dev lists a cache price that isn't a number, instead of assuming a 90% discount
+- Read Codex and Grok logins in the background, so a slow disk doesn't hold up the window
+
 ## v0.7.33-fork.0.8.2
 
 ### Fork
