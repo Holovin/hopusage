@@ -828,7 +828,7 @@ final class WidgetDataStore {
                 limitNoun: descriptor.sample.limitNoun,
                 infoNote: descriptor.sample.infoNote
             )
-            // Descriptor opt-in (session-window meters read "Not started" when unused); the fresh
+            // Descriptor opt-in (session-window meters show no reset when unused); the fresh
             // `.progress` result doesn't start from the sample, so carry the signal explicitly.
             result.sessionStartSignal = descriptor.sample.sessionStartSignal
             result.hidesResetAtZero = descriptor.sample.hidesResetAtZero

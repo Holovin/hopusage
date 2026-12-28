@@ -130,7 +130,7 @@ final class OpenCodeProviderTests: XCTestCase {
     func testNewSubOnePercentSessionRendersCountdownThroughProviderAndStore() async throws {
         // A session that just started still reads 0% (whole-percent API), but its rolling reset has
         // already moved inside the five-hour window. Through the full provider → store → widget-data
-        // path the Session row must show the reset countdown, never "Not started".
+        // path the Session row must show the reset countdown.
         let activeReset = now.addingTimeInterval(5 * 3600 - 30)
         let body: [String: Any] = [
             "usage": [
@@ -179,7 +179,7 @@ final class OpenCodeProviderTests: XCTestCase {
     func testUntouchedSessionRendersNotStartedThroughProviderAndStore() async throws {
         // An untouched session returns a placeholder reset around now + 5h.
         // Through the full provider → store → widget-data path, the Session row
-        // must drop the placeholder and render "Not started".
+        // must drop the placeholder and show no reset.
         let placeholderReset = now.addingTimeInterval(5 * 3600 + 0.5)
         let body: [String: Any] = [
             "usage": [
@@ -221,7 +221,7 @@ final class OpenCodeProviderTests: XCTestCase {
         XCTAssertEqual(data.used, 0)
         XCTAssertNil(data.resetsAt)
         XCTAssertTrue(data.isFreshSessionWindow(now: fixedNow))
-        XCTAssertEqual(data.boundedTrailingText(now: fixedNow), "Not started")
+        XCTAssertNil(data.boundedTrailingText(now: fixedNow))
     }
 
     func testRefreshNotLoggedInWhenNoKeyAndNoDatabase() async {

@@ -59,7 +59,7 @@ final class OpenCodeUsageMapperTests: XCTestCase {
 
     /// An untouched rolling window has nothing to roll off, so the API answers `resetsAt = now + 5h`
     /// and slides it forward every request. That placeholder is dropped at capture time so the Session
-    /// row reads "Not started" off the missing reset rather than counting down to a moving target.
+    /// row shows no reset rather than counting down to a moving target.
     func testUntouchedRollingWindowDropsPlaceholderReset() throws {
         let capturedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let placeholder = capturedAt.addingTimeInterval(5 * 3600 + 0.8) // live endpoint overshoots slightly
@@ -178,7 +178,7 @@ final class OpenCodeUsageMapperTests: XCTestCase {
 
     /// Weekly and monthly resets are calendar/billing instants that exist with or without usage, so the
     /// placeholder rule must not touch them — early in a cycle one sits a near-full period out, and
-    /// dropping it would strip a real countdown off a row that has no "Not started" state to fall to.
+    /// dropping it would strip a real countdown off a row that has no not-started state to fall to.
     func testFullPeriodWeeklyAndMonthlyResetsSurviveAtZeroUsage() throws {
         let capturedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let weeklyReset = capturedAt.addingTimeInterval(7 * 86_400)

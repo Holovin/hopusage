@@ -35,7 +35,7 @@ and adds on top:
   `1 Jan 10:00`); On Demand rows follow on a card's other rows with no divider line or gap, and a
   click on any empty spot of the card shows or hides them (a caret in the header's middle appears on
   hover); the Rate Limit Resets row and Codex's Extra Usage row hide while they read
-  zero, and Codex's limits show no reset time at 0%; the footer shows `Updated 3m ago` and the version under a line in the panel's background color, and the Options
+  zero, and a limit whose window hasn't begun shows no reset time; the footer shows `Updated 3m ago` and the version under a line in the panel's background color, and the Options
   items sit in every right-click menu. Shared screenshots match the dashboard card, without a tagline,
   and **Share Screenshot ▸ All** puts every provider card in one image, open or collapsed as on the dashboard.
 - **Different defaults:** Dark theme, 24-hour time, Reduce Animations on, Total Spend off, Used meter

@@ -92,8 +92,9 @@ struct WidgetData: Hashable, Sendable {
     /// Rate Limit Resets → "2 resets"). Set by the descriptor, so renaming the tile can't silently drop
     /// the suffix — replaces matching on the tile's title. `nil` for tiles that show the bare value.
     var traySuffix: String?
-    /// Session-window meters (Claude/OpenCode rolling 5-hour pools, Antigravity's pools) that read
-    /// "Not started" while the window hasn't begun — the value names the signal that detects that state,
+    /// Session-window meters (Claude/OpenCode rolling 5-hour pools, Antigravity's pools) that show
+    /// no reset while the window hasn't begun (fork: the original writes "Not started") —
+    /// the value names the signal that detects that state,
     /// because the providers report fresh windows differently (see `SessionStartSignal`). Set by those
     /// descriptors and carried through `WidgetDataStore.resolve`, so the treatment is a descriptor
     /// opt-in rather than a hardcoded widget-ID list in the model. `nil` for every other row.
@@ -565,8 +566,8 @@ extension WidgetData {
     func meterState(now: Date = Date()) -> MeterState {
         guard hasData, let limit, limit > 0 else { return hasData ? .level(.normal) : .noData }
         if roundedAtDisplayPrecision(limit - used) <= 0 { return .spent }
-        // A "Not started" session has nothing to pace yet — present a calm bar with no projection
-        // copy or tick, so the bar and its hover never contradict the trailing "Not started" label.
+        // A session that hasn't started has nothing to pace yet — present a calm bar with no projection
+        // copy or tick, so the bar and its hover never contradict the empty trailing edge.
         if isFreshSessionWindow(now: now) { return absoluteLevelState(used: used, limit: limit) }
 
         if let ctx = paceContext,
@@ -631,12 +632,12 @@ extension WidgetData {
 
     /// Trailing text on the bounded primary row, reset-display-mode aware. Priority mirrors
     /// `boundedSubtitle`, but a concrete reset honors `resetDisplayMode` (relative ⟷ absolute).
-    /// Claude and Antigravity session rows show "Not started" while the rolling window has not begun.
+    /// Fork: a session whose rolling window hasn't begun shows nothing, where the original writes
+    /// "Not started".
     func boundedTrailingText(now: Date = Date()) -> String? {
         guard hasData else { return Self.noDataSubtitle }
         if let subtitleOverride { return subtitleOverride }
-        if isFreshSessionWindow(now: now) { return "Not started" }
-        if isResetHiddenAtZero { return nil }
+        if isFreshSessionWindow(now: now) || isResetHiddenAtZero { return nil }
         if let resetsAt {
             return resetDisplayMode == .absolute
                 ? Formatters.resetAbsoluteLabel(at: resetsAt, now: now)
@@ -645,14 +646,14 @@ extension WidgetData {
         return boundedSubtitle // period cadence / dollar limit / count suffix — nothing to flip
     }
 
-    /// Session meters only (Claude/Antigravity/OpenCode): a "Not started" state for the current window
+    /// Session meters only (Claude/Antigravity/OpenCode): a not-started state for the current window
     /// when nothing has been spent in it yet, detected through the descriptor's `sessionStartSignal`
     /// (see `SessionStartSignal` for why each provider trusts its signal). Both signals read frozen
     /// snapshot fields, not a `resetsAt - now ≈ full period` window-timing test — that test is only
     /// valid the instant the snapshot is captured, then drifts every second until the next refresh,
     /// which split the headline from the label (headline "100% left" while the label fell back to
     /// "Resets in 5h"). `.zeroUsage` is additionally gated on `now < resetsAt`: once the reset has
-    /// passed the snapshot is stale, so we drop the "Not started" claim and let the row fall back to
+    /// passed the snapshot is stale, so we drop that claim and let the row fall back to
     /// the normal "Resets soon"/countdown formatting.
     func isFreshSessionWindow(now: Date = Date()) -> Bool {
         guard let signal = sessionStartSignal, hasData, limit != nil, used <= 0 else { return false }
@@ -678,15 +679,9 @@ extension WidgetData {
             && !isResetHiddenAtZero
     }
 
-    /// Hover copy explaining the "Not started" trailing label: the rolling session window only begins
-    /// once you send your first message, so there's no live countdown to show yet.
-    static let freshSessionTooltip = "Sessions start after you send your first message."
-
     /// Hover tooltip for the reset label: the *opposite* format from what's shown, mirroring the
-    /// original's `formatResetTooltipText`. A fresh ("Not started") session explains itself instead of
-    /// showing a reset time, since the window hasn't begun counting down.
+    /// original's `formatResetTooltipText`.
     func resetTooltip(now: Date = Date()) -> String? {
-        if isFreshSessionWindow(now: now) { return Self.freshSessionTooltip }
         guard hasResetLabel(now: now), let resetsAt else { return nil }
         return resetDisplayMode == .absolute
             ? Formatters.resetRelativeLabel(until: resetsAt, now: now)

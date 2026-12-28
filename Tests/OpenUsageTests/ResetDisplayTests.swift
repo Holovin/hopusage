@@ -83,7 +83,7 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertEqual(data.resetTooltip()?.hasPrefix("in "), true)      // opposite = relative
     }
 
-    func testFreshSessionWindowShowsNotStartedAndSuppressesPacing() {
+    func testFreshSessionWindowShowsNoResetAndSuppressesPacing() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let period: TimeInterval = 5 * 3600
         var data = WidgetData(title: "Session", icon: .providerMark("codex"), kind: .percent, used: 0, limit: 100)
@@ -91,9 +91,9 @@ final class ResetDisplayTests: XCTestCase {
         data.periodDurationMs = Int(period * 1000)
         data.resetsAt = now.addingTimeInterval(period / 2)
 
-        XCTAssertEqual(data.boundedTrailingText(now: now), "Not started")
+        XCTAssertNil(data.boundedTrailingText(now: now))
         XCTAssertFalse(data.hasResetLabel(now: now))
-        XCTAssertEqual(data.resetTooltip(now: now), WidgetData.freshSessionTooltip)
+        XCTAssertNil(data.resetTooltip(now: now))
 
         data.alwaysShowPacing = true
         let state = data.meterState(now: now)
@@ -132,7 +132,7 @@ final class ResetDisplayTests: XCTestCase {
     func testMissingResetDateSignalKeepsCountdownForSubOnePercentSession() {
         // #1160: Claude reports utilization in whole percents, so an in-flight session under 1% reads
         // used == 0 — but its reset date exists precisely because the window started. The row must show
-        // the normal countdown, never "Not started".
+        // the normal countdown.
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var data = WidgetData(title: "Session", icon: .providerMark("claude"), kind: .percent, used: 0, limit: 100)
         data.sessionStartSignal = .missingResetDate
@@ -143,11 +143,11 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertTrue(data.hasResetLabel(now: now))
         XCTAssertEqual(data.boundedTrailingText(now: now)?.hasPrefix("in "), true)
 
-        // A genuinely fresh session carries no reset date — that is this signal's "Not started" state.
+        // A genuinely fresh session carries no reset date — that is this signal's not-started state.
         data.resetsAt = nil
         XCTAssertTrue(data.isFreshSessionWindow(now: now))
-        XCTAssertEqual(data.boundedTrailingText(now: now), "Not started")
-        XCTAssertEqual(data.resetTooltip(now: now), WidgetData.freshSessionTooltip)
+        XCTAssertNil(data.boundedTrailingText(now: now))
+        XCTAssertNil(data.resetTooltip(now: now))
     }
 
     /// Fork: the bar tooltip leads with the metric and its used reading, then the pace projection at reset.
@@ -160,7 +160,7 @@ final class ResetDisplayTests: XCTestCase {
                        "Session: 12% used\nLimit in 3h\n~12% over limit at reset")
     }
 
-    func testNonSessionWindowNeverReadsNotStarted() {
+    func testNonSessionWindowKeepsItsResetAtZero() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let period: TimeInterval = 7 * 24 * 3600
         var data = WidgetData(title: "Weekly", icon: .providerMark("codex"), kind: .percent, used: 0, limit: 100)

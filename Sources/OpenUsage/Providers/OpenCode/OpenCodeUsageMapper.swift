@@ -7,7 +7,7 @@ enum OpenCodeUsageMapper {
     /// Maximum distance from exactly one full period for a zero-usage rolling reset to count as the
     /// untouched-window placeholder. OpenCode rounds `resetInSec` up to whole seconds and HTTP `Date`
     /// headers carry whole-second precision, so two seconds covers both rounding steps. A session that
-    /// starts inside that narrow interval is indistinguishable in one response and can read "Not started"
+    /// starts inside that narrow interval is indistinguishable in one response and can read as not started
     /// until the next refresh; widening this tolerance would lengthen that unavoidable stale state.
     static let placeholderResetTolerance: TimeInterval = 2
 
@@ -49,8 +49,8 @@ enum OpenCodeUsageMapper {
     /// One window. `dropsPlaceholderReset` is for the rolling session only: with no calls inside the
     /// window there is nothing to roll off, so the API answers `resetsAt = now + 5h` and re-derives it
     /// on every request rather than reporting a real instant. That placeholder means "if you started
-    /// now", so it is dropped to `nil` here and the Session row renders "Not started" off the missing
-    /// reset. Doing it at capture time is what makes it sound: the full-period comparison is exact only
+    /// now", so it is dropped to `nil` here and the Session row shows no reset
+    /// time. Doing it at capture time is what makes it sound: the full-period comparison is exact only
     /// at the instant the snapshot is taken, and drifts every second afterwards, so it must not be
     /// re-run at render time.
     ///

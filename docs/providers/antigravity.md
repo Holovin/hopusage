@@ -19,7 +19,7 @@ When Antigravity reports your subscription tier (such as `Pro` or `Ultra`), HopU
 
 The shared Gemini pool is named Session and Weekly to match the other providers' rows. Every Gemini model, including Gemini 4 Argon, Neon, Hydrogen, and Carbon, draws from it; Antigravity no longer reports a separate Argon quota. The shared non-Gemini pool — Antigravity's own "Claude and GPT models" group — is named Other and Other Weekly. The quota API reports fractions, while token usage and estimated spend come separately from local conversation databases.
 
-While a pool's rolling 5-hour window has no usage yet, that meter reads **Not started** on the trailing label instead of a reset time; hover explains that the session begins after your first message. The weekly meters always show a normal reset time.
+While a pool's rolling 5-hour window has no usage yet, that meter shows no reset time (fork). The weekly meters always show a normal reset time.
 
 ## Where credentials come from
 
