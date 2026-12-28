@@ -23,7 +23,6 @@ import SwiftUI
 /// and fire while the menu is open, so the monitor and the items never double-fire. ⌘Q (Quit) is
 /// unowned elsewhere, so it rides its menu item directly.
 struct HeaderView: View {
-    @Environment(LayoutStore.self) private var layout
     @Environment(PopoverTransparencyStore.self) private var transparency
     /// The screen this footer belongs to — each page carries its own — so the control shows on the
     /// dashboard and slides away with it.
