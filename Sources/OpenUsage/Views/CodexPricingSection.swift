@@ -9,9 +9,7 @@ struct CodexPricingSection: View {
     @AppStorage(CodexFallbackModelSetting.key) private var selectedModel = CodexFallbackModelSetting.none
     @State private var options: [PricingFallbackOption] = []
     @State private var isLoading = true
-    @State private var isApplying = false
-    @State private var refreshState = CodexFallbackPricingRefreshState()
-    @State private var needsRecalculation = false
+    @State private var recalculation = CodexFallbackRecalculation()
 
     var body: some View {
         VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
@@ -83,26 +81,7 @@ struct CodexPricingSection: View {
     }
 
     private func recalculateIfNeeded() {
-        guard refreshState.update(model: selectedModel, options: options) else { return }
-        needsRecalculation = true
-        guard !isApplying else { return }
-        isApplying = true
-        Task {
-            defer { isApplying = false }
-            while needsRecalculation {
-                needsRecalculation = false
-                // A refresh already in flight may have captured the previous preference.
-                // Wait for it before requesting a new pass instead of having that pass skipped.
-                while providerIDs.contains(where: dataStore.refreshingProviderIDs.contains) {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
-                }
-                for providerID in providerIDs {
-                    dataStore.clearFailureBackoff(for: providerID)
-                    await dataStore.refresh(providerID: providerID, force: true)
-                }
-            }
-        }
+        recalculation.update(model: selectedModel, options: options, dataStore: dataStore, cardIDs: providerIDs)
     }
 
     private var selectionUnavailable: Bool {
@@ -111,7 +90,7 @@ struct CodexPricingSection: View {
 
     private var activityLabel: String? {
         if isLoading { return "Loading Models…" }
-        if isApplying { return "Recalculating Estimates…" }
+        if recalculation.isApplying { return "Recalculating Estimates…" }
         return nil
     }
 }

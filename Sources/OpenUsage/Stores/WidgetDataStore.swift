@@ -525,9 +525,12 @@ final class WidgetDataStore {
     /// A refresh already in flight was fetched for the old value: it is invalidated (not published),
     /// and one forced refresh runs after it ends, reading whatever is current then. Rapid changes
     /// (stepping through a picker) join that one queued refresh instead of each queueing their own.
+    ///
+    /// Fork: `keepingInFlight` is for one more pass while the setting itself is unchanged; the refresh in
+    /// flight still publishes.
     @discardableResult
-    func refreshAfterSettingsChange(providerID: String) -> Task<Void, Never> {
-        settingsGenerations[providerID, default: 0] += 1
+    func refreshAfterSettingsChange(providerID: String, keepingInFlight: Bool = false) -> Task<Void, Never> {
+        if !keepingInFlight { settingsGenerations[providerID, default: 0] += 1 }
         clearFailureBackoff(for: providerID)
         if let queued = settingsRefreshTasks[providerID] { return queued }
         let task = Task { [weak self] in
