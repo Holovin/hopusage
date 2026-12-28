@@ -39,10 +39,6 @@ struct TotalSpendCard: View {
         TotalSpendAggregator.total(for: period, providers: providers, snapshots: dataStore.snapshots)
     }
 
-    private var projection: TotalSpendProjection {
-        total.projection(for: metric)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: density.headerToCardSpacing) {
             header
@@ -110,19 +106,27 @@ struct TotalSpendCard: View {
 
     private var shareButton: some View {
         CopyFeedbackButton(accessibilityLabel: "Copy \(metric.title) Screenshot") {
-            ShareCardRenderer.shareTotalSpend(
-                total: total,
-                metric: metric,
-                appearance: colorScheme,
-                layout: layout
-            )
+            share()
         }
+    }
+
+    /// Totals are taken when the user asks, not when the card was last drawn.
+    @discardableResult
+    private func share() -> Bool {
+        ShareCardRenderer.shareTotalSpend(
+            total: total,
+            metric: metric,
+            appearance: colorScheme,
+            layout: layout
+        )
     }
 
     // MARK: - Card
 
     private var card: some View {
-        VStack(spacing: 12) {
+        // Aggregates every snapshot, so it is read once per render.
+        let projection = total.projection(for: metric)
+        return VStack(spacing: 12) {
             periodPicker
             if projection.isEmpty {
                 emptyState
@@ -137,14 +141,7 @@ struct TotalSpendCard: View {
         .animation(Motion.spring, value: periodRawValue)
         .animation(Motion.spring, value: metricRawValue)
         .contextMenu {
-            Button("Share Screenshot") {
-                ShareCardRenderer.shareTotalSpend(
-                    total: total,
-                    metric: metric,
-                    appearance: colorScheme,
-                    layout: layout
-                )
-            }
+            Button("Share Screenshot") { share() }
         }
     }
 
