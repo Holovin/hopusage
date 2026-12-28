@@ -11,10 +11,11 @@ import SwiftUI
 /// obvious place to do the same plus toggle metrics on/off. Both surfaces use the same local gesture/geometry
 /// helper so they work inside the menu-bar popover without a system drag/drop session.
 struct WidgetGroupedListView: View {
-    @Environment(AppContainer.self) private var container
     @Environment(LayoutStore.self) private var layout
     @Environment(WidgetDataStore.self) private var dataStore
     @Environment(\.colorScheme) private var colorScheme
+    /// Fork: passed in instead of the whole `AppContainer`, so a test can mount the list.
+    let enablement: ProviderEnablementStore
     let reorderSpaceName: String
     @Binding var reorderLift: ReorderLift?
 
@@ -91,7 +92,7 @@ struct WidgetGroupedListView: View {
             // Hides the whole provider section (the Customize provider list brings it back). Mirrors
             // the per-metric "Hide" but one level up, so the verb order reads the same on a header as a row.
             Button("Hide \(group.provider.displayName)") {
-                container.enablement.setEnabled(false, for: group.provider.id)
+                enablement.setEnabled(false, for: group.provider.id)
             }
             Divider()
             Button("Refresh \(group.provider.displayName)") {

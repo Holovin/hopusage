@@ -59,6 +59,7 @@ struct DashboardContentView: View {
             }
         } else {
             WidgetGroupedListView(
+                enablement: container.enablement,
                 reorderSpaceName: reorderSpaceName,
                 reorderLift: $reorderLift
             )
