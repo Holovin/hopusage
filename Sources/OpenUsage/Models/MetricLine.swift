@@ -5,12 +5,16 @@ import Foundation
 /// This mirrors the old JavaScript plugin contract while keeping rendering decisions in Swift.
 enum ProgressFormat: Hashable, Sendable, Codable {
     case percent
+    /// Fork: percent meter with an accompanying dollar equivalent (e.g. Copilot Credits → `23% · $4.37`).
+    /// Encodes as `kind: "percent"` with optional `usedDollars` / `limitDollars` so cached snapshots
+    /// and local-API consumers keep seeing a percent meter.
+    case percentWithDollars(used: Double, limit: Double)
     case dollars
     case count(suffix: String)
 
     var metricKind: MetricKind {
         switch self {
-        case .percent:
+        case .percent, .percentWithDollars:
             return .percent
         case .dollars:
             return .dollars
@@ -27,6 +31,8 @@ enum ProgressFormat: Hashable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey {
         case kind
         case suffix
+        case usedDollars
+        case limitDollars
     }
 
     private enum Kind: String, Codable {
@@ -39,7 +45,12 @@ enum ProgressFormat: Hashable, Sendable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(Kind.self, forKey: .kind) {
         case .percent:
-            self = .percent
+            if let used = try container.decodeIfPresent(Double.self, forKey: .usedDollars),
+               let limit = try container.decodeIfPresent(Double.self, forKey: .limitDollars) {
+                self = .percentWithDollars(used: used, limit: limit)
+            } else {
+                self = .percent
+            }
         case .dollars:
             self = .dollars
         case .count:
@@ -52,6 +63,10 @@ enum ProgressFormat: Hashable, Sendable, Codable {
         switch self {
         case .percent:
             try container.encode(Kind.percent, forKey: .kind)
+        case .percentWithDollars(let used, let limit):
+            try container.encode(Kind.percent, forKey: .kind)
+            try container.encode(used, forKey: .usedDollars)
+            try container.encode(limit, forKey: .limitDollars)
         case .dollars:
             try container.encode(Kind.dollars, forKey: .kind)
         case .count(let suffix):

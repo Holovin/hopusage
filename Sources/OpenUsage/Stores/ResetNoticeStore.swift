@@ -74,8 +74,8 @@ final class ResetNoticeStore {
         let now = snapshot.refreshedAt
         var limits: [String: Reading.Limit] = [:]
         var periods: [String: TimeInterval] = [:]
-        for case .progress(let label, let used, let limit, .percent, let resetsAt, let periodMs, _, _) in snapshot.lines
-        where limit > 0 {
+        for case .progress(let label, let used, let limit, let format, let resetsAt, let periodMs, _, _) in snapshot.lines
+        where format.metricKind == .percent && limit > 0 {
             limits[label] = .init(usedFraction: used / limit, resetsAt: resetsAt)
             periods[label] = periodMs.map { TimeInterval($0) / 1000 }
         }

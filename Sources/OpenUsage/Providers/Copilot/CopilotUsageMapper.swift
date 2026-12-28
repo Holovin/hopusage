@@ -47,7 +47,7 @@ enum CopilotUsageMapper {
         // and rendering "0" for it would be meaningless (and used to block the org-billing fallback).
         let snapshots = body["quota_snapshots"] as? [String: Any]
         let premium = snapshots?["premium_interactions"]
-        let creditsLine = snapshotLine(label: "Credits", premium, resetsAt: resetsAt)
+        let creditsLine = snapshotLine(label: "Credits", premium, resetsAt: resetsAt, includeDollars: true)
         appendIfPresent(&lines, creditsLine)
         if creditsLine != nil {
             appendIfPresent(&lines, overageLine(premium))
@@ -95,7 +95,9 @@ enum CopilotUsageMapper {
     /// bucket; an `unlimited` bucket or the `-1` entitlement/remaining sentinel (paid chat & completions
     /// under usage-based billing carry no real meter, so they're hidden rather than shown as a misleading
     /// 0%); and a zero-entitlement placeholder (e.g. Credits on a free account, which has no allotment).
-    private static func snapshotLine(label: String, _ raw: Any?, resetsAt: Date?) -> MetricLine? {
+    private static func snapshotLine(
+        label: String, _ raw: Any?, resetsAt: Date?, includeDollars: Bool = false
+    ) -> MetricLine? {
         guard let snapshot = raw as? [String: Any] else { return nil }
 
         let entitlement = ProviderParse.number(snapshot["entitlement"])
@@ -117,11 +119,30 @@ enum CopilotUsageMapper {
             return nil
         }
 
+        // Fork: GitHub bills AI credits at $0.01 each (100 credits = $1). Carry the dollar equivalent
+        // alongside the Credits percent meter when the response includes a positive credit allotment.
+        let format: ProgressFormat
+        if includeDollars, let entitlement, entitlement > 0 {
+            let rate = CopilotCLIUsageScanner.dollarsPerCredit
+            let limitDollars = entitlement * rate
+            let usedDollars: Double
+            if let creditsUsed = ProviderParse.number(snapshot["credits_used"]), creditsUsed >= 0 {
+                usedDollars = creditsUsed * rate
+            } else if let remaining {
+                usedDollars = max(0, entitlement - remaining) * rate
+            } else {
+                usedDollars = (usedPercent / 100) * limitDollars
+            }
+            format = .percentWithDollars(used: usedDollars, limit: limitDollars)
+        } else {
+            format = .percent
+        }
+
         return .progress(
             label: label,
             used: usedPercent,
             limit: 100,
-            format: .percent,
+            format: format,
             resetsAt: resetsAt,
             periodDurationMs: periodMs
         )

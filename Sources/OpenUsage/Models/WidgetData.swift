@@ -55,6 +55,12 @@ struct WidgetData: Hashable, Sendable {
     var subtitleOverride: String?
     /// The currency of a bounded `.dollars` meter billed in something other than USD. `nil` means USD.
     var currencyCode: String?
+    /// Fork: optional dollar equivalent alongside a percent meter (e.g. Copilot Credits → `23% · $4.37`).
+    struct DollarEquivalent: Hashable, Sendable {
+        var used: Double
+        var limit: Double
+    }
+    var secondaryDollars: DollarEquivalent?
     var limitNoun: String?     // word after a dollar limit, e.g. "$100 limit" (defaults to "limit")
     /// Fixed trailing word for an unbounded row, e.g. "left" for an extra balance or "spent" for a
     /// spend estimate. When set it replaces the global left/used mode word.
@@ -296,9 +302,22 @@ struct WidgetData: Hashable, Sendable {
         return "\(parts.value) \(parts.name)"
     }
 
-    /// Fork: `titledHeadline` split in two, so the row can show the name in gray after the value.
+    /// Fork: displayed dollar equivalent for the current Used/Left mode (`$4.37`).
+    var displayedSecondaryDollarsText: String? {
+        guard let secondaryDollars else { return nil }
+        let amount = displayMode == .remaining
+            ? max(0, secondaryDollars.limit - secondaryDollars.used)
+            : secondaryDollars.used
+        return MetricFormatter.number(amount, kind: .dollars, style: .row, currencyCode: currencyCode)
+    }
+
+    /// Fork: `titledHeadline` split in two, so the row can show the name (or `· $4.37` when a dollar
+    /// equivalent is carried) in gray after the value.
     var titledHeadlineParts: (value: String, name: String)? {
         guard hasData, isBounded, valueTextOverride == nil else { return nil }
+        if let dollars = displayedSecondaryDollarsText {
+            return (valueText, "· \(dollars)")
+        }
         return (valueText, Self.headlineMetricName(title))
     }
 
@@ -690,7 +709,12 @@ extension WidgetData {
             return [runOut, state.tooltip].compactMap { $0 }.joined(separator: "\n").nilIfEmpty
         }
         // Fork: the bar row may show no title line, so the tooltip names the metric: "Session: 12% used".
-        let usedLine = "\(title): \((valuePrefix ?? "") + format(used)) \(WidgetDisplayMode.used.label.lowercased())"
+        var usedLine = "\(title): \((valuePrefix ?? "") + format(used)) \(WidgetDisplayMode.used.label.lowercased())"
+        if let secondaryDollars {
+            let usedDollars = MetricFormatter.number(secondaryDollars.used, kind: .dollars, style: .row, currencyCode: currencyCode)
+            let limitDollars = MetricFormatter.number(secondaryDollars.limit, kind: .dollars, style: .row, currencyCode: currencyCode)
+            usedLine += " (\(usedDollars) / \(limitDollars))"
+        }
         return [usedLine, runOut, state.tooltip].compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -709,7 +733,13 @@ extension WidgetData {
         guard hasMeterStyleToggle, let limit else { return nil }
         let opposite = displayMode == .remaining ? used : max(0, limit - used)
         let word = (displayMode == .remaining ? WidgetDisplayMode.used : .remaining).label.lowercased()
-        return "\((valuePrefix ?? "") + format(opposite)) \(word)"
+        let base = "\((valuePrefix ?? "") + format(opposite)) \(word)"
+        guard let secondaryDollars else { return base }
+        let oppositeDollars = displayMode == .remaining
+            ? secondaryDollars.used
+            : max(0, secondaryDollars.limit - secondaryDollars.used)
+        let formatted = MetricFormatter.number(oppositeDollars, kind: .dollars, style: .row, currencyCode: currencyCode)
+        return "\(base) · \(formatted)"
     }
 }
 

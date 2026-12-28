@@ -18,7 +18,7 @@ and adds on top:
   (`~/.config/github-copilot`) or the GitHub CLI (`gh`), never the login of the GitHub Copilot
   desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or none. The
   **Copilot** card reads the app's login and adds its spend per day, for the current billing period,
-  and per model.
+  and per model. On both, Credits also shows its dollar equivalent (`23% · $4.37`).
 - **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
   organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
   days of Zen spend, without Go plan usage, and its Zen balance left), with a per-project or per-model breakdown on hover. Off by

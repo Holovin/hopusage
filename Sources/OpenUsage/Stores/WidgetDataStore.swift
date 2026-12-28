@@ -799,7 +799,7 @@ final class WidgetDataStore {
             // keeps the meter's spent verdict intact (>=100 still reads "Limit reached"). Non-percent
             // meters keep their raw `used`: a dollar/count overage (used > limit) is real and is
             // conveyed by the meter's spent state rather than hidden.
-            let normalizedUsed = format == .percent ? ProviderParse.clampPercent(used) : used
+            let normalizedUsed = format.metricKind == .percent ? ProviderParse.clampPercent(used) : used
             var result = WidgetData(
                 title: descriptor.sample.title,
                 icon: descriptor.sample.icon,
@@ -818,6 +818,9 @@ final class WidgetDataStore {
             result.sessionStartSignal = descriptor.sample.sessionStartSignal
             result.hidesResetAtZero = descriptor.sample.hidesResetAtZero
             result.currencyCode = currencyCode
+            if case .percentWithDollars(let usedDollars, let limitDollars) = format {
+                result.secondaryDollars = WidgetData.DollarEquivalent(used: usedDollars, limit: limitDollars)
+            }
             return result
         case .text:
             // Text lines carry provider notices for the local API; no dashboard descriptor consumes

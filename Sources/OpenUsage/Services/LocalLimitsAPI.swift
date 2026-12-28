@@ -142,7 +142,7 @@ enum LocalLimitsAPI {
         private static func progressUnit(_ line: MetricLine) -> String? {
             guard case .progress(_, _, _, let format, _, _, _, let currencyCode) = line else { return nil }
             switch format {
-            case .percent:
+            case .percent, .percentWithDollars:
                 return "percent"
             case .dollars:
                 return currencyCode?.lowercased() ?? "usd"

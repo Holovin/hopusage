@@ -240,6 +240,78 @@ final class CopilotUsageMapperTests: XCTestCase {
             XCTAssertEqual(error as? CopilotUsageError, .quotaUnavailable)
         }
     }
+
+    func testCreditsCarriesDollarEquivalentAtOneCentPerCredit() throws {
+        let body: [String: Any] = [
+            "copilot_plan": "business",
+            "quota_reset_date": "2099-01-15T00:00:00Z",
+            "quota_snapshots": [
+                "premium_interactions": ["entitlement": 1900, "remaining": 1463, "percent_remaining": 77, "quota_id": "premium"],
+                "chat": ["entitlement": 1000, "remaining": 950, "percent_remaining": 95, "quota_id": "chat"]
+            ]
+        ]
+
+        let mapped = try CopilotUsageMapper.map(body: body)
+
+        guard case .progress(_, let used, _, let format, _, _, _, _) = mapped.lines.first(where: { $0.label == "Credits" }) else {
+            return XCTFail("expected Credits progress line")
+        }
+        XCTAssertEqual(used, 23, accuracy: 0.001)
+        guard case .percentWithDollars(let usedDollars, let limitDollars) = format else {
+            return XCTFail("expected percentWithDollars format, got \(format)")
+        }
+        XCTAssertEqual(usedDollars, 4.37, accuracy: 0.0001)
+        XCTAssertEqual(limitDollars, 19.0, accuracy: 0.0001)
+
+        // Chat keeps plain percent format (not AI credits).
+        guard case .progress(_, _, _, let chatFormat, _, _, _, _) = mapped.lines.first(where: { $0.label == "Chat" }) else {
+            return XCTFail("expected Chat progress line")
+        }
+        XCTAssertEqual(chatFormat, .percent)
+    }
+
+    func testCreditsPrefersExplicitCreditsUsedForDollars() throws {
+        let body: [String: Any] = [
+            "copilot_plan": "pro",
+            "quota_snapshots": [
+                "premium_interactions": ["entitlement": 1500, "remaining": 1355, "credits_used": 145, "percent_remaining": 90.3]
+            ]
+        ]
+
+        let mapped = try CopilotUsageMapper.map(body: body)
+        guard case .progress(_, _, _, .percentWithDollars(let usedDollars, let limitDollars), _, _, _, _) =
+                mapped.lines.first(where: { $0.label == "Credits" }) else {
+            return XCTFail("expected Credits percentWithDollars")
+        }
+        XCTAssertEqual(usedDollars, 1.45, accuracy: 0.0001)
+        XCTAssertEqual(limitDollars, 15.0, accuracy: 0.0001)
+    }
+
+    func testPercentWithDollarsCodableRoundTripAndWidgetHeadline() throws {
+        let original = ProgressFormat.percentWithDollars(used: 1.45, limit: 15.0)
+        let encoded = try JSONEncoder().encode(original)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(json["kind"] as? String, "percent")
+        let decoded = try JSONDecoder().decode(ProgressFormat.self, from: encoded)
+        XCTAssertEqual(decoded, original)
+
+        var data = WidgetData(
+            title: "Credits",
+            icon: .providerMark("copilot"),
+            kind: .percent,
+            used: 23,
+            limit: 100
+        )
+        data.secondaryDollars = .init(used: 4.37, limit: 19.0)
+
+        data.displayMode = .used
+        XCTAssertEqual(data.titledHeadline, "23% · $4.37")
+        XCTAssertEqual(data.meterStyleTooltip, "77% left · $14.63")
+
+        data.displayMode = .remaining
+        XCTAssertEqual(data.titledHeadline, "77% · $14.63")
+        XCTAssertEqual(data.meterStyleTooltip, "23% used · $4.37")
+    }
 }
 
 final class CopilotOrgBillingMapperTests: XCTestCase {

@@ -24,7 +24,7 @@ Since June 2026 GitHub Copilot bills all plans by **AI credits**, so what each a
   - Reading an org's billing requires you to be an **org owner or billing manager**. Regular members don't get Org Credits/Org Spend, but still see their own Credits count when the response carries one; if it doesn't, the meters read "No data".
 - Org Credits is shown as a plain count, not a percentage: the billing API reports usage only, never the org's credit allotment, and HopUsage doesn't fabricate a denominator.
 
-A dollar credit figure (e.g. "$12 of $15 used") isn't shown: GitHub only exposes that through its logged-in web billing page, which would require reading browser cookies — HopUsage does not do that. Editors like VS Code show the same credit *percentage* from this endpoint, not a dollar amount.
+When the response includes a positive credit allotment (`entitlement`), the Credits bar also shows the dollar equivalent beside the percentage (e.g. `23% · $4.37`), priced at $0.01 per AI credit (100 credits = $1). Org-managed seats with `entitlement: 0` don't carry an allotment and keep showing the plain credit count.
 
 ## Where credentials come from
 
