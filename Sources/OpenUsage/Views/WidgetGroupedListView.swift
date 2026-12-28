@@ -22,8 +22,9 @@ struct WidgetGroupedListView: View {
     @State private var frameStore = ReorderFrameStore()
     @State private var activeProviderID: String?
     @State private var activeMetricID: String?
-    /// Fork: the card under the pointer, which shows its expand caret.
-    @State private var hoveredCardID: String?
+    /// Fork: held as an object that only the carets read, so moving the pointer never rebuilds the list.
+    /// Not private, so a test can set it.
+    @State var hoveredCard = HoveredCard()
     @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
 
     @Environment(\.resetClaims) private var resetClaims
@@ -82,8 +83,7 @@ struct WidgetGroupedListView: View {
                     let middle = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
                     let beside = resetNotice == nil ? nil : freeSpace.map { proxy[$0].midX }
                     expandToggle(providerID: group.provider.id, isExpanded: isExpanded)
-                        .opacity(hoveredCardID == group.provider.id ? 1 : 0)
-                        .animation(.easeOut(duration: 0.12), value: hoveredCardID)
+                        .modifier(ShownOnCardHover(hoveredCard: hoveredCard, providerID: group.provider.id))
                         .position(x: beside ?? middle.x, y: middle.y)
                 }
             }
@@ -211,9 +211,9 @@ struct WidgetGroupedListView: View {
             .contentShape(Theme.cardShape)
             .onHover { inside in
                 if inside {
-                    hoveredCardID = providerID
-                } else if hoveredCardID == providerID {
-                    hoveredCardID = nil
+                    hoveredCard.id = providerID
+                } else if hoveredCard.id == providerID {
+                    hoveredCard.id = nil
                 }
             }
             .onTapGesture {
@@ -427,5 +427,24 @@ struct WidgetGroupedListView: View {
             value: value,
             frames: frameStore.frames
         )
+    }
+}
+
+/// Fork: the dashboard card under the pointer.
+@MainActor @Observable
+final class HoveredCard {
+    var id: String?
+}
+
+/// Fork: fades a card's expand caret in while the pointer is over the card. The only reader of
+/// `HoveredCard`, so a hover re-evaluates this and nothing else.
+private struct ShownOnCardHover: ViewModifier {
+    let hoveredCard: HoveredCard
+    let providerID: String
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hoveredCard.id == providerID ? 1 : 0)
+            .animation(.easeOut(duration: 0.12), value: hoveredCard.id)
     }
 }
