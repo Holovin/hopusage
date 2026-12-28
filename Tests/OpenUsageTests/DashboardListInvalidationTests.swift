@@ -3,12 +3,13 @@ import SwiftUI
 import XCTest
 @testable import OpenUsage
 
-/// What moving the pointer costs the dashboard list. Counts evaluations, never time.
+/// What moving the pointer and scrolling cost the dashboard list. Counts evaluations, never time.
 @MainActor
 final class DashboardListInvalidationTests: XCTestCase {
     private final class Counts {
         /// Every provider header reads the store's clock, so this moves with each pass over the list.
         var clockReads = 0
+        var frameIDs: Set<String> = []
     }
 
     private struct Harness: View {
@@ -23,6 +24,7 @@ final class DashboardListInvalidationTests: XCTestCase {
             WidgetGroupedListView(enablement: enablement, reorderSpaceName: "test", reorderLift: $lift, hoveredCard: hoveredCard)
                 .frame(width: 320, height: 400, alignment: .top)
                 .coordinateSpace(name: "test")
+                .onPreferenceChange(ReorderFramePreferenceKey.self) { counts.frameIDs = Set($0.keys) }
                 .environment(layout)
                 .environment(dataStore)
         }
@@ -120,5 +122,10 @@ final class DashboardListInvalidationTests: XCTestCase {
         page.dataStore.snapshots["one"]?.plan = "Pro"
         settle(page.host, until: { page.counts.clockReads > 0 })
         XCTAssertGreaterThan(page.counts.clockReads, 0)
+    }
+
+    /// Dragging rows is switched off on the dashboard, so only the provider sections report frames.
+    func testOnlyProviderSectionsReportTheirFrames() {
+        XCTAssertEqual(mount().counts.frameIDs, ["one", "two"])
     }
 }

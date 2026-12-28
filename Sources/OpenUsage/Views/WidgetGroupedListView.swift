@@ -31,7 +31,7 @@ struct WidgetGroupedListView: View {
 
     /// Fork: dragging a metric row on the dashboard is switched off, so a stray drag can't reshuffle a
     /// card. Rows are reordered in Customize; provider headers still drag here. Flip it to bring the
-    /// original's row drag back.
+    /// original's row drag back, along with the row frames it needs.
     private static let dashboardRowsReorder = false
 
     var body: some View {
@@ -189,7 +189,8 @@ struct WidgetGroupedListView: View {
                         DashboardMetricCardSeparator()
                             .reorderFrame(
                                 id: expandedDividerID(for: providerID),
-                                in: .named(reorderSpaceName)
+                                in: .named(reorderSpaceName),
+                                isEnabled: Self.dashboardRowsReorder
                             )
                     }
                 }
@@ -292,7 +293,9 @@ struct WidgetGroupedListView: View {
                 including: Self.dashboardRowsReorder ? .all : .subviews
             )
             .contextMenu { rowMenu(descriptor, providerID: providerID) }
-            .reorderFrame(id: descriptor.id, in: .named(reorderSpaceName))
+            .reorderFrame(
+                id: descriptor.id, in: .named(reorderSpaceName), isEnabled: Self.dashboardRowsReorder
+            )
     }
 
     /// Desktop-native management for a single metric: hide it, pin/unpin it, refresh its provider, or jump

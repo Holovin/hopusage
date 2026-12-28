@@ -176,19 +176,24 @@ final class ReorderFrameStore {
 }
 
 extension View {
+    /// Fork: `isEnabled` is off for rows that can't be dragged; their frames would change on every
+    /// scroll frame with nobody reading them.
     func reorderFrame(
         id: String,
         in coordinateSpace: CoordinateSpace,
-        yOutset: CGFloat = 0
+        yOutset: CGFloat = 0,
+        isEnabled: Bool = true
     ) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: ReorderFramePreferenceKey.self,
-                    value: [id: proxy.frame(in: coordinateSpace).insetBy(dx: 0, dy: -yOutset)]
-                )
+        background {
+            if isEnabled {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: ReorderFramePreferenceKey.self,
+                        value: [id: proxy.frame(in: coordinateSpace).insetBy(dx: 0, dy: -yOutset)]
+                    )
+                }
             }
-        )
+        }
     }
 }
 
