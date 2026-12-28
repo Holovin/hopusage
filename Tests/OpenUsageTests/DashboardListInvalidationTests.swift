@@ -9,7 +9,22 @@ final class DashboardListInvalidationTests: XCTestCase {
     private final class Counts {
         /// Every provider header reads the store's clock, so this moves with each pass over the list.
         var clockReads = 0
+        var clock = Date()
         var frameIDs: Set<String> = []
+    }
+
+    @MainActor @Observable
+    final class Party {
+        var isOn = false
+    }
+
+    /// Reads the flag outside the list, so turning it on redraws only the views that use it.
+    private struct PartySwitch: ViewModifier {
+        let party: Party
+
+        func body(content: Content) -> some View {
+            content.environment(\.popoverPartyMode, party.isOn)
+        }
     }
 
     private struct Harness: View {
@@ -18,6 +33,7 @@ final class DashboardListInvalidationTests: XCTestCase {
         let dataStore: WidgetDataStore
         let counts: Counts
         let hoveredCard: HoveredCard
+        let party: Party
         @State private var lift: ReorderLift?
 
         var body: some View {
@@ -25,6 +41,7 @@ final class DashboardListInvalidationTests: XCTestCase {
                 .frame(width: 320, height: 400, alignment: .top)
                 .coordinateSpace(name: "test")
                 .onPreferenceChange(ReorderFramePreferenceKey.self) { counts.frameIDs = Set($0.keys) }
+                .modifier(PartySwitch(party: party))
                 .environment(layout)
                 .environment(dataStore)
         }
@@ -35,6 +52,7 @@ final class DashboardListInvalidationTests: XCTestCase {
         let dataStore: WidgetDataStore
         let counts: Counts
         let hoveredCard: HoveredCard
+        let party: Party
     }
 
     /// The real list with two cards, the first one expanded, in a window that is never shown.
@@ -56,11 +74,11 @@ final class DashboardListInvalidationTests: XCTestCase {
         _ = layout.setProviderExpanded(true, for: "one")
         let counts = Counts()
         let hoveredCard = HoveredCard()
-        let start = Date()
+        let party = Party()
         let dataStore = WidgetDataStore(
             registry: registry, providers: [],
             cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "s"), defaults: defaults,
-            now: { counts.clockReads += 1; return start }
+            now: { counts.clockReads += 1; return counts.clock }
         )
         for provider in providers {
             dataStore.snapshots[provider.id] = ProviderSnapshot(
@@ -68,12 +86,12 @@ final class DashboardListInvalidationTests: XCTestCase {
                 lines: ["session", "weekly"].map {
                     .progress(label: $0, used: 40, limit: 100, format: .percent, resetsAt: nil, periodDurationMs: nil)
                 },
-                refreshedAt: start
+                refreshedAt: counts.clock
             )
         }
         let host = NSHostingView(rootView: Harness(
             enablement: ProviderEnablementStore(defaults: defaults), layout: layout, dataStore: dataStore,
-            counts: counts, hoveredCard: hoveredCard
+            counts: counts, hoveredCard: hoveredCard, party: party
         ))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 400),
@@ -83,7 +101,7 @@ final class DashboardListInvalidationTests: XCTestCase {
         window.contentView = host
         addTeardownBlock { @MainActor in window.contentView = nil }
         settle(host)
-        return Page(host: host, dataStore: dataStore, counts: counts, hoveredCard: hoveredCard)
+        return Page(host: host, dataStore: dataStore, counts: counts, hoveredCard: hoveredCard, party: party)
     }
 
     /// Runs the page for half a second, and longer on a busy machine if `done` doesn't hold yet.
@@ -122,6 +140,25 @@ final class DashboardListInvalidationTests: XCTestCase {
         page.dataStore.snapshots["one"]?.plan = "Pro"
         settle(page.host, until: { page.counts.clockReads > 0 })
         XCTAssertGreaterThan(page.counts.clockReads, 0)
+    }
+
+    /// Nothing redraws the list while data ages, so a header has to work out the age whenever it redraws on
+    /// its own. In the app hovering it does that; here party mode does, which the headers read and the list
+    /// doesn't.
+    func testAHeaderRedrawingOnItsOwnShowsThatItsDataHasAged() {
+        let page = mount()
+        let fresh = pixels(page.host)
+
+        page.counts.clock += WidgetDataStore.stalenessThreshold + 60
+        page.counts.clockReads = 0
+        page.party.isOn = true
+        settle(page.host, until: { page.counts.clockReads > 0 })
+        XCTAssertGreaterThan(page.counts.clockReads, 0, "the header kept the old age")
+
+        // With the party over, only the tag is left.
+        page.party.isOn = false
+        settle(page.host)
+        XCTAssertNotEqual(pixels(page.host), fresh, "the Outdated tag did not appear")
     }
 
     /// Dragging rows is switched off on the dashboard, so only the provider sections report frames.

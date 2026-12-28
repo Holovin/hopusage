@@ -20,7 +20,9 @@ struct ProviderSectionHeader: View {
     /// A muted "Outdated" hint shown only when the displayed snapshot has aged past its freshness window
     /// (dashboard only; `nil` in the reorder preview, which never surfaces staleness). Its tooltip carries
     /// the precise age.
-    var staleness: StalenessHint?
+    /// Fork: a closure, so the header works out the age each time it redraws, which hovering it does. The
+    /// list around it doesn't redraw on hover.
+    var staleness: () -> StalenessHint?
     /// Fork: an early server reset to announce beside the name (dashboard only), and what to do once the
     /// user has seen it.
     var resetNotice: ResetNoticeStore.Notice?
@@ -41,7 +43,7 @@ struct ProviderSectionHeader: View {
         plan: String? = nil,
         warning: String? = nil,
         refreshing: Bool = false,
-        staleness: StalenessHint? = nil,
+        staleness: @escaping () -> StalenessHint? = { nil },
         resetNotice: ResetNoticeStore.Notice? = nil,
         onResetNoticeSeen: @escaping (ResetNoticeStore.Notice) -> Void = { _ in },
         onCopyScreenshot: (() -> Bool)? = nil
@@ -73,7 +75,7 @@ struct ProviderSectionHeader: View {
             // Tertiary: outdated content, not something the user acts on. Short by design ("Outdated");
             // the precise age rides in the hover tooltip. Hidden while a refresh is in flight: the
             // spinner already says "working on it".
-            if let staleness, !refreshing {
+            if !refreshing, let staleness = staleness() {
                 Text(staleness.label)
                     .font(.system(size: density.supportingPointSize))
                     .foregroundStyle(.tertiary)

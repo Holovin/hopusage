@@ -17,7 +17,7 @@ final class ProviderHeaderLayoutTests: XCTestCase {
                 provider: CodexProvider.makeProvider(),
                 plan: longPlan,
                 warning: "Refresh failed",
-                staleness: StalenessHint(label: "Outdated", tooltip: "Last updated 2h ago"),
+                staleness: { StalenessHint(label: "Outdated", tooltip: "Last updated 2h ago") },
                 onCopyScreenshot: { true }
             )
             .defaultAppStorage(defaults)

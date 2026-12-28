@@ -61,7 +61,7 @@ struct WidgetGroupedListView: View {
             plan: dataStore.plan(for: group.provider.id),
             warning: dataStore.headerNotice(for: group.provider.id),
             refreshing: dataStore.refreshingProviderIDs.contains(group.provider.id),
-            staleness: dataStore.stalenessHint(for: group.provider.id),
+            staleness: { dataStore.stalenessHint(for: group.provider.id) },
             resetNotice: resetNotice,
             onResetNoticeSeen: { dataStore.resetNotices?.markSeen($0, for: group.provider.id) },
             onCopyScreenshot: { shareCard(group) }
