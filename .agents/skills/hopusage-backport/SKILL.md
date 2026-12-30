@@ -78,11 +78,12 @@ What is and isn't renamed: see `AGENTS.md`.
 ## Declined by the owner — don't suggest unless asked
 - Providers and data: Ollama `/api/usage`, OpenRouter keys, ChatGPT reports, Cursor charges, Cursor unified
   accounts (`1bfd3175`), account merging, the Muse Code and Amp providers, OpenCode Console sign-in,
-  Z.ai Limit Resets, Copilot on GHE.com.
+  Z.ai Limit Resets, Copilot on GHE.com, the Fireworks Nexus provider (`a46661a8`).
 - UI and behavior: the Priority tab and Priority Limits, Burning Fast (including renaming Will Run Out),
   the Use It or Lose It notification, the bar on the share image, the 30% Cutting It Close threshold, severity
   colors, the copy button on cards, 0.25 s animation speed, the reset column width, regrouped settings,
-  offline refresh retry (`24a761fc`), demo data for dev builds.
+  offline refresh retry (`24a761fc`), demo data for dev builds, opening the panel at full height when macOS
+  hides the menu bar icon (`357680a1`).
 
 ## Don'ts
 - Never commit to `main`. Sync it only with the Sync fork button or `git push origin upstream/main:main`, on command.
