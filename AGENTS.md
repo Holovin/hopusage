@@ -21,6 +21,8 @@ this file that contradicts them.
 - **Renamed:** the app name, bundle ids, the bundled executable, the `hopusage` command, config paths,
   and the JSON schema. **Not renamed, leave as is:** SwiftPM targets and folders (`OpenUsage*`), the log
   subsystem, and `openusage.*` settings keys, so backports conflict less.
+- **Scope:** when a UI or behavior change could apply to more than one provider, apply it to all of them by
+  default. If only one is intended or feasible, say so before editing.
 - **Commits:** fork-only changes use the `chore(fork):` prefix, one concern per commit.
 - **Releases:** the version lives in `FORK_VERSION` as `0.7.<fork patch>-fork.<original version>`,
   e.g. `0.7.16-fork.0.8.0`. The original version is the last backported release; the fork patch starts
