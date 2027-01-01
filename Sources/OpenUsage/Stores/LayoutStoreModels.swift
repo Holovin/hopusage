@@ -6,8 +6,7 @@ struct ProviderGroup: Identifiable {
     let expandedWidgets: [PlacedWidget]
     var id: String { provider.id }
 
-    /// Every visible widget in display order (always-shown first, then expanded). Used where the split
-    /// doesn't matter — reorder id lists and the lifted drag preview.
+    /// Every placed widget in display order, including collapsed metrics and rows hidden at zero.
     var widgets: [PlacedWidget] { alwaysShownWidgets + expandedWidgets }
     var hasExpandedMetrics: Bool { !expandedWidgets.isEmpty }
 }

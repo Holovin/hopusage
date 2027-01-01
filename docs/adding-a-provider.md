@@ -55,17 +55,21 @@ factory only when there is no typed error, and never return stale or empty data 
 1. **Check first.** Look at open issues and `docs/providers/` to see if the provider is already requested
    or in progress.
 2. **Create the module.** Add `Sources/OpenUsage/Providers/<Name>/` with the auth store, usage client, and
-   mapper, conforming to `ProviderRuntime` — both `refresh()` and `hasLocalCredentials()` (the compiler
-   enforces the latter; there is no default). The probe must stay local-only and reuse the same auth-store
+   mapper. Use `SingleCardProvider` with a static `card` for one card, or `CatalogProvider` for multiple
+   account cards. Both extend `ProviderRuntime`. Implement `refresh()` and `hasLocalCredentials()`.
+   The probe must stay local-only and reuse the same auth-store
    loaders and credential-usability filters that `refresh()` starts with — don't write a second
    credential-reading path. Reuse the shared helpers in `Support/` (`ProviderParse` for
    JSON/number/percent parsing, `OpenUsageISO8601` for timestamps) instead of copying them.
-3. **Declare its widgets.** Expose the provider's metrics as `WidgetDescriptor`s using the factories in
+3. **Declare its widgets.** Implement `static func descriptors(for provider: Provider) -> [WidgetDescriptor]`.
+   Keep this independent of runtime services so the CLI can export cached limits without loading them.
+   Use the factories in
    `WidgetDescriptor+Factories.swift` (`percent`, `boundedDollars`, `boundedCount`, `values`, `combined`, `spendTiles`, `dollarBalance`,
    `badge`, `usageTrend`). Add the metrics that should start on to `DefaultLayout.metricIDs`, and the ones
    that start On Demand to `expandedMetricIDs`; a metric missing from `metricIDs` starts off.
 4. **Register it.** Add the provider to the list in `ProviderCatalog`, which sets the default order for the app
-   and the CLI alike.
+   and the CLI alike. Use `add(ExampleProvider())` for one card, or `add(card) { ... }` for each
+   account. Create services inside the factory so a fresh CLI cache hit skips initialization.
 5. **Test it.** Add focused tests under `Tests/OpenUsageTests/`, including a mapper test that feeds a
    sample API response and checks the resulting metric lines.
 6. **Document it.** Add a page under `docs/providers/` covering what it tracks, where its credentials come

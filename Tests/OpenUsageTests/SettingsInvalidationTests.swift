@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import OpenUsage
 
@@ -68,12 +69,119 @@ final class SettingsInvalidationTests: XCTestCase {
         XCTAssertEqual(cache.loadSnapshots(providerIDs: ["codex"])["codex"]?.plan, "period-2")
     }
 
+    func testOlderSettingsCannotWinAWriteEvenWithALaterTimestamp() async {
+        let suite = "SettingsInvalidationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func cache() -> ProviderSnapshotCache {
+            ProviderSnapshotCache(userDefaults: UserDefaults(suiteName: suite)!, storageKey: "s",
+                                  allowsPersistedFreshness: true)
+        }
+        func reading(_ plan: String, _ seconds: TimeInterval) -> ProviderSnapshot {
+            ProviderSnapshot(providerID: "codex", displayName: "Codex", plan: plan, lines: [],
+                             refreshedAt: Date().addingTimeInterval(seconds))
+        }
+        let cli = cache()
+        cli.store(reading("old cached", 10))
+        cli.store(ProviderSnapshot(providerID: "claude", displayName: "Claude", lines: []))
+        cli.store(reading("old in flight", 20), persist: false)
+        let app = cache()
+        app.invalidateFreshness(providerID: "codex")
+        XCTAssertNil(cache().snapshot(providerID: "codex"))
+        XCTAssertNil(cache().loadSnapshots(providerIDs: ["codex"])["codex"])
+        XCTAssertNotNil(cache().snapshot(providerID: "claude"))
+        app.store(reading("current", 0))
+        _ = await cli.persistPendingInBackground()
+        XCTAssertEqual(cache().snapshot(providerID: "codex")?.plan, "current")
+        XCTAssertFalse(cli.hasPendingWrite(for: "codex"))
+    }
+
+    /// Run the app side in a second XCTest process. Only these two processes use this UUID's
+    /// preferences and lock file, and neither reads the installed app's cache.
+    func testSettingChangeInAnotherProcessInvalidatesAWarmMirrorAndDelayedWrite() throws {
+        let variable = "HOPUSAGE_SNAPSHOT_FIXTURE_ID"
+        let childID = ProcessInfo.processInfo.environment[variable].flatMap(UUID.init(uuidString:))
+        let id = (childID ?? UUID()).uuidString
+        let suite = "SettingsInvalidationTests.\(id)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        func cache() -> ProviderSnapshotCache {
+            ProviderSnapshotCache(
+                userDefaults: defaults, storageKey: "s", allowsPersistedFreshness: true,
+                lockURL: directory.appendingPathComponent("snapshots.lock")
+            )
+        }
+        func reading(_ plan: String, _ seconds: TimeInterval) -> ProviderSnapshot {
+            ProviderSnapshot(providerID: "codex", displayName: "Codex", plan: plan, lines: [],
+                             refreshedAt: Date().addingTimeInterval(seconds))
+        }
+        if childID != nil {
+            let app = cache()
+            XCTAssertEqual(app.snapshot(providerID: "codex")?.plan, "cached")
+            app.invalidateFreshness(providerID: "codex")
+            app.store(reading("new settings", 0))
+            XCTAssertFalse(app.hasPendingWrite(for: "codex"))
+            return
+        }
+
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let cli = cache()
+        cli.store(reading("cached", 10))
+        cli.store(reading("late", 20), persist: false)
+        let child = try SystemProcessRunner().run(
+            executable: "/usr/bin/env",
+            arguments: [
+                "-u", "XCTestConfigurationFilePath", "/usr/bin/xcrun", "xctest", "-XCTest",
+                "OpenUsageTests.SettingsInvalidationTests/testSettingChangeInAnotherProcessInvalidatesAWarmMirrorAndDelayedWrite",
+                Bundle(for: SettingsInvalidationTests.self).bundleURL.path
+            ],
+            environment: [variable: id], timeout: 30
+        )
+        XCTAssertEqual(child.exitCode, 0, child.stderr)
+        XCTAssertNil(cli.snapshot(providerID: "codex"), "An old mirror must not serve a warm hit")
+        cli.persistPending()
+        XCTAssertFalse(cli.hasPendingWrite(for: "codex"))
+        XCTAssertEqual(cache().snapshot(providerID: "codex")?.plan, "new settings")
+    }
+
+    func testSettingsChangedByAnotherInstanceWhileRequestIsRunning() async {
+        let suite = "SettingsInvalidationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runtime = PeriodEcho(Box(1))
+        let gate = OwnerGate()
+        let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "s")
+        cache.store(ProviderSnapshot(providerID: "codex", displayName: "Codex", plan: "previous", lines: []),
+                    producedByIdentityKey: "acct-a")
+        let cli = WidgetDataStore(
+            registry: WidgetRegistry(providers: [runtime.provider], descriptors: []), providers: [runtime],
+            cache: cache, defaults: defaults,
+            currentIdentityKey: { await gate.resolve($0) }
+        )
+        XCTAssertEqual(cli.snapshots["codex"]?.plan, "previous")
+        let delayed = Task { await cli.refresh(providerID: "codex", force: true) }
+        while !gate.isHolding { await Task.yield() }
+        let app = ProviderSnapshotCache(userDefaults: UserDefaults(suiteName: suite)!, storageKey: "s")
+        app.invalidateFreshness(providerID: "codex")
+        gate.release()
+        let outcome = await delayed.value
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertNil(cli.localSnapshots["codex"])
+        XCTAssertNil(cli.snapshots["codex"])
+        XCTAssertNil(app.loadSnapshots(providerIDs: ["codex"])["codex"])
+    }
+
     // MARK: - Codex Fallback Model reset during a background scan
 
     private let reference = "gpt-5.6-sol"
     private let now = OpenUsageISO8601.date(from: "2099-02-20T16:00:00.000Z")!
 
-    private func codexProvider(defaults: UserDefaults, sessions: URL) throws -> CodexProvider {
+    private func codexProvider(
+        defaults: UserDefaults, sessions: URL, overridePricing: (@Sendable () -> ModelPricing)? = nil
+    ) throws -> CodexProvider {
         let line = """
         {"type":"message","id":"p1","timestamp":"2099-02-20T14:00:00.000Z","message":{"role":"assistant","provider":"openai-codex","model":"unlisted-pi","usage":{"input":100,"output":50,"cacheRead":0,"cacheWrite":0,"totalTokens":150}}}
 
@@ -107,9 +215,77 @@ final class SettingsInvalidationTests: XCTestCase {
                 authStore: openCodeAuthStore(files: FakeFiles()), sqlite: OpenCodeFakeSQLite(), databasePaths: { [] }
             ),
             now: { [now] in now },
-            pricing: { pricing },
+            pricing: { overridePricing?() ?? pricing },
             fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) }
         )
+    }
+
+    func testSameFallbackLosesAndRegainsItsPriceWhileScansAreRetained() async throws {
+        let suite = "SettingsInvalidationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sessions = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: sessions) }
+        defaults.set(reference, forKey: CodexFallbackModelSetting.key)
+        func priced(_ rate: Double) -> ModelPricing {
+            let rates = ModelRates(inputPerMillion: rate, outputPerMillion: rate,
+                                   cacheWritePerMillion: rate, cacheReadPerMillion: rate)
+            return ModelPricing(supplement: PricingSupplement(
+                pricing: [reference: rates], fallbackModels: ["codex": [reference]]
+            ), primary: PricingCatalog(), secondary: PricingCatalog())
+        }
+        let feed = Mutex(priced(10))
+        let provider = try codexProvider(defaults: defaults, sessions: sessions) { feed.withLock { $0 } }
+        let mapped = CodexMappedUsage(plan: nil, lines: [])
+        func collect() async throws -> ProviderSnapshot {
+            for _ in 0..<100 {
+                let snapshot = await provider.snapshot(mapped: mapped)
+                if snapshot.usageHistory != nil { return snapshot }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            return try XCTUnwrap(nil as ProviderSnapshot?, "No snapshot was collected")
+        }
+        let original = try await collect()
+        XCTAssertNotNil(original.usageHistory?.fallbackPricingModelsByDay)
+        _ = await provider.snapshot(mapped: mapped) // leave the previous estimate in flight
+        feed.withLock { $0 = .empty }
+        let unavailable = try await collect()
+        XCTAssertNil(unavailable.usageHistory?.fallbackPricingModelsByDay)
+        XCTAssertFalse(unavailable.canCarryHistory(from: original))
+        feed.withLock { $0 = priced(20) }
+        let restored = try await collect()
+        XCTAssertFalse(restored.canCarryHistory(from: unavailable))
+        XCTAssertFalse(restored.canCarryHistory(from: original))
+        XCTAssertEqual(try XCTUnwrap(restored.usageHistory?.series.daily.first?.costUSD), 0.003, accuracy: 1e-9)
+    }
+
+    func testResetDoesNotRestoreAlreadyPublishedFallbackPricesWhileRecalculating() async throws {
+        let suite = "SettingsInvalidationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sessions = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: sessions) }
+        defaults.set(reference, forKey: CodexFallbackModelSetting.key)
+        let provider = try codexProvider(defaults: defaults, sessions: sessions)
+        let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "s", ttl: 600)
+        let store = WidgetDataStore(
+            registry: WidgetRegistry(providers: [provider.provider], descriptors: provider.widgetDescriptors),
+            providers: [provider], cache: cache, defaults: defaults
+        )
+        for _ in 0..<100 {
+            await store.refresh(providerID: "codex", force: true)
+            if store.localSnapshots["codex"]?.usageHistory != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(store.localSnapshots["codex"]?.usageHistory?.fallbackPricingModelsByDay)
+        // A pending scan with the same selection should still keep the last good history.
+        await store.refresh(providerID: "codex", force: true)
+        XCTAssertNotNil(store.localSnapshots["codex"]?.usageHistory?.fallbackPricingModelsByDay)
+        for task in CodexFallbackModelSetting.reset(defaults: defaults, dataStore: store, cardIDs: ["codex"]) {
+            await task.value
+        }
+        XCTAssertNil(store.localSnapshots["codex"]?.usageHistory?.fallbackPricingModelsByDay)
+        XCTAssertNil(cache.loadSnapshots(providerIDs: ["codex"])["codex"]?.usageHistory?.fallbackPricingModelsByDay)
     }
 
     func testAScanStartedWithTheOldFallbackIsNotPublishedAfterReset() async throws {

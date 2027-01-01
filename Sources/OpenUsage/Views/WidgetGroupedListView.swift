@@ -14,6 +14,7 @@ struct WidgetGroupedListView: View {
     @Environment(LayoutStore.self) private var layout
     @Environment(WidgetDataStore.self) private var dataStore
     @Environment(\.colorScheme) private var colorScheme
+    let groups: [ProviderGroup]
     /// Fork: passed in instead of the whole `AppContainer`, so a test can mount the list.
     let enablement: ProviderEnablementStore
     let reorderSpaceName: String
@@ -38,23 +39,23 @@ struct WidgetGroupedListView: View {
         // Provider-section spacing is noticeably wider than the in-card row rhythm (so groups
         // still read as groups); the exact step comes from the density setting.
         VStack(alignment: .leading, spacing: density.dashboardCardSpacing) {
-            ForEach(layout.displayGroups) { group in
-                section(group.hidingZeroRows(layout: layout, dataStore: dataStore))
+            ForEach(groups) { group in
+                section(group.resolved(layout: layout, dataStore: dataStore))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onPreferenceChange(ReorderFramePreferenceKey.self) { frameStore.frames = $0 }
-        .animation(Motion.spring, value: layout.displayGroups.map(\.provider.id))
+        .animation(Motion.spring, value: groups.map(\.provider.id))
     }
 
-    private func section(_ group: ProviderGroup) -> some View {
+    private func section(_ group: ProviderGroup.Resolved) -> some View {
         // Fork: the provider header sits inside the card, as its first line.
         container(group)
         .opacity(activeProviderID == group.provider.id ? 0 : 1)
         .reorderFrame(id: group.provider.id, in: .named(reorderSpaceName))
     }
 
-    private func header(_ group: ProviderGroup, isExpanded: Bool) -> some View {
+    private func header(_ group: ProviderGroup.Resolved) -> some View {
         let resetNotice = dataStore.resetNotices?.notice(for: group.provider.id)
         return ProviderSectionHeader(
             provider: group.provider,
@@ -78,11 +79,11 @@ struct WidgetGroupedListView: View {
         // drag gesture so a click reaches the button. A reset notice reaches the middle, so beside one
         // the caret moves to the free space before the plan.
         .overlayPreferenceValue(HeaderFreeSpaceKey.self) { freeSpace in
-            if hasExpandedContent(group) {
+            if group.hasExpandedContent {
                 GeometryReader { proxy in
                     let middle = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
                     let beside = resetNotice == nil ? nil : freeSpace.map { proxy[$0].midX }
-                    expandToggle(providerID: group.provider.id, isExpanded: isExpanded)
+                    expandToggle(providerID: group.provider.id, isExpanded: group.isExpanded)
                         .modifier(ShownOnCardHover(hoveredCard: hoveredCard, providerID: group.provider.id))
                         .position(x: beside ?? middle.x, y: middle.y)
                 }
@@ -114,7 +115,7 @@ struct WidgetGroupedListView: View {
     /// the export matches the card on screen instead of guessing from `NSApp.effectiveAppearance`. The
     /// same render path backs the footer's "Share Screenshot" submenu, which reaches it without a
     /// right-click.
-    private func shareCard(_ group: ProviderGroup) -> Bool {
+    private func shareCard(_ group: ProviderGroup.Resolved) -> Bool {
         ShareCardRenderer.share(
             group: group,
             dataStore: dataStore,
@@ -123,18 +124,8 @@ struct WidgetGroupedListView: View {
         )
     }
 
-    /// A row's placed widget paired with its resolved descriptor + data, so each `dataStore.data(for:)`
-    /// is computed once per render and reused by both the condensing rule and the row. Keyed off the
-    /// `PlacedWidget` so `ForEach` identity stays exactly what it was before this was precomputed.
-    private struct ResolvedRow: Identifiable {
-        let widget: PlacedWidget
-        let descriptor: WidgetDescriptor
-        let data: WidgetData
-        var id: PlacedWidget.ID { widget.id }
-    }
-
     private enum DashboardMetricCardRow: Identifiable {
-        case metric(ResolvedRow)
+        case metric(ProviderGroup.Row)
         case separator
         /// #596: the provider's quick-link buttons (Status / Console / Dashboard ...), pinned at the
         /// bottom of the collapsible expanded section. They collapse with the caret — part of the
@@ -153,28 +144,14 @@ struct WidgetGroupedListView: View {
         }
     }
 
-    private func container(_ group: ProviderGroup) -> some View {
-        // Resolve each row's descriptor + data exactly once per render, then reuse it for both the
-        // neighbor-aware condensing rule and the row itself — `dataStore.data(for:)` used to be
-        // recomputed several times per row (twice per adjacent pair plus once in `row`).
+    private func container(_ group: ProviderGroup.Resolved) -> some View {
         let providerID = group.provider.id
-        let isExpanded = layout.isProviderExpanded(providerID)
-        let alwaysRows = resolvedRows(group.alwaysShownWidgets)
-        let expandedRows = resolvedRows(group.expandedWidgets)
-        // Fork: text-row condensing runs over every visible row, across the Always Visible / On Demand
-        // boundary, which takes no space. While collapsed, only the Always Visible rows are visible.
-        let condensedIDs = condensedTextRowIDs(isExpanded ? alwaysRows + expandedRows : alwaysRows)
-        let cardRows = metricCardRows(
-            alwaysRows: alwaysRows,
-            expandedRows: expandedRows,
-            hasExpandedMetrics: group.hasExpandedMetrics,
-            isExpanded: isExpanded,
-            links: group.provider.cardLinks
-        )
-        // Same card builder the lifted preview uses, so the floating chip can't drift from the live card.
-        return expandableCard(group, isExpanded: isExpanded) {
+        // Text rows condense across the Always Visible / On Demand boundary.
+        let condensedIDs = condensedTextRowIDs(group.always + group.onDemand)
+        let cardRows = metricCardRows(group)
+        return expandableCard(group) {
             DashboardMetricCard {
-                header(group, isExpanded: isExpanded)
+                header(group)
                 // One stable list keeps the drag-owning metric row alive when it crosses the separator.
                 // Separate always-shown/expanded loops can tear that source view down before `onEnded` fires,
                 // leaving the lift overlay visible until another drag forces a reset.
@@ -198,14 +175,10 @@ struct WidgetGroupedListView: View {
         }
     }
 
-    private func hasExpandedContent(_ group: ProviderGroup) -> Bool {
-        group.hasExpandedMetrics || !group.provider.cardLinks.isEmpty
-    }
-
     /// Fork: a click on any empty spot of the card shows or hides its On Demand rows. Buttons and other
     /// controls inside the card keep their own clicks; the parent tap only gets what they don't take.
     private func expandableCard(
-        _ group: ProviderGroup, isExpanded: Bool, @ViewBuilder card: () -> some View
+        _ group: ProviderGroup.Resolved, @ViewBuilder card: () -> some View
     ) -> some View {
         let providerID = group.provider.id
         return card()
@@ -218,40 +191,21 @@ struct WidgetGroupedListView: View {
                 }
             }
             .onTapGesture {
-                guard hasExpandedContent(group) else { return }
+                guard group.hasExpandedContent else { return }
                 withAnimation(Motion.spring) {
-                    _ = layout.setProviderExpanded(!isExpanded, for: providerID)
+                    _ = layout.setProviderExpanded(!group.isExpanded, for: providerID)
                 }
             }
     }
 
-    private func resolvedRows(_ widgets: [PlacedWidget]) -> [ResolvedRow] {
-        widgets.compactMap { widget -> ResolvedRow? in
-            guard let descriptor = layout.descriptor(for: widget) else { return nil }
-            return ResolvedRow(widget: widget, descriptor: descriptor, data: dataStore.data(for: descriptor))
-        }
-    }
-
-    private func metricCardRows(
-        alwaysRows: [ResolvedRow],
-        expandedRows: [ResolvedRow],
-        hasExpandedMetrics: Bool,
-        isExpanded: Bool,
-        links: [ProviderLink]
-    ) -> [DashboardMetricCardRow] {
-        // #596: provider quick-link buttons live INSIDE the collapsible expanded section, pinned at its
-        // bottom, so collapsing the caret hides them along with the expanded metrics — they're part of
-        // the expander, not always-visible chrome. The caret shows for any provider with expanded
-        // content (metrics OR links), so a links-only provider still gets a caret to reveal its buttons.
-        let hasLinks = !links.isEmpty
-        let hasExpandedContent = hasExpandedMetrics || hasLinks
-        let always = alwaysRows.map(DashboardMetricCardRow.metric)
-        guard hasExpandedContent else { return always }
-        guard isExpanded else { return always }
+    private func metricCardRows(_ group: ProviderGroup.Resolved) -> [DashboardMetricCardRow] {
+        let always = group.always.map(DashboardMetricCardRow.metric)
+        guard group.hasExpandedContent, group.isExpanded else { return always }
+        let links = group.provider.cardLinks
         return always
             + [.separator]
-            + expandedRows.map(DashboardMetricCardRow.metric)
-            + (hasLinks ? [.links(links)] : [])
+            + group.onDemand.map(DashboardMetricCardRow.metric)
+            + (links.isEmpty ? [] : [.links(links)])
     }
 
     /// Fork: the caret in the middle of a provider card's header that reveals or hides its On Demand
@@ -272,7 +226,7 @@ struct WidgetGroupedListView: View {
     /// IDs of text-only rows sitting directly under another text-only row. Rows can't see their
     /// neighbors, so the list computes the pairs; Compact density pulls these rows up so a run of
     /// one-liners reads as one cluster.
-    private func condensedTextRowIDs(_ rows: [ResolvedRow]) -> Set<String> {
+    private func condensedTextRowIDs(_ rows: [ProviderGroup.Row]) -> Set<String> {
         let offsets = WidgetData.condensedTextRowOffsets(in: rows.map(\.data))
         return Set(offsets.map { rows[$0].descriptor.id })
     }
@@ -339,7 +293,7 @@ struct WidgetGroupedListView: View {
         }
     }
 
-    private func providerDragGesture(for group: ProviderGroup) -> some Gesture {
+    private func providerDragGesture(for group: ProviderGroup.Resolved) -> some Gesture {
         reorderDragGesture(
             id: group.provider.id,
             coordinateSpaceName: reorderSpaceName,
@@ -393,30 +347,17 @@ struct WidgetGroupedListView: View {
         return alwaysShown + [expandedDividerID(for: providerID)] + expanded
     }
 
-    private func makeProviderLift(for group: ProviderGroup, value: DragGesture.Value) -> ReorderLift? {
-        let isExpanded = layout.isProviderExpanded(group.provider.id)
-        let alwaysRows = group.alwaysShownWidgets.compactMap { widget -> WidgetData? in
-            guard let descriptor = layout.descriptor(for: widget) else { return nil }
-            return dataStore.data(for: descriptor)
-        }
-        let expandedRows = isExpanded
-            ? group.expandedWidgets.compactMap { widget -> WidgetData? in
-                guard let descriptor = layout.descriptor(for: widget) else { return nil }
-                return dataStore.data(for: descriptor)
-            }
-            : []
-        let links = group.provider.cardLinks
-        let hasExpandedContent = group.hasExpandedMetrics || !links.isEmpty
-        return ReorderLift.make(
+    private func makeProviderLift(for group: ProviderGroup.Resolved, value: DragGesture.Value) -> ReorderLift? {
+        ReorderLift.make(
             id: group.provider.id,
             payload: .dashboardProvider(
                 provider: group.provider,
                 plan: dataStore.plan(for: group.provider.id),
-                rows: alwaysRows + expandedRows,
-                dividerIndex: isExpanded && hasExpandedContent ? alwaysRows.count : nil,
-                links: links,
-                showsCaret: hasExpandedContent,
-                isExpanded: isExpanded
+                rows: group.visibleData,
+                dividerIndex: group.isExpanded && group.hasExpandedContent ? group.always.count : nil,
+                links: group.provider.cardLinks,
+                showsCaret: group.hasExpandedContent,
+                isExpanded: group.isExpanded
             ),
             value: value,
             frames: frameStore.frames

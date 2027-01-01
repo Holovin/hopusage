@@ -2,7 +2,7 @@ import Foundation
 
 /// Per-million-token USD rates for one model, plus optional long-context tiers and a fast-variant
 /// multiplier. All spend imputation (Claude, Codex, Cursor, Grok) prices through these.
-struct ModelRates: Sendable, Equatable {
+struct ModelRates: Sendable, Codable, Hashable {
     var inputPerMillion: Double
     var outputPerMillion: Double
     /// 5-minute ephemeral cache writes (Anthropic-style). For providers without a separate

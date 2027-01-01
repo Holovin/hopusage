@@ -8,33 +8,50 @@ extension CodexProvider {
     /// Rotated credentials that could not be written back stay in memory; the conflict check compares
     /// the source against what the probe last read or wrote there, not against the working copy.
     func refreshAccount() async -> ProviderSnapshot {
-        for _ in 0..<2 {
-            let candidates = await loadOffMainActor { [authStore] in
-                authStore.loadAuthCandidates() + [authStore.loadKeychainAuth()].compactMap { $0 }
-            }
-            var changed = false
-            for candidate in candidates {
-                guard await authStore.isCurrent(candidate) else { changed = true; break }
-                if candidate.readOnly, let token = candidate.auth.tokens?.accessToken,
-                   let expiry = authStore.accessTokenExpiresAt(token), expiry <= now() { continue }
-                var state = candidate
-                var onDisk = candidate
-                do {
-                    let result = try await probe(authState: &state, onDisk: &onDisk)
-                    guard await authStore.isCurrent(onDisk) else { changed = true; break }
-                    return result
-                } catch let error as CodexAuthError where error.allowsAuthFallback {
-                    guard await authStore.isCurrent(onDisk) else { changed = true; break }
-                    AppLog.warn(LogTag.auth("codex"), "account credential failed (\(error)); trying a matching login")
-                } catch {
-                    guard await authStore.isCurrent(onDisk) else { changed = true; break }
-                    return ProviderSnapshot.error(provider: provider, error: error)
+        let sources: [@Sendable () -> [CodexAuthState]] = [
+            { [authStore] in authStore.loadAuthCandidates() },
+            { [authStore] in authStore.loadKeychainAuth().map { [$0] } ?? [] }
+        ]
+        attempts: for _ in 0..<2 {
+            for source in sources {
+                let candidates = await loadOffMainActor(source)
+                for candidate in candidates {
+                    switch await probeAccount(candidate) {
+                    case .complete(let snapshot): return snapshot
+                    case .next: continue
+                    case .changed:
+                        AppLog.info(LogTag.auth("codex"), "login changed during usage refresh; discarding the stale result")
+                        continue attempts
+                    }
                 }
             }
-            if !changed { break }
-            AppLog.info(LogTag.auth("codex"), "login changed during usage refresh; discarding the stale result")
+            break
         }
         return ProviderSnapshot.error(provider: provider, error: CodexAccountLoginError())
+    }
+
+    private enum AccountProbe {
+        case complete(ProviderSnapshot)
+        case next
+        case changed
+    }
+
+    private func probeAccount(_ candidate: CodexAuthState) async -> AccountProbe {
+        guard await authStore.isCurrent(candidate) else { return .changed }
+        if candidate.readOnly, let token = candidate.auth.tokens?.accessToken,
+           let expiry = authStore.accessTokenExpiresAt(token), expiry <= now() { return .next }
+        var state = candidate
+        var onDisk = candidate
+        let result: AccountProbe
+        do {
+            result = .complete(try await probe(authState: &state, onDisk: &onDisk))
+        } catch let error as CodexAuthError where error.allowsAuthFallback {
+            AppLog.warn(LogTag.auth("codex"), "account credential failed (\(error)); trying a matching login")
+            result = .next
+        } catch {
+            result = .complete(.error(provider: provider, error: error))
+        }
+        return await authStore.isCurrent(onDisk) ? result : .changed
     }
 }
 

@@ -17,12 +17,12 @@ struct OpenCodeUsageScanner: Sendable {
     /// Both write an authoritative `cost`; other (BYO-key) providerIDs log `cost: 0` and are out of scope.
     static let hostedProviderIDs = ["opencode-go", "opencode"]
 
-    var sqlite: SQLiteAccessing
+    var sqlite: SQLiteRowReading
     var databasePaths: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
 
     init(
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteRowReading = SystemSQLite(),
         databasePaths: @escaping @Sendable () throws -> [String] = OpenCodeUsageScanner.defaultDatabasePaths,
         readFailureWarning: UsageLogReadFailureReporter.Warning? = nil
     ) {
@@ -68,7 +68,7 @@ struct OpenCodeUsageScanner: Sendable {
         // later the same day, so morning rows on the oldest day never leave SQLite.
         let tileSince = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         let cutoffMs = Int(tileSince.timeIntervalSince1970 * 1000)
-        var rows: [Row] = []
+        var usage = HostedUsage()
         var checked: Set<String> = []
         var failures: [String: String] = [:]
 
@@ -77,9 +77,12 @@ struct OpenCodeUsageScanner: Sendable {
                 // A database with no message tables has no usage to read and does not vote on failure.
                 guard let tables = try OpenCodeCodexUsageScanner.messageTables(in: path, sqlite: sqlite) else { continue }
                 checked.insert(path)
-                if let json = try sqlite.queryValue(path: path, sql: Self.dataSQL(cutoffMs: cutoffMs, tables: tables)) {
-                    rows.append(contentsOf: Self.parseRows(json))
-                }
+                let sql = Self.dataSQL(cutoffMs: cutoffMs, tables: tables)
+                usage = try sqlite.reduceRows(path: path, sql: sql, into: usage) { state, row in
+                    state.add(row, since: tileSince)
+                } ?? usage
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 checked.insert(path)
                 failures[path] = error.localizedDescription
@@ -95,21 +98,7 @@ struct OpenCodeUsageScanner: Sendable {
             throw OpenCodeUsageError.databaseUnreadable
         }
 
-        var accumulator = DailyUsageAccumulator()
-        // OpenCode 2 copies legacy `message` rows into `session_message` under their original IDs and
-        // keeps both tables, so the union can hold two copies of one message.
-        var seenIDs: Set<String> = []
-        for row in rows {
-            if let id = row.id, !seenIDs.insert(id).inserted { continue }
-            let date = Date(timeIntervalSince1970: row.ms / 1000)
-            guard date >= tileSince else { continue }
-            let day = accumulator.dayKey(from: date)
-            accumulator.add(
-                day: day,
-                tokens: row.tokens, cost: row.cost, model: row.model
-            )
-        }
-        return OpenCodeUsageScan(logScan: accumulator.build())
+        return OpenCodeUsageScan(logScan: usage.accumulator.build())
     }
 
     /// Cheap local probe for `hasLocalCredentials()`: does any tracked database hold at least one hosted
@@ -139,38 +128,23 @@ struct OpenCodeUsageScanner: Sendable {
 
     // MARK: - Parsing
 
-    private struct Row {
-        var ms: Double
-        var cost: Double
-        var tokens: Int
-        var model: String
-        var id: String?
-    }
+    private struct HostedUsage {
+        var accumulator = DailyUsageAccumulator()
+        private var seenIDs: Set<String> = []
 
-    /// Parse the `json_group_array(json_array(...))` payload: an array of
-    /// `[time_created, cost, tokensTotal, modelID, providerID, id]`. Rows with a missing timestamp/cost or a
-    /// non-string providerID are skipped at this boundary.
-    private static func parseRows(_ json: String) -> [Row] {
-        guard let data = json.data(using: .utf8),
-              let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
-        else { return [] }
-
-        var rows: [Row] = []
-        rows.reserveCapacity(parsed.count)
-        for element in parsed {
-            guard let entry = element as? [Any], entry.count >= 5,
-                  let ms = ProviderParse.number(entry[0]),
-                  let cost = ProviderParse.number(entry[1]), cost >= 0,
-                  entry[4] is String
-            else { continue }
-            // Clamp before the Int conversion so a corrupt, absurdly large token count can't trap
-            // (Int(Double) crashes above Int.max). 1e15 is far above any real token total.
-            let tokens = Int(min(max(ProviderParse.number(entry[2]) ?? 0, 0), 1e15))
-            let model = (entry[3] as? String) ?? ""
-            let id = entry.count >= 6 ? (entry[5] as? String)?.nilIfEmpty : nil
-            rows.append(Row(ms: ms, cost: cost, tokens: tokens, model: model, id: id))
+        mutating func add(_ row: SQLiteRow, since: Date) {
+            guard row.columnCount >= 5, let ms = row.number(0),
+                  let cost = row.number(1), cost >= 0, row.string(4) != nil
+            else { return }
+            // OpenCode 2 keeps the original ID when copying a message to session_message.
+            if row.columnCount >= 6, let id = row.string(5)?.nilIfEmpty, !seenIDs.insert(id).inserted { return }
+            let date = Date(timeIntervalSince1970: ms / 1000)
+            guard date >= since else { return }
+            let day = accumulator.dayKey(from: date)
+            // Bound damaged counts before converting to Int.
+            let tokens = Int(min(max(row.number(2) ?? 0, 0), 1e15))
+            accumulator.add(day: day, tokens: tokens, cost: cost, model: row.string(3) ?? "")
         }
-        return rows
     }
 
     // MARK: - SQL
@@ -215,13 +189,12 @@ struct OpenCodeUsageScanner: Sendable {
 
     static func dataSQL(cutoffMs: Int, tables: OpenCodeCodexUsageScanner.MessageTables = .all) -> String {
         """
-        SELECT json_group_array(json_array(
-                 time_created,
+        SELECT time_created,
                  json_extract(data,'$.cost'),
                  \(totalTokens),
                  \(modelID),
                  \(providerID),
-                 id))
+                 id
         FROM \(source(tables, cutoffMs: cutoffMs));
         """
     }

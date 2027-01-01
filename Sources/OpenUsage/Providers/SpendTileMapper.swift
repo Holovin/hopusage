@@ -6,17 +6,39 @@ import Foundation
 /// derived from its usage history. The data shape
 /// (`DailyUsageSeries`) is a provider-neutral per-day carrier shared by every source.
 enum SpendTileMapper {
-    /// Append the three spend tiles (Today / Yesterday / Last 30 Days). A period with no usage is left
-    /// unbacked so the tile reads "No data" — a zero here is indistinguishable from "the source hasn't
-    /// accounted for this day yet," and a confident `$0.00 · 0 tokens` contradicts a live session meter
-    /// that proves otherwise. This holds for every source (the Claude/Codex/Grok log scanners,
-    /// Cursor's usage history); there's no per-source branching. "No data" is also what a tile shows when
-    /// the source couldn't be read at all (missing log, failed API/CSV), where the caller appends
-    /// nothing. `estimated` controls whether the dollar value carries the local-estimate marker (ⓘ).
-    /// `unknownModelsByDay` maps a `yyyy-MM-dd` day key to the set of model names used that day that no
-    /// pricing source can price. Today / Yesterday pick up their own day's set; Last 30 Days carries the
-    /// union across the whole window. Empty (the default) for sources without unknown-model detection, so
-    /// their tiles never carry unknown-model warnings.
+    /// One calendar and one normalization pass for the tiles and chart. The two individual days
+    /// take the first matching row. The total and the chart count every row in the window.
+    private struct Window {
+        let days: [(date: Date, key: String)]
+        let keys: Set<String>
+        var first: [String: DailyUsageEntry] = [:]
+        var tokens: [String: Double] = [:]
+        var totalTokens = 0
+        var totalCost: Double?
+
+        init(_ usage: DailyUsageSeries, now: Date) {
+            days = UsageHistoryWindow.days(through: now)
+            keys = Set(days.map(\.key))
+            for entry in usage.daily {
+                guard let key = dayKey(fromUsageDate: entry.date), keys.contains(key) else { continue }
+                if first[key] == nil { first[key] = entry }
+                if entry.totalTokens >= 0 { tokens[key, default: 0] += Double(entry.totalTokens) }
+                totalTokens = totalTokens.addingSaturated(entry.totalTokens)
+                if let cost = entry.costUSD { totalCost = (totalCost ?? 0) + cost }
+            }
+        }
+    }
+
+    static func appendHistory(
+        _ history: ProviderUsageHistory, to lines: inout [MetricLine], now: Date,
+        estimated: Bool = true, note: String
+    ) {
+        let window = Window(history.series, now: now)
+        appendTiles(window, to: &lines, estimated: estimated, history: history, note: note)
+        appendTrend(window, to: &lines, note: note, fallback: history.fallbackPricingModelsByDay)
+    }
+
+    /// Standalone tile projection, without a chart.
     static func appendTokenUsage(
         _ usage: DailyUsageSeries,
         to lines: inout [MetricLine],
@@ -27,56 +49,42 @@ enum SpendTileMapper {
         modelSourceNote: String? = nil,
         fallbackPricingModelsByDay: [String: Set<String>]? = nil
     ) {
-        let today = dayKey(from: now)
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now).map(dayKey(from:))
+        let history = ProviderUsageHistory(
+            series: usage, modelUsage: modelUsage, unknownModelsByDay: unknownModelsByDay,
+            fallbackPricingModelsByDay: fallbackPricingModelsByDay
+        )
+        appendTiles(Window(usage, now: now), to: &lines, estimated: estimated, history: history, note: modelSourceNote)
+    }
 
-        if let entry = usage.daily.first(where: { dayKey(fromUsageDate: $0.date) == today }), hasUsage(entry) {
-            lines.append(dayUsageLine(label: "Today", entry: entry, estimated: estimated,
-                                      unknownModels: sortedModels(unknownModelsByDay[today]),
-                                      modelBreakdown: modelBreakdown(
-                                        modelUsage,
-                                        days: [today],
-                                        totalTokens: entry.totalTokens,
-                                        totalCostUSD: entry.costUSD,
-                                        sourceNote: modelSourceNote,
-                                        fallbackPricingModelsByDay: fallbackPricingModelsByDay
-                                      )))
+    private static func appendTiles(
+        _ window: Window, to lines: inout [MetricLine], estimated: Bool,
+        history: ProviderUsageHistory, note: String?
+    ) {
+        let models = normalizedModels(history.modelUsage)
+        func tile(_ label: String, tokens: Int, cost: Double?, days: Set<String>, unknown: Set<String>?) -> MetricLine {
+            .values(
+                label: label, values: spendValues(tokens: tokens, costUSD: cost, estimated: estimated),
+                unknownModels: sortedModels(unknown),
+                modelBreakdown: modelBreakdown(
+                    models, days: days, totalTokens: tokens, totalCostUSD: cost, sourceNote: note,
+                    fallbackPricingModelsByDay: history.fallbackPricingModelsByDay
+                )
+            )
         }
-        if let entry = usage.daily.first(where: { dayKey(fromUsageDate: $0.date) == yesterday }), hasUsage(entry) {
-            lines.append(dayUsageLine(label: "Yesterday", entry: entry, estimated: estimated,
-                                      unknownModels: sortedModels(yesterday.flatMap { unknownModelsByDay[$0] }),
-                                      modelBreakdown: modelBreakdown(
-                                        modelUsage,
-                                        days: Set([yesterday].compactMap { $0 }),
-                                        totalTokens: entry.totalTokens,
-                                        totalCostUSD: entry.costUSD,
-                                        sourceNote: modelSourceNote,
-                                        fallbackPricingModelsByDay: fallbackPricingModelsByDay
-                                      )))
+        for (label, day) in zip(["Today", "Yesterday"], window.days.reversed()) {
+            guard let entry = window.first[day.key], hasUsage(entry) else { continue }
+            lines.append(tile(label, tokens: entry.totalTokens, cost: entry.costUSD, days: [day.key],
+                              unknown: history.unknownModelsByDay[day.key]))
         }
 
-        // Carried-over history can still hold days that left the window at midnight (a scanner miss
-        // reuses the last good series), so the period only counts days in the current window.
-        let window = UsageHistoryWindow.dayKeys(through: now)
-        let windowDaily = usage.daily.filter { dayKey(fromUsageDate: $0.date).map(window.contains) ?? false }
-        let totalTokens = windowDaily.reduce(0) { $0.addingSaturated($1.totalTokens) }
-        let costSamples = windowDaily.compactMap(\.costUSD)
-        let totalCost = costSamples.isEmpty ? nil : costSamples.reduce(0, +)
-        if totalTokens > 0 || (totalCost ?? 0) > 0 {
-            let allUnknown = unknownModelsByDay.filter { window.contains($0.key) }
-                .values.reduce(into: Set<String>()) { $0.formUnion($1) }
-            lines.append(.values(label: "Last 30 Days",
-                                 values: spendValues(tokens: totalTokens, costUSD: totalCost, estimated: estimated),
-                                 unknownModels: sortedModels(allUnknown),
-                                 modelBreakdown: modelBreakdown(
-                                    modelUsage,
-                                    days: Set(windowDaily.compactMap { dayKey(fromUsageDate: $0.date) }),
-                                    totalTokens: totalTokens,
-                                    totalCostUSD: totalCost,
-                                    sourceNote: modelSourceNote,
-                                    fallbackPricingModelsByDay: fallbackPricingModelsByDay
-                                 )))
+        guard window.totalTokens > 0 || (window.totalCost ?? 0) > 0 else { return }
+        // Unpriced days may have warnings even though they have no entry in the priced series.
+        var unknown = Set<String>()
+        for (day, names) in history.unknownModelsByDay where window.keys.contains(day) {
+            unknown.formUnion(names)
         }
+        lines.append(tile("Last 30 Days", tokens: window.totalTokens, cost: window.totalCost,
+                          days: Set(window.first.keys), unknown: unknown))
     }
 
     /// A period with any real usage: tokens used, dollars priced, or both. A zero-token, zero-cost day
@@ -103,7 +111,7 @@ enum SpendTileMapper {
         lines.append(.values(label: label,
                              values: spendValues(tokens: totalTokens, costUSD: totalCost, estimated: estimated),
                              modelBreakdown: modelBreakdown(
-                                modelUsage,
+                                normalizedModels(modelUsage),
                                 days: Set(usage.daily.compactMap { dayKey(fromUsageDate: $0.date) }),
                                 totalTokens: totalTokens,
                                 totalCostUSD: totalCost,
@@ -120,46 +128,23 @@ enum SpendTileMapper {
         _ usage: DailyUsageSeries, to lines: inout [MetricLine], now: Date = Date(), note: String,
         fallbackPricingModelsByDay: [String: Set<String>]? = nil
     ) {
-        let points = trendPoints(usage, now: now)
-        guard !points.isEmpty else { return }
-        let days = Set(usage.daily.compactMap { dayKey(fromUsageDate: $0.date) })
-            .intersection(UsageHistoryWindow.dayKeys(through: now))
-        let sourceNote = PricingFallbackOption.sourceNote(note, modelsByDay: fallbackPricingModelsByDay, days: days)
-        lines.append(.chart(label: "Usage Trend", points: points, note: sourceNote))
+        appendTrend(Window(usage, now: now), to: &lines, note: note, fallback: fallbackPricingModelsByDay)
     }
 
-    /// Per-day token points across the queried window (today + the previous 29 days), oldest first.
-    /// Tokens are summed per calendar day, so two source rows that normalize to the same date (mixed
-    /// formats) become one bar carrying their total rather than two bars splitting it. Idle days are
-    /// zero-filled, not dropped, so the sparkline stays calendar-true: a gap shows as a short bar in
-    /// place instead of collapsing two non-adjacent days into neighbors, and the cap is calendar days,
-    /// not active ones. Returns empty when nothing was used in the window — there's no trend to draw.
-    /// Each point carries a "Jun 21" axis label and a pre-formatted "222M tokens" readout.
-    private static func trendPoints(_ usage: DailyUsageSeries, now: Date) -> [MetricChartPoint] {
-        var tokensByDay: [String: Double] = [:]
-        for day in usage.daily {
-            let tokens = Double(day.totalTokens)
-            guard tokens.isFinite, tokens >= 0, let key = dayKey(fromUsageDate: day.date) else { continue }
-            tokensByDay[key, default: 0] += tokens
-        }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
-        let windowDays = (0...UsageHistoryWindow.previousDays).reversed().compactMap {
-            calendar.date(byAdding: .day, value: -$0, to: today)
-        }
-        // Only usage inside the window counts: stale days alone leave "No data", not empty bars.
-        guard windowDays.contains(where: { (tokensByDay[dayKey(from: $0)] ?? 0) > 0 }) else { return [] }
-
-        return windowDays.map { day -> MetricChartPoint in
-            let key = dayKey(from: day)
-            let tokens = tokensByDay[key] ?? 0
+    private static func appendTrend(
+        _ window: Window, to lines: inout [MetricLine], note: String, fallback: [String: Set<String>]?
+    ) {
+        guard window.tokens.values.contains(where: { $0 > 0 }) else { return }
+        let points = window.days.map { day -> MetricChartPoint in
+            let tokens = window.tokens[day.key] ?? 0
             return MetricChartPoint(
                 value: tokens,
-                // The app's localized "Jun 21" month/day, not a hardcoded "6/21".
-                label: Formatters.monthDayLabel(day),
+                label: Formatters.monthDayLabel(day.date),
                 valueLabel: MetricFormatter.number(tokens, kind: .count, style: .row) + " tokens"
             )
         }
+        let source = PricingFallbackOption.sourceNote(note, modelsByDay: fallback, days: Set(window.first.keys))
+        lines.append(.chart(label: "Usage Trend", points: points, note: source))
     }
 
     private static func dayKey(from date: Date) -> String {
@@ -167,6 +152,10 @@ enum SpendTileMapper {
     }
 
     private static func dayKey(fromUsageDate rawDate: String) -> String? {
+        // The native scanners already use ASCII yyyy-MM-dd.
+        if rawDate.utf8.count == 10, rawDate.utf8.enumerated().allSatisfy({ index, byte in
+            (index == 4 || index == 7) ? byte == 45 : (48...57).contains(byte)
+        }) { return rawDate }
         let value = rawDate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
 
@@ -198,18 +187,13 @@ enum SpendTileMapper {
         return nil
     }
 
-    private static func dayUsageLine(
-        label: String,
-        entry: DailyUsageEntry,
-        estimated: Bool,
-        unknownModels: [String],
-        modelBreakdown: ModelUsageBreakdown?
-    ) -> MetricLine {
-        .values(label: label, values: spendValues(tokens: entry.totalTokens, costUSD: entry.costUSD, estimated: estimated),
-                unknownModels: unknownModels, modelBreakdown: modelBreakdown)
+    private static func normalizedModels(_ usage: ModelUsageSeries?) -> [DailyModelUsageEntry]? {
+        usage?.daily.compactMap { day in
+            guard let key = dayKey(fromUsageDate: day.date) else { return nil }
+            return DailyModelUsageEntry(date: key, models: day.models)
+        }
     }
 
-    /// Stable, de-duplicated display order for a period's unknown-model names (the set is unordered).
     private static func sortedModels(_ models: Set<String>?) -> [String] {
         (models ?? []).sorted()
     }
@@ -325,7 +309,7 @@ enum SpendTileMapper {
     }
 
     private static func modelBreakdown(
-        _ usage: ModelUsageSeries?,
+        _ usage: [DailyModelUsageEntry]?,
         days: Set<String>,
         totalTokens: Int,
         totalCostUSD: Double?,
@@ -337,7 +321,7 @@ enum SpendTileMapper {
         // Keyed by the case-folded name so `GLM-5.2` and `glm-5.2` land in one row; the accumulator's
         // spelling vote decides which casing titles it.
         var byModel: [String: ModelAccumulator] = [:]
-        for day in usage.daily where dayKey(fromUsageDate: day.date).map(days.contains) == true {
+        for day in usage where days.contains(day.date) {
             for model in day.models where model.totalTokens > 0 || (model.costUSD ?? 0) > 0 {
                 let name = normalizedModelName(model.model)
                 byModel[name.lowercased(), default: ModelAccumulator()].add(model, spelledAs: name)

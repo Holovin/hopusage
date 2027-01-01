@@ -212,12 +212,10 @@ final class ClaudeResetGrantsCadenceTests: XCTestCase {
             keychain: FakeKeychain(),
             now: { clock.now }
         )
-        return ClaudeProvider(
+        return ClaudeProvider.isolated(
             authStore: authStore,
             usageClient: ClaudeUsageClient(httpClient: http),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { clock.now },
-            pricing: { TestPricing.bundled }
+            now: { clock.now }
         )
     }
 

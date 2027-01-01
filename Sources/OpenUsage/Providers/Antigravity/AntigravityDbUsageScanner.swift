@@ -3,22 +3,21 @@ import Foundation
 /// Reads token accounting from Antigravity's local conversation databases, discovered by FelixIsaac
 /// in openusage#1058/#1120. Transcript JSONL files contain no usable generation token counts.
 ///
-/// SQLite batches are bounded, and oversized protobufs are skipped before `hex(data)` runs: real
+/// SQLite streams one row at a time and skips oversized protobufs before copying them. Real
 /// Antigravity sessions can contain generation blobs hundreds of megabytes in size.
 actor AntigravityDbUsageScanner {
     /// Fork: 32 MiB. A conversation's last generation carries its whole context (1–7 MB seen), and
     /// skipping it dropped about 1% of tokens; larger blobs (hundreds of MB) are still skipped.
     static let maximumBlobBytes = 32 * 1_048_576
-    static let batchSize = 8
 
-    private let sqlite: SQLiteAccessing
+    private let sqlite: AntigravityDatabaseReading
     private let conversationsDirectories: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
     private let oversizedBlobReporter: UsageLogReadFailureReporter
     private var scanCache: [String: CachedDatabase] = [:]
 
     init(
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: AntigravityDatabaseReading = AntigravityDatabase(),
         conversationsDirectories: @escaping @Sendable () throws -> [String] = AntigravityDbUsageScanner.defaultConversationsDirectories,
         readFailureWarning: UsageLogReadFailureReporter.Warning? = nil,
         oversizedBlobWarning: UsageLogReadFailureReporter.Warning? = nil
@@ -121,40 +120,6 @@ actor AntigravityDbUsageScanner {
         return result.series.daily.isEmpty && result.unknownModelsByDay.isEmpty ? nil : result
     }
 
-    /// `CASE` prevents SQLite from expanding oversized blobs, while the inner `LIMIT` bounds the
-    /// maximum hex payload returned by any subprocess to roughly `batchSize * maximumBlobBytes * 2`.
-    static func dataSQL(after index: Int) -> String {
-        """
-        SELECT json_group_array(json_object('index', g.idx, 'hex',
-            CASE WHEN length(g.data) <= \(maximumBlobBytes) THEN hex(g.data) ELSE NULL END))
-        FROM (
-            SELECT idx, data FROM gen_metadata
-            WHERE idx > \(index) AND data IS NOT NULL
-            ORDER BY idx
-            LIMIT \(batchSize)
-        ) g
-        """
-    }
-
-    /// Modern Antigravity conversation DBs omit timestamps from `gen_metadata.data` and record them
-    /// in `steps.metadata`. Each generation lists its own steps (`stepIndices`), and is dated by the
-    /// first; a conversation has several steps per generation (tool calls, results), so a
-    /// generation's own `idx` points to an unrelated step and is only the fallback for older records
-    /// without that list. One query per batch, bounded like `dataSQL`.
-    static func stepMetadataSQL(indices: [Int]) -> String {
-        let list = Set(indices).sorted().map(String.init).joined(separator: ", ")
-        return """
-        SELECT json_group_array(json_object('index', idx, 'hex',
-            CASE WHEN length(metadata) <= \(maximumBlobBytes) THEN hex(metadata) ELSE NULL END))
-        FROM steps
-        WHERE idx IN (\(list))
-        """
-    }
-
-    /// Probes the column, not just the table: a `steps` table without `metadata` would make every
-    /// data query fail with "no such column" and strand the whole database as unreadable.
-    static let stepMetadataProbeSQL = "SELECT 1 FROM pragma_table_info('steps') WHERE name = 'metadata'"
-
     private func cachedDatabase(path: String, since: Date) throws -> CachedDatabase? {
         let fingerprint = try DatabaseFingerprint(path: path)
         guard fingerprint.latestModification >= since else { return nil }
@@ -177,80 +142,22 @@ actor AntigravityDbUsageScanner {
         refreshed.events.removeAll {
             Date(timeIntervalSince1970: TimeInterval($0.timestampSeconds)) < since
         }
-        try readDatabase(path: path, since: since, into: &refreshed)
+        let added = try sqlite.read(
+            path: path, after: refreshed.lastIndex, hadSteps: refreshed.hasStepMetadata,
+            pending: refreshed.pending, since: since
+        )
         guard !Task.isCancelled else { return nil }
+        if added.hasSteps, refreshed.hasStepMetadata == false {
+            refreshed.events.removeAll()
+            refreshed.sawOversizedBlob = false
+        }
+        refreshed.hasStepMetadata = added.hasSteps
+        refreshed.lastIndex = added.lastIndex
+        refreshed.pending = added.pending
+        refreshed.sawOversizedBlob = refreshed.sawOversizedBlob || added.sawOversizedBlob
+        refreshed.events.append(contentsOf: added.events)
         scanCache[path] = refreshed
         return refreshed
-    }
-
-    private func readDatabase(path: String, since: Date, into cached: inout CachedDatabase) throws {
-        // A database that lacks step timestamps is re-probed whenever it changes, so a store that gains
-        // them later is not read with the legacy query until the app restarts. Rows already dropped for
-        // having no timestamp are re-read, since they can now be dated.
-        if cached.hasStepMetadata != true {
-            let hasStepMetadata = try sqlite.queryValue(path: path, sql: Self.stepMetadataProbeSQL) != nil
-            if hasStepMetadata, cached.hasStepMetadata == false {
-                cached.lastIndex = -1
-                cached.events.removeAll()
-            }
-            cached.hasStepMetadata = hasStepMetadata
-        }
-        let includeSteps = cached.hasStepMetadata ?? false
-
-        while !Task.isCancelled {
-            let sql = Self.dataSQL(after: cached.lastIndex)
-            guard let payload = try sqlite.queryValue(path: path, sql: sql) else { break }
-            let rows = try JSONDecoder().decode([Row].self, from: Data(payload.utf8))
-            guard !rows.isEmpty else { break }
-
-            let blobs = rows.map { row in row.hex.flatMap(Self.bytes(fromHex:)) }
-            let stepIndices = zip(rows, blobs).map { row, blob in
-                blob.flatMap { AntigravityProtoDecoder.stepIndices(fromGeneration: $0).first } ?? row.index
-            }
-            let stepMetadata = includeSteps
-                ? try readStepMetadata(path: path, indices: zip(blobs, stepIndices).compactMap { $0 == nil ? nil : $1 })
-                : [:]
-
-            for (position, row) in rows.enumerated() {
-                guard row.index > cached.lastIndex else {
-                    throw SQLiteError.queryFailed("Antigravity generation indices are not strictly increasing")
-                }
-                cached.lastIndex = row.index
-
-                guard row.hex != nil else {
-                    cached.sawOversizedBlob = true
-                    continue
-                }
-
-                guard let blob = blobs[position],
-                      let event = AntigravityProtoDecoder.generationEvent(
-                          from: blob, stepMetadata: stepMetadata[stepIndices[position]]
-                      ),
-                      Date(timeIntervalSince1970: TimeInterval(event.timestampSeconds)) >= since
-                else { continue }
-                cached.events.append(event)
-            }
-
-            if rows.count < Self.batchSize { break }
-        }
-    }
-
-    /// `steps.metadata` by step index, for the steps the batch's generations point to.
-    private func readStepMetadata(path: String, indices: [Int]) throws -> [Int: [UInt8]] {
-        guard !indices.isEmpty,
-              let payload = try sqlite.queryValue(path: path, sql: Self.stepMetadataSQL(indices: indices))
-        else { return [:] }
-        let rows = try JSONDecoder().decode([Row].self, from: Data(payload.utf8))
-        var metadata: [Int: [UInt8]] = [:]
-        for row in rows {
-            metadata[row.index] = row.hex.flatMap(Self.bytes(fromHex:))
-        }
-        return metadata
-    }
-
-    private struct Row: Decodable {
-        let index: Int
-        let hex: String?
     }
 
     private static func accumulate(
@@ -302,21 +209,6 @@ actor AntigravityDbUsageScanner {
         let id = id.map { $0.hasSuffix("-tiered") ? String($0.dropLast("-tiered".count)) : $0 }
         let isPlaceholder = id?.hasSuffix("-default") ?? false
         return (isPlaceholder ? [label, id] : [id, label]).compactMap { $0 }
-    }
-
-    static func bytes(fromHex hex: String) -> [UInt8]? {
-        guard hex.utf8.count.isMultiple(of: 2) else { return nil }
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(hex.utf8.count / 2)
-
-        var index = hex.startIndex
-        while index < hex.endIndex {
-            let next = hex.index(index, offsetBy: 2)
-            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
-            bytes.append(byte)
-            index = next
-        }
-        return bytes
     }
 
     /// The `.db` files under every conversations directory, with each directory's listing failure
@@ -392,6 +284,7 @@ actor AntigravityDbUsageScanner {
         var fingerprint: DatabaseFingerprint
         var windowStart: Date
         var lastIndex = -1
+        var pending: [Int: Int] = [:]
         var events: [AntigravityProtoDecoder.GenerationEvent] = []
         var sawOversizedBlob = false
         /// Whether `steps.metadata` exists; nil until the first probe, and re-probed while false.

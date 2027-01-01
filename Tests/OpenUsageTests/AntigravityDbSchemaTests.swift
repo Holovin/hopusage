@@ -99,7 +99,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(result).series.daily.first?.totalTokens, 15)
     }
 
-    /// Reads a real SQLite database through `sqlite3`, so the `steps` correlation and the
+    /// Reads a real SQLite database through the native reader, so the `steps` correlation and the
     /// missing-`steps` fallback run against the actual schema.
     func testEventsWithoutAnyTimestampAreNotAttributedToDatabaseModificationDay() async throws {
         let fixture = try makeDatabaseDirectory()
@@ -117,14 +117,14 @@ final class AntigravityDbSchemaTests: XCTestCase {
 
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: path)
         let firstScan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: now, pricing: pricing)
         let first = try XCTUnwrap(firstScan)
 
         let later = now.addingTimeInterval(86_400)
         try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: path)
         let secondScan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: later, pricing: pricing)
         let second = try XCTUnwrap(secondScan)
 
@@ -135,7 +135,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
         // The same rows without a `steps` table use the legacy query and still skip the undated event.
         try sqlite.execute(path: path, sql: "DROP TABLE steps")
         let legacyScan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: later, pricing: pricing)
         let legacy = try XCTUnwrap(legacyScan)
         XCTAssertEqual(legacy.series.daily, first.series.daily)
@@ -155,7 +155,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
             """)
 
         let scan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: now, pricing: pricing)
         XCTAssertEqual(try XCTUnwrap(scan).series.daily.first?.totalTokens, 15)
     }
@@ -171,7 +171,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
             CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
             INSERT INTO gen_metadata (idx, data) VALUES (0, X'\(undatedHex)');
             """)
-        let scanner = AntigravityDbUsageScanner(sqlite: sqlite, conversationsDirectories: { [fixture.url.path] })
+        let scanner = AntigravityDbUsageScanner(conversationsDirectories: { [fixture.url.path] })
 
         let undatedScan = await scanner.scan(now: now, pricing: pricing)
         XCTAssertNil(undatedScan)
@@ -184,6 +184,35 @@ final class AntigravityDbSchemaTests: XCTestCase {
 
         let scan = await scanner.scan(now: now, pricing: pricing)
         XCTAssertEqual(try XCTUnwrap(scan).series.daily.first?.totalTokens, 15)
+    }
+
+    func testStepAddedToExistingTableRecoversOnlyThePendingGeneration() async throws {
+        let fixture = try makeDatabaseDirectory()
+        let sqlite = SQLiteCLIAccessor()
+        let timestamp = UInt64(now.timeIntervalSince1970) - 3_600
+        let pending = antigravityHex(antigravityGenerationBlob(
+            model: "gemini-3.6-flash", input: 10, output: 5, stepIndices: [42], timestamp: nil
+        ))
+        let dated = antigravityHex(antigravityGenerationBlob(
+            model: "gemini-3.6-flash", input: 20, output: 5, timestamp: timestamp
+        ))
+        try sqlite.execute(path: fixture.path, sql: """
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+            INSERT INTO gen_metadata VALUES (3,X'\(pending)'), (4,X'\(dated)');
+            """)
+        let scanner = AntigravityDbUsageScanner(conversationsDirectories: { [fixture.url.path] })
+        let first = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(first?.series.daily.first?.totalTokens, 25)
+        let step = antigravityHex(antigravityStepMetadata(timestamp: timestamp))
+        try sqlite.execute(path: fixture.path, sql: "INSERT INTO steps VALUES (42, X'\(step)');")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(1)], ofItemAtPath: fixture.path)
+        let recovered = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(recovered?.series.daily.first?.totalTokens, 40)
+        try sqlite.execute(path: fixture.path, sql: "INSERT INTO gen_metadata VALUES (6, X'\(dated)');")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(2)], ofItemAtPath: fixture.path)
+        let next = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(next?.series.daily.first?.totalTokens, 65)
     }
 
     /// A conversation has several steps per generation (tool calls and their results), so a
@@ -218,7 +247,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
             """)
 
         let scan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: now, pricing: pricing)
         let earlierDay = DailyUsageAccumulator.dayKey(from: Date(timeIntervalSince1970: TimeInterval(earlier)))
         let recentDay = DailyUsageAccumulator.dayKey(from: Date(timeIntervalSince1970: TimeInterval(recent)))
@@ -247,7 +276,7 @@ final class AntigravityDbSchemaTests: XCTestCase {
         XCTAssertEqual(try sqlite.queryValue(path: fixture.path, sql: "PRAGMA journal_mode"), "wal")
 
         let scan = await AntigravityDbUsageScanner(
-            sqlite: sqlite, conversationsDirectories: { [fixture.url.path] }
+            conversationsDirectories: { [fixture.url.path] }
         ).scan(now: now, pricing: pricing)
         XCTAssertEqual(try XCTUnwrap(scan).series.daily.first?.totalTokens, 15)
     }

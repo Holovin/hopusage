@@ -105,7 +105,7 @@ struct OptionsMenuItems: View {
     /// matches the card on screen instead of guessing from `NSApp.effectiveAppearance`.
     private func shareCard(_ group: ProviderGroup) {
         ShareCardRenderer.share(
-            group: group,
+            group: group.resolved(layout: layout, dataStore: dataStore),
             dataStore: dataStore,
             layout: layout,
             appearance: colorScheme

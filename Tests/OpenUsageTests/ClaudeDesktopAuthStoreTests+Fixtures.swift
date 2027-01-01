@@ -35,12 +35,10 @@ extension ClaudeDesktopAuthStoreTests {
         httpClient: any HTTPClient
     ) -> ClaudeProvider {
         let now = now
-        return ClaudeProvider(
+        return ClaudeProvider.isolated(
             authStore: makeAuthStore(fixture, environment: environment, keychainJSON: keychainJSON),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
     }
 

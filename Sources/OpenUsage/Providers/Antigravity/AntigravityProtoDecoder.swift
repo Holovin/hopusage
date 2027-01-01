@@ -154,6 +154,11 @@ enum AntigravityProtoDecoder {
     /// consulted only when the embedded timing is missing; it is the sole fallback because file modification times move on every write.
     /// With neither timestamp the event is dropped rather than assigned to a day.
     static func generationEvent(from blob: [UInt8], stepMetadata: [UInt8]? = nil) -> GenerationEvent? {
+        generationEvent(from: blob, readStepMetadata: { stepMetadata })
+    }
+
+    /// Fetch the fallback only for valid, undated events. Most generations carry their own timestamp.
+    static func generationEvent(from blob: [UInt8], readStepMetadata: () throws -> [UInt8]?) rethrows -> GenerationEvent? {
         guard let wrapped = bytesField(1, in: blob) else { return nil }
 
         let modelID = trimmedString(19, in: wrapped)
@@ -177,7 +182,7 @@ enum AntigravityProtoDecoder {
         let embeddedTimestamp = bytesField(9, in: wrapped)
             .flatMap { bytesField(4, in: $0) }
             .flatMap(timestampSeconds(in:))
-        guard let timestampSeconds = embeddedTimestamp ?? stepMetadata.flatMap(timestamp(fromStepMetadata:))
+        guard let timestampSeconds = try embeddedTimestamp ?? readStepMetadata().flatMap(timestamp(fromStepMetadata:))
         else { return nil }
 
         return GenerationEvent(

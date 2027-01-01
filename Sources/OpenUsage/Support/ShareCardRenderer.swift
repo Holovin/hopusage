@@ -23,7 +23,7 @@ enum ShareCardRenderer {
     /// The card rendered to an `NSImage`, or `nil` if `ImageRenderer` produces no CGImage. The image's
     /// point size is the card's natural (flexible) size; its pixel size is that times `scale(forHeight:)`.
     static func image<Card: View>(for view: Card) -> NSImage? {
-        let renderer = ImageRenderer(content: view)
+        let renderer = ImageRenderer(content: view.environment(\.cardDensityOverride, .regular))
         var scale = scale
         renderer.render { size, _ in scale = Self.scale(forHeight: size.height) }
         renderer.scale = scale
@@ -71,18 +71,15 @@ enum ShareCardRenderer {
     /// The rows mirror what the dashboard shows — always-shown plus expanded only when the provider's
     /// caret is open — so the export matches what the user sees.
     ///
-    /// The render is pinned to the regular density regardless of the user's popover density slider: the
-    /// rows read density via `@AppStorage`, so the saved value is swapped to `.regular` for the duration
-    /// of the render and restored on exit (synchronously), keeping the exported card consistent without
-    /// disturbing the live popover.
+    /// The renderer pins regular density in the exported view's environment only.
     @discardableResult
     static func share(
-        group: ProviderGroup,
+        group: ProviderGroup.Resolved,
         dataStore: WidgetDataStore,
         layout: LayoutStore,
         appearance: ColorScheme
     ) -> Bool {
-        let card = card(for: group, dataStore: dataStore, layout: layout)
+        let card = card(for: group, dataStore: dataStore)
         let view = ShareCardView(
             provider: card.provider, plan: card.plan, rows: card.rows, appearance: appearance
         )
@@ -103,28 +100,17 @@ enum ShareCardRenderer {
 
     /// The dashboard's provider cards, in its order.
     static func cards(dataStore: WidgetDataStore, layout: LayoutStore) -> [ShareProviderCard] {
-        layout.displayGroups.map { card(for: $0, dataStore: dataStore, layout: layout) }
+        layout.displayGroups.map { group in
+            card(for: group.resolved(layout: layout, dataStore: dataStore), dataStore: dataStore)
+        }
     }
 
     /// One provider's card with the rows the dashboard shows right now: On Demand rows only while it's open.
-    private static func card(
-        for group: ProviderGroup, dataStore: WidgetDataStore, layout: LayoutStore
-    ) -> ShareProviderCard {
-        let group = group.hidingZeroRows(layout: layout, dataStore: dataStore)
-        let isExpanded = layout.isProviderExpanded(group.provider.id)
-        let alwaysRows = group.alwaysShownWidgets.compactMap { widget -> WidgetData? in
-            guard let descriptor = layout.descriptor(for: widget) else { return nil }
-            return dataStore.data(for: descriptor)
-        }
-        let expandedRows = group.expandedWidgets.compactMap { widget -> WidgetData? in
-            guard let descriptor = layout.descriptor(for: widget) else { return nil }
-            return dataStore.data(for: descriptor)
-        }
-        let rows = isExpanded ? alwaysRows + expandedRows : alwaysRows
-        return ShareProviderCard(
+    private static func card(for group: ProviderGroup.Resolved, dataStore: WidgetDataStore) -> ShareProviderCard {
+        ShareProviderCard(
             provider: group.provider,
             plan: dataStore.plan(for: group.provider.id),
-            rows: rows
+            rows: group.visibleData
         )
     }
 
@@ -150,24 +136,9 @@ enum ShareCardRenderer {
         return renderAndCopy(view, label: metric.title.lowercased(), layout: layout)
     }
 
-    /// Shared render→copy pipeline for every share action. Pins the render to regular density (the rows
-    /// read density via `@AppStorage`, so the saved value is swapped to `.regular` for the render and
-    /// restored on exit) so the export ignores the user's popover density slider; rasterizes `view`;
-    /// copies the PNG; and on a successful copy surfaces the transient "Copied to clipboard" pill (a
-    /// clipboard write gives no other signal). Beeps and logs (naming the card with `label`) on failure,
-    /// so a failed export is never silently swallowed. Returns whether the PNG landed on the pasteboard.
+    /// Show the confirmation only after the newly rendered PNG reaches the pasteboard.
     @discardableResult
     private static func renderAndCopy<Card: View>(_ view: Card, label: String, layout: LayoutStore) -> Bool {
-        let densityKey = DensitySetting.key
-        let savedDensity = UserDefaults.standard.string(forKey: densityKey)
-        UserDefaults.standard.set(DensitySetting.regular.rawValue, forKey: densityKey)
-        defer {
-            if let savedDensity {
-                UserDefaults.standard.set(savedDensity, forKey: densityKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: densityKey)
-            }
-        }
         guard let image = image(for: view) else {
             AppLog.error(.lifecycle, "share card: ImageRenderer produced no image for \(label)")
             NSSound.beep()

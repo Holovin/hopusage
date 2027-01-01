@@ -43,6 +43,7 @@ final class ResetNoticeStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     private var cards: [String: Card]
+    @ObservationIgnored private var hasPendingSave = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -65,7 +66,10 @@ final class ResetNoticeStore {
     /// Compares a fresh snapshot with the previous one. `account` is the login that produced it: another
     /// account starts over instead of looking like a reset. `shownLimits` are the limits turned on for the
     /// card: a reset of one the user doesn't see would leave a notice they can't explain or clear.
-    func observe(_ snapshot: ProviderSnapshot, providerID: String, account: String?, shownLimits: Set<String>) {
+    func observe(
+        _ snapshot: ProviderSnapshot, providerID: String, account: String?, shownLimits: Set<String>,
+        deferPersistence: Bool = false
+    ) {
         let now = snapshot.refreshedAt
         var limits: [String: Reading.Limit] = [:]
         var periods: [String: TimeInterval] = [:]
@@ -78,7 +82,7 @@ final class ResetNoticeStore {
 
         guard let card = cards[providerID], card.reading.account == account else {
             cards[providerID] = Card(reading: Reading(at: now, account: account, limits: limits))
-            save()
+            changed(deferPersistence: deferPersistence)
             return
         }
         let previous = card.reading
@@ -114,7 +118,7 @@ final class ResetNoticeStore {
             AppLog.info(.notifications, "\(providerID) limits reset early: \(reset.keys.sorted().joined(separator: ", "))")
         }
         cards[providerID] = Self.droppingFinishedNotice(next)
-        save()
+        changed(deferPersistence: deferPersistence)
     }
 
     /// The notice was on screen and no longer is. Marking it only then keeps it from vanishing while the
@@ -123,7 +127,7 @@ final class ResetNoticeStore {
         guard var card = cards[providerID], card.notice == notice, !notice.seen else { return }
         card.notice?.seen = true
         cards[providerID] = Self.droppingFinishedNotice(card)
-        save()
+        changed(deferPersistence: false)
     }
 
     private static func droppingFinishedNotice(_ card: Card) -> Card {
@@ -135,9 +139,16 @@ final class ResetNoticeStore {
         return card
     }
 
-    private func save() {
+    private func changed(deferPersistence: Bool) {
+        hasPendingSave = true
+        if !deferPersistence { persistPending() }
+    }
+
+    func persistPending() {
+        guard hasPendingSave else { return }
         do {
             defaults.set(try JSONEncoder().encode(cards), forKey: Self.storageKey)
+            hasPendingSave = false
         } catch {
             AppLog.error(.config, "reset notices not saved: \(error.localizedDescription)")
         }

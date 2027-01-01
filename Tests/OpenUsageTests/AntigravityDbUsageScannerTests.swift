@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import OpenUsage
 
@@ -135,18 +136,50 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
         XCTAssertEqual(scan.modelUsage?.daily.first?.models.first?.model, "gemini-3.6-flash")
     }
 
-    func testScansMultipleBoundedBatches() async throws {
+    func testStreamsOneThousandGenerationsOnOneConnection() async throws {
         let fixture = try makeDatabaseDirectory()
         let timestamp = UInt64(now.timeIntervalSince1970) - 3_600
-        let blob = antigravityGenerationBlob(model: "gemini-3.6-flash", input: 10, output: 5, timestamp: timestamp)
-        let rowCount = AntigravityDbUsageScanner.batchSize * 2 + 1
-        let rows = (0..<rowCount).map { AntigravityFixtureRow(index: $0 * 2, blob: blob) }
-        let sqlite = AntigravityFakeSQLite(rowsByPath: [fixture.paths[0]: rows])
-        let scanner = AntigravityDbUsageScanner(sqlite: sqlite, conversationsDirectories: { [fixture.url.path] })
-
+        let blob = antigravityHex(antigravityGenerationBlob(model: "gemini-3.6-flash", input: 10, output: 5, timestamp: timestamp))
+        let count = 1_000
+        try SQLiteCLIAccessor().execute(path: fixture.paths[0], sql: """
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < \(count))
+            INSERT INTO gen_metadata SELECT i * 2, X'\(blob)' FROM n;
+            """)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: fixture.paths[0])
+        let queries = OSAllocatedUnfairLock<[AntigravityDatabase.Query]>(initialState: [])
+        let database = AntigravityDatabase { query in queries.withLock { $0.append(query) } }
+        let scanner = AntigravityDbUsageScanner(sqlite: database, conversationsDirectories: { [fixture.url.path] })
+        let start = ContinuousClock.now
         let result = await scanner.scan(now: now, pricing: pricing)
-        let scan = try XCTUnwrap(result)
-        XCTAssertEqual(scan.series.daily.first?.totalTokens, rowCount * 15)
+        print("Antigravity \(count) dated events \(start.duration(to: .now))")
+        XCTAssertEqual(queries.withLock { $0 }, [.schema, .generations])
+        XCTAssertEqual(result?.series.daily.first?.totalTokens, count * 15)
+
+        // Current databases can put all the timestamps in steps. Read just the new generations,
+        // exercising the same prepared lookup repeatedly with a different index each time.
+        let undated = antigravityHex(antigravityGenerationBlob(
+            model: "gemini-3.6-flash", input: 20, output: 5, timestamp: nil
+        ))
+        let step = antigravityHex(antigravityStepMetadata(timestamp: timestamp))
+        try SQLiteCLIAccessor().execute(path: fixture.paths[0], sql: """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < \(count))
+            INSERT INTO gen_metadata SELECT \(2 * count) + i, X'\(undated)' FROM n;
+            INSERT INTO steps SELECT idx, X'\(step)' FROM gen_metadata WHERE idx > \(2 * count);
+            """)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(1)], ofItemAtPath: fixture.paths[0])
+        queries.withLock { $0.removeAll() }
+        let incrementalStart = ContinuousClock.now
+        let next = await scanner.scan(now: now, pricing: pricing)
+        print("Antigravity \(count) additional events dated via steps \(incrementalStart.duration(to: .now))")
+        XCTAssertEqual(next?.series.daily.first?.totalTokens, count * 40)
+        XCTAssertEqual(queries.withLock { $0 }, [.generations] + Array(repeating: .step, count: count))
+
+        queries.withLock { $0.removeAll() }
+        let warm = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(warm, next)
+        XCTAssertTrue(queries.withLock { $0.isEmpty })
     }
 
     func testArgonPricingRefreshRestoresCachedHistorySpendAndTrend() async throws {
@@ -346,22 +379,14 @@ final class AntigravityDbUsageScannerTests: XCTestCase {
         XCTAssertNil(cancelled)
     }
 
-    func testBatchSQLBoundsRowsAndSkipsOversizedBlobsBeforeHexExpansion() {
-        let sql = AntigravityDbUsageScanner.dataSQL(after: 42)
-
+    func testBlobQueriesLimitSizeBeforeCopyAndDoNotExpandToHex() {
         let limit = AntigravityDbUsageScanner.maximumBlobBytes
-        // Fork: a conversation's last generation (its whole context, several MB) must still be read.
         XCTAssertEqual(limit, 32 * 1_048_576)
-
-        XCTAssertTrue(sql.contains("WHERE idx > 42 AND data IS NOT NULL"))
-        XCTAssertTrue(sql.contains("LIMIT \(AntigravityDbUsageScanner.batchSize)"))
-        XCTAssertTrue(sql.contains("length(g.data) <= \(limit)"))
-        XCTAssertTrue(sql.contains("THEN hex(g.data) ELSE NULL"))
-        XCTAssertFalse(sql.contains("steps"))
-
-        let stepSQL = AntigravityDbUsageScanner.stepMetadataSQL(indices: [7, 3, 7])
-        XCTAssertTrue(stepSQL.contains("WHERE idx IN (3, 7)"))
-        XCTAssertTrue(stepSQL.contains("length(metadata) <= \(limit) THEN hex(metadata) ELSE NULL"))
+        let sql = AntigravityDatabase.generationsSQL
+        XCTAssertTrue(sql.contains("WHERE idx > ?1 AND data IS NOT NULL ORDER BY idx"))
+        XCTAssertTrue(sql.contains("length(data) <= \(limit) THEN data END"))
+        XCTAssertFalse(sql.contains("hex("))
+        XCTAssertTrue(AntigravityDatabase.stepSQL.contains("length(metadata) <= \(limit) THEN metadata END"))
     }
 
     @MainActor

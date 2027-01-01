@@ -1,11 +1,14 @@
 import Foundation
+#if HOPUSAGE_UPSTREAM_SDKS
 import PostHog
+#endif
 
 /// Build-time configuration for the PostHog project. The project token is a client-side, write-only
 /// key (it ships in every distributed binary, like any analytics SDK key), so it is safe to commit;
 /// an `OPENUSAGE_POSTHOG_TOKEN` environment override is supported for local testing without editing
 /// source. The host is region-bound — a US token will not ingest against the EU host.
 enum TelemetryConfig {
+    #if HOPUSAGE_UPSTREAM_SDKS
     /// Sentinel meaning "no real token configured" — the sink stays inert (no setup, no network) while
     /// the resolved token equals this. Do NOT change this value.
     static let placeholderToken = "phc_REPLACE_ME"
@@ -25,6 +28,11 @@ enum TelemetryConfig {
     /// US cloud. Switch to "https://eu.i.posthog.com" only with an EU-region project token.
     static let host = "https://us.i.posthog.com"
 
+    #endif
+
+    /// Policy used only by the upstream adapter when telemetry is enabled.
+    static func errorAutocaptureEnabled(optionalAnalyticsEnabled _: Bool) -> Bool { true }
+
     /// Fork switch: telemetry is off in every build of this fork. The baked token belongs to the
     /// original OpenUsage's PostHog project, so the daily ping, extra analytics, and crash reports would
     /// all go to its author. While this is `false` the sink stays inert: the PostHog SDK is never set up
@@ -43,6 +51,7 @@ protocol TelemetrySink: AnyObject {
     func flush()
 }
 
+#if HOPUSAGE_UPSTREAM_SDKS
 /// Anonymous PostHog sink. The transport and crash autocapture always stay enabled; optional
 /// provider events are gated in `TelemetryRecorder`. No `identify()`/`group()`/`alias()`,
 /// `personProfiles = .never`, and only IDs/counts/enums are ever sent — never free-form error messages.
@@ -50,9 +59,6 @@ protocol TelemetrySink: AnyObject {
 /// (the app still builds and the toggle still works), so token-less builds never phone home.
 @MainActor
 final class PostHogTelemetrySink: TelemetrySink {
-    /// Crash reporting is mandatory regardless of the optional usage-analytics preference.
-    nonisolated static func errorAutocaptureEnabled(optionalAnalyticsEnabled _: Bool) -> Bool { true }
-
     private let configured: Bool
 
     init(enabled: Bool, token: String = TelemetryConfig.token, host: String = TelemetryConfig.host) {
@@ -87,7 +93,7 @@ final class PostHogTelemetrySink: TelemetrySink {
         // cache at init, capture arms on the *second* launch after enabling (first launch fetches+caches).
         // Never reference sessionReplay / surveys / captureElementInteractions / tracingHeaders here:
         // they do not exist on a macOS target.
-        config.errorTrackingConfig.autoCapture = Self.errorAutocaptureEnabled(optionalAnalyticsEnabled: enabled)
+        config.errorTrackingConfig.autoCapture = TelemetryConfig.errorAutocaptureEnabled(optionalAnalyticsEnabled: enabled)
         PostHogSDK.shared.setup(config)
         // Clear a persisted SDK opt-out so both mandatory signals can send.
         PostHogSDK.shared.optIn()
@@ -117,3 +123,4 @@ final class PostHogTelemetrySink: TelemetrySink {
         PostHogSDK.shared.flush()
     }
 }
+#endif

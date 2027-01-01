@@ -17,7 +17,14 @@ extension LayoutStore {
     }
 
     func isMetricEnabled(_ descriptorID: String) -> Bool {
-        placed.contains { $0.descriptorID == descriptorID }
+        placedByDescriptor[descriptorID] != nil
+    }
+
+    /// Early-reset detection needs the enabled metrics of just the provider that answered, regardless of order.
+    func shownDescriptors(for providerID: String) -> [WidgetDescriptor] {
+        guard isProviderEnabled(providerID) else { return [] }
+        let placed = placedByDescriptor
+        return registry.descriptors(for: providerID).filter { placed[$0.id] != nil }
     }
 
     /// Whether any enabled provider ships the local spend tiles — the capability gate for the
@@ -39,6 +46,24 @@ extension LayoutStore {
 
     // MARK: - Provider grouping
 
+    func metricOrder(for providerID: String) -> [String] {
+        let valid = registry.descriptors(for: providerID).map(\.id)
+        let saved = metricOrderByProvider[providerID] ?? []
+        return LayoutOrdering.normalizedMetricIDs(saved, validIDs: valid)
+    }
+
+    func syncPlacedOrder(persistChanges: Bool = true) {
+        let byDescriptor = placedByDescriptor
+        var ordered: [PlacedWidget] = []
+        for providerID in orderedProviderIDs() {
+            ordered.append(contentsOf: metricOrder(for: providerID).compactMap { byDescriptor[$0] })
+        }
+        let orderedIDs = Set(ordered.map(\.id))
+        ordered.append(contentsOf: placed.filter { !orderedIDs.contains($0.id) })
+        placed = ordered
+        if persistChanges { persist() }
+    }
+
     /// Known providers in the user's saved order, with any not-yet-seen provider appended in registry order
     /// so a newly added provider still shows up.
     func orderedProviderIDs() -> [String] {
@@ -53,17 +78,19 @@ extension LayoutStore {
     /// provider's metrics kept in the provider's custom metric order. Drives the grouped dashboard list; providers with
     /// no visible metric are dropped so the dashboard only shows groups that have something to show.
     var displayGroups: [ProviderGroup] {
-        orderedProviders().compactMap { provider in
-            let widgetsByDescriptor = Dictionary(
-                visiblePlaced
-                    .filter { providerID(of: $0) == provider.id }
-                    .map { ($0.descriptorID, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            let widgets = metricOrder(for: provider.id).compactMap { widgetsByDescriptor[$0] }
-            guard !widgets.isEmpty else { return nil }
-            let alwaysShown = widgets.filter { !expandedMetricIDs.contains($0.descriptorID) }
-            let expanded = widgets.filter { expandedMetricIDs.contains($0.descriptorID) }
+        // A descriptor belongs to exactly one provider. Index the placements once, then walk each
+        // enabled provider's own normalized metric order (including the first of a duplicate pair).
+        let byDescriptor = placedByDescriptor
+        return orderedProviders().compactMap { provider in
+            guard isProviderEnabled(provider.id) else { return nil }
+            var alwaysShown: [PlacedWidget] = []
+            var expanded: [PlacedWidget] = []
+            for id in metricOrder(for: provider.id) {
+                guard let widget = byDescriptor[id] else { continue }
+                if expandedMetricIDs.contains(id) { expanded.append(widget) }
+                else { alwaysShown.append(widget) }
+            }
+            guard !alwaysShown.isEmpty || !expanded.isEmpty else { return nil }
             // A provider whose only enabled metrics are all marked expanded would otherwise render an
             // empty card with a caret — promote them to always-shown so the card always has rows.
             if alwaysShown.isEmpty {

@@ -161,13 +161,21 @@ struct CodexAuthStore: Sendable {
 
     /// Reload the same item even if the configured home or its symlink target has since changed.
     func loadKeychainAuth(account: String) -> CodexAuthState? {
+        guard let auth = keychainAuth(account: account) else { return nil }
+        return scoped(CodexAuthState(auth: auth, source: .keychain(account: account)))
+    }
+
+    /// The batch shares the identity only. A credential still has to pass the requesting card's scope.
+    func keychainIdentity(account: String) -> CodexAccountIdentity? {
+        keychainAuth(account: account).flatMap { CodexAccountIdentity(auth: $0) }
+    }
+
+    private func keychainAuth(account: String) -> CodexAuth? {
         guard let value = try? keychain.readGenericPassword(service: Self.keychainService, account: account),
               let auth = Self.parseAuth(value),
               Self.hasTokenLikeAuth(auth)
-        else {
-            return nil
-        }
-        return scoped(CodexAuthState(auth: auth, source: .keychain(account: account)))
+        else { return nil }
+        return auth
     }
 
     /// Writes a token rotation back to `state`'s source. Only the rotation fields (`tokens.access_token`,

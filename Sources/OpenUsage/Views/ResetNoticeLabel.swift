@@ -7,7 +7,7 @@ struct ResetNoticeLabel: View {
     let notice: ResetNoticeStore.Notice
     let onSeen: (ResetNoticeStore.Notice) -> Void
 
-    @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
+    @CardDensity private var density
     /// A closed popover keeps its views, so being laid out isn't enough to count as seen.
     @Environment(\.popoverIsVisible) private var popoverIsVisible
     @State private var isInViewport = false

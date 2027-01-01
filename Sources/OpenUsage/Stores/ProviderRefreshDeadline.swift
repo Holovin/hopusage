@@ -17,19 +17,33 @@ enum ProviderRefreshDeadline {
     static func snapshot(
         from provider: ProviderRuntime,
         force: Bool,
-        timeout: TimeInterval
+        until deadline: ContinuousClock.Instant
     ) async -> ProviderSnapshot? {
-        let work = Task { @MainActor in
+        await value(until: deadline) {
             await ProviderRefreshContext.$isManual.withValue(force) {
                 await provider.refresh()
             }
         }
+    }
+
+    /// The same non-cooperative limit also bounds ownership checks that may involve Keychain.
+    static func value<Value: Sendable>(
+        within timeout: Duration, operation: @escaping @MainActor () async -> Value
+    ) async -> Value? {
+        await value(until: .now.advanced(by: timeout), operation: operation)
+    }
+
+    static func value<Value: Sendable>(
+        until end: ContinuousClock.Instant, operation: @escaping @MainActor () async -> Value
+    ) async -> Value? {
+        guard !Task.isCancelled, ContinuousClock.now < end else { return nil }
+        let work = Task { @MainActor in await operation() }
         let claim = ContinuationClaim()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<ProviderSnapshot?, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Value?, Never>) in
                 // Detached, so a busy MainActor can't delay the one thing that bounds the wait.
                 let deadline = Task.detached {
-                    try? await Task.sleep(for: .seconds(timeout))
+                    try? await Task.sleep(until: end, clock: .continuous)
                     guard !Task.isCancelled, claim.claim() else { return }
                     work.cancel()
                     continuation.resume(returning: nil)
@@ -40,7 +54,7 @@ enum ProviderRefreshDeadline {
                     // a timer sleeping per provider until it expires.
                     deadline.cancel()
                     guard claim.claim() else { return }
-                    continuation.resume(returning: snapshot)
+                    continuation.resume(returning: ContinuousClock.now < end ? snapshot : nil)
                 }
             }
         } onCancel: {

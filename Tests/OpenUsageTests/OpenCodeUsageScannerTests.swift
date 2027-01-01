@@ -2,7 +2,7 @@ import XCTest
 @testable import OpenUsage
 
 /// The SQLite scanner: unions `opencode*.db` files and sums combined hosted spend for the tiles/trend.
-/// Fed a stub `SQLiteAccessing` that returns crafted `json_group_array` payloads keyed by path.
+/// Exercises real tables and a row reader with fixtures keyed by path.
 final class OpenCodeUsageScannerTests: XCTestCase {
     private func d(_ iso: String) -> Date { OpenUsageISO8601.date(from: iso)! }
     private func epochMs(_ iso: String) -> Int { Int(d(iso).timeIntervalSince1970 * 1000) }
@@ -205,7 +205,7 @@ final class OpenCodeUsageScannerTests: XCTestCase {
             INSERT INTO credential VALUES ('c1','opencode-go','default','{"type":"key","key":"oc_sk_test"}',NULL,NULL,1,\(t),\(t));
             """)
 
-        let scanner = OpenCodeUsageScanner(sqlite: sqlite, databasePaths: { [path] })
+        let scanner = OpenCodeUsageScanner(databasePaths: { [path] })
         guard let scan = try await scanner.scan(now: now) else { return XCTFail("expected a scan") }
         XCTAssertEqual(scan.logScan.series.daily.compactMap(\.costUSD).reduce(0, +), 3.5, accuracy: 0.0001)
         XCTAssertEqual(scan.logScan.series.daily.reduce(0) { $0 + $1.totalTokens }, 800)
@@ -233,8 +233,7 @@ final class OpenCodeUsageScannerTests: XCTestCase {
     }
 }
 
-/// One `[time_created, cost, tokens, model, provider]` row in the `json_group_array` shape both
-/// OpenCode test suites feed the stub.
+/// One `[time_created, cost, tokens, model, provider]` row in the OpenCode test fixtures.
 func openCodeRow(
     _ iso: String, _ cost: String, _ tokens: Int, _ model: String, _ provider: String, id: String? = nil
 ) -> String {
@@ -266,7 +265,7 @@ func openCodeAuthStore(
 /// imported credentials. `openCode1CredentialTables` models OpenCode 1.18's empty `credential`
 /// table without the import marker. `goKeys` holds each imported database's current `opencode-go`
 /// key (`""` for none); it also implies the import marker.
-final class OpenCodeFakeSQLite: SQLiteAccessing, @unchecked Sendable {
+final class OpenCodeFakeSQLite: SQLiteRowReading, @unchecked Sendable {
     var data: [String: String]
     var failing: Set<String>
     var credentials: [String: String]
@@ -317,16 +316,31 @@ final class OpenCodeFakeSQLite: SQLiteAccessing, @unchecked Sendable {
             if credentials[path] != nil { return nil }
             throw SQLiteError.queryFailed("Parse error: no such table: credential")
         }
-        if sql.contains("json_group_array") {
-            lastDataSQL = sql
-            dataSQL[path] = sql
-            return data[path]
-        }
         if sql.contains("SELECT 1") {
             let payload = data[path]
             return (payload != nil && payload != "[]" && !(payload ?? "").isEmpty) ? "1" : nil
         }
         return nil
+    }
+
+    func reduceRows<State>(
+        path: String, sql: String, into initial: State, _ update: (inout State, SQLiteRow) -> Void
+    ) throws -> State? {
+        if failing.contains(path) { throw SQLiteError.queryFailed("boom") }
+        lastDataSQL = sql
+        dataSQL[path] = sql
+        guard let json = data[path], !json.isEmpty else { return nil }
+        let rows = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any] ?? []
+        var result = initial
+        for case let values as [Any] in rows { update(&result, FixtureRow(values: values)) }
+        return result
+    }
+
+    private struct FixtureRow: SQLiteRow {
+        let values: [Any]
+        var columnCount: Int { values.count }
+        func string(_ column: Int32) -> String? { values[Int(column)] as? String }
+        func number(_ column: Int32) -> Double? { ProviderParse.number(values[Int(column)]) }
     }
 
     func execute(path: String, sql: String) throws {}

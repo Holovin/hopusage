@@ -196,11 +196,12 @@ actor ModelPricingStore {
 
     private func refreshDueSources() async {
         defer { refreshTask = nil }
-        var changed = false
-        for source in SourceID.allCases where isDue(source) {
-            if await fetch(source) {
-                changed = true
-            }
+        let due = SourceID.allCases.filter { isDue($0) }
+        let changed = await withTaskGroup(of: Bool.self) { group in
+            for source in due { group.addTask { await self.fetch(source) } }
+            var changed = false
+            for await stored in group where stored { changed = true }
+            return changed
         }
         if changed {
             rebuildPricing()

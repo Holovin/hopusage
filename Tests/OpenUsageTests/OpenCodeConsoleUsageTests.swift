@@ -49,9 +49,19 @@ final class OpenCodeConsoleMapperTests: XCTestCase {
         XCTAssertEqual(models[1].tokens, 1120)
     }
 
-    func testCSVKeepsQuotedCommasAndQuotes() {
-        XCTAssertEqual(OpenCodeConsoleMapper.parseCSV("a,\"b, \"\"c\"\"\",d\nx,y,z\n"),
-                       [["a", "b, \"c\"", "d"], ["x", "y", "z"]])
+    func testCSVKeepsQuotedCommasQuotesAndEmbeddedLineBreaks() throws {
+        var rows: [[String]] = []
+        try OpenCodeConsoleMapper.forEachRow(in: Data("a,\"b, \"\"c\"\"\",d\r\nx,\"雨\r\n☃️\",z".utf8)) { rows.append($0) }
+        XCTAssertEqual(rows, [["a", "b, \"c\"", "d"], ["x", "雨\r\n☃️", "z"]])
+    }
+
+    func testExportSkipsMalformedRowsAndAcceptsAHeaderWithoutData() throws {
+        let header = "model,cost_usd,input_tokens\n"
+        XCTAssertEqual(try OpenCodeConsoleMapper.models(csv: Data(header.utf8)), [])
+        XCTAssertThrowsError(try OpenCodeConsoleMapper.models(csv: Data()))
+        XCTAssertThrowsError(try OpenCodeConsoleMapper.models(csv: Data(header.utf8) + Data([0xFF])))
+        let data = Data((header + "bad,1\n\n" + String(repeating: "m,0.5,2\n", count: 10_000)).utf8)
+        XCTAssertEqual(try OpenCodeConsoleMapper.models(csv: data), [.init(name: "m", costUSD: 5000, tokens: 20000)])
     }
 }
 
@@ -118,6 +128,34 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         XCTAssertEqual(export.url.query, "range=30d")
     }
 
+    func testAnExportThatReturnsAfterAKeyChangeCannotReplaceTheNewerUsage() async {
+        let path = OpenCodeConsoleAuthStore.configPath(cardID: "opencode")
+        let files = FakeFiles([path: #"{"apiKey":"oc_sk_before"}"#])
+        let entered = expectation(description: "Old export is in flight")
+        let gate = ConcurrentRequestProbe(expected: 2)
+        let (usage, http) = usage(files: files) { request in
+            if request.url.path.hasSuffix("/usage/export"),
+               request.headers["Authorization"] == "Bearer oc_sk_before" {
+                entered.fulfill()
+                await gate.enter()
+                return ok("model,cost_usd,input_tokens\nobsolete,123,1\n")
+            }
+            return try await Self.handler()(request)
+        }
+        let previous = Task { await usage.current() }
+        await fulfillment(of: [entered], timeout: 2)
+        usage.invalidate()
+        files.files[path] = #"{"apiKey":"oc_sk_after"}"#
+        let current = await usage.current()
+        await gate.enter()
+        let obsolete = await previous.value
+        XCTAssertTrue(obsolete.lines.isEmpty)
+        XCTAssertFalse(current.lines.isEmpty)
+        let next = await usage.current()
+        XCTAssertEqual(current, next)
+        XCTAssertEqual(http.requests.filter { $0.url.path.hasSuffix("/usage/export") }.count, 2)
+    }
+
     func testBalanceRefreshesEveryTimeButTheExportWaitsForTheInterval() async {
         let clock = Clock()
         let (usage, http) = usage(clock: clock, handler: Self.handler())
@@ -158,6 +196,31 @@ final class OpenCodeConsoleUsageTests: XCTestCase {
         guard case .values(_, let values, _, _, _, let breakdown)? = result.lines.first else { return XCTFail("expected a values line") }
         XCTAssertEqual(values, [MetricValue(number: 0, kind: .dollars), MetricValue(number: 5, kind: .dollars, label: "left")])
         XCTAssertNil(breakdown)
+    }
+
+    func testUnterminatedQuotedFieldKeepsThePreviousExportAndRetries() async throws {
+        let clock = Clock()
+        let exports = OSAllocatedUnfairLock(initialState: 0)
+        let (usage, _) = usage(clock: clock) { request in
+            if request.url.path.hasSuffix("/usage/export"),
+               exports.withLock({ $0 += 1; return $0 }) == 2 {
+                return ok("model,cost_usd\nok,1\n\"unfinished,2\nlost,3\n")
+            }
+            return try await Self.handler()(request)
+        }
+        let good = await usage.current()
+        clock.now += 7_200
+        let failed = await usage.current()
+        XCTAssertNotNil(failed.warning)
+        XCTAssertEqual(failed.lines, good.lines)
+        clock.now += OpenCodeConsoleUsage.retryDelay
+        let recovered = await usage.current()
+        XCTAssertEqual(exports.withLock { $0 }, 3)
+        XCTAssertEqual(recovered, good)
+
+        let quoted = Data("model,cost_usd\nx,\"1.5\"".utf8)
+        XCTAssertEqual(try OpenCodeConsoleMapper.models(csv: quoted).first?.costUSD, 1.5)
+        XCTAssertThrowsError(try OpenCodeConsoleMapper.models(csv: Data("model,cost_usd\nx,\"1\"\"".utf8)))
     }
 
     func testAFailedExportKeepsTheLastSpendWarnsAndIsRetriedInFifteenMinutes() async {

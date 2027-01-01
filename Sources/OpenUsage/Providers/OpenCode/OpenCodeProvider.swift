@@ -43,8 +43,8 @@ enum OpenCodeUsageError: Error, LocalizedError, Equatable {
 /// Tracks OpenCode-hosted usage: Go plan windows from the official usage API, plus local spend tiles
 /// and a usage trend from OpenCode's SQLite logs (Go + Zen).
 @MainActor
-final class OpenCodeProvider: ProviderRuntime {
-    let provider = Provider(
+final class OpenCodeProvider: SingleCardProvider {
+    static let card = Provider(
         id: "opencode",
         displayName: "OpenCode",
         icon: .providerMark("opencode"),
@@ -63,7 +63,7 @@ final class OpenCodeProvider: ProviderRuntime {
     /// Names the local source on hover (the dollars can only undercount true account usage — this
     /// machine only). No "(estimated)": OpenCode records its own per-message cost, so the values are
     /// measured, not imputed.
-    private let sourceNote = "From your OpenCode logs"
+    private static let sourceNote = "From your OpenCode logs"
 
     /// Edge-triggers the auth-read-failure log so a persistently unreadable `auth.json` warns once per
     /// run, not once per 5-minute refresh.
@@ -83,7 +83,7 @@ final class OpenCodeProvider: ProviderRuntime {
         self.now = now
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         // Go plan windows from `/zen/go/v1/usage`, then the spend tiles (combined OpenCode-hosted Go +
         // Zen spend from local logs) with the Usage Trend between Yesterday and Last 30 Days — the
         // fork's Claude/Codex order, all above the fold. Fork: API Balance (the account's last 30 days'
@@ -180,14 +180,7 @@ final class OpenCodeProvider: ProviderRuntime {
 
         var lines = meterLines
         if let scan {
-            SpendTileMapper.appendTokenUsage(
-                scan.logScan.series, to: &lines, now: refreshedAt,
-                estimated: false,
-                unknownModelsByDay: scan.logScan.unknownModelsByDay,
-                modelUsage: scan.logScan.modelUsage,
-                modelSourceNote: sourceNote
-            )
-            SpendTileMapper.appendUsageTrend(scan.logScan.series, to: &lines, now: refreshedAt, note: sourceNote)
+            SpendTileMapper.appendHistory(scan.logScan, to: &lines, now: refreshedAt, estimated: false, note: Self.sourceNote)
         }
         let console = await consoleUsage.current()
         lines += console.lines
@@ -219,13 +212,7 @@ final class OpenCodeProvider: ProviderRuntime {
             plan: plan,
             lines: lines,
             refreshedAt: refreshedAt,
-            usageHistory: scan.map {
-                ProviderUsageHistory(
-                    series: $0.logScan.series,
-                    modelUsage: $0.logScan.modelUsage,
-                    unknownModelsByDay: $0.logScan.unknownModelsByDay
-                )
-            },
+            usageHistory: scan?.logScan,
             warning: console.warning
         )
     }

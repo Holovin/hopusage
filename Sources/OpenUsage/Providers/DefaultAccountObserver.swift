@@ -150,7 +150,10 @@ struct DefaultAccountObserver: Sendable {
             else { continue }
             if let identity = CodexAccountIdentity(auth: auth),
                let accountID = identity.accountID.nilIfEmpty {
-                return .resolved(identityKey: accountID, label: identity.email, anchor: anchor)
+                // A workspace can have many members. A known member must never match another
+                // member's cache entry, or a legacy entry stamped with just the workspace.
+                let owner = identity.email == nil ? accountID : identity.key
+                return .resolved(identityKey: owner, label: identity.email, anchor: anchor)
             }
         }
         return sawFootprint

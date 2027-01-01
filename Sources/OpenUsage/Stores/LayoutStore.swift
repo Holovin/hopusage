@@ -8,7 +8,10 @@ import Observation
 final class LayoutStore {
     // Swift's private access is file-scoped. Members shared with `LayoutStore+Customization.swift`
     // stay module-internal below; implementation details used only here remain private.
-    var placed: [PlacedWidget]
+    var placed: [PlacedWidget] {
+        didSet { placementIndex = nil }
+    }
+    @ObservationIgnored private var placementIndex: [String: PlacedWidget]?
 
     /// In-popover navigation (screen, Customize master/detail, screen-switch slide). Its own store so
     /// screen routing isn't tangled with layout state; the `screen`/`isEditing`/`customizeProviderID`/
@@ -472,25 +475,12 @@ final class LayoutStore {
         persistence.saveSeededDefaults(ids)
     }
 
-    func metricOrder(for providerID: String) -> [String] {
-        let valid = registry.descriptors(for: providerID).map(\.id)
-        let saved = metricOrderByProvider[providerID] ?? []
-        return LayoutOrdering.normalizedMetricIDs(saved, validIDs: valid)
+    var placedByDescriptor: [String: PlacedWidget] {
+        // Register the dependency even for a warm lookup so SwiftUI still observes the placement list.
+        let current = placed
+        if let placementIndex { return placementIndex }
+        let index = Dictionary(current.lazy.map { ($0.descriptorID, $0) }, uniquingKeysWith: { first, _ in first })
+        placementIndex = index
+        return index
     }
-
-    func syncPlacedOrder(persistChanges: Bool = true) {
-        let byDescriptor = Dictionary(
-            placed.map { ($0.descriptorID, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        var ordered: [PlacedWidget] = []
-        for providerID in orderedProviderIDs() {
-            ordered.append(contentsOf: metricOrder(for: providerID).compactMap { byDescriptor[$0] })
-        }
-        let orderedIDs = Set(ordered.map(\.id))
-        ordered.append(contentsOf: placed.filter { !orderedIDs.contains($0.id) })
-        placed = ordered
-        if persistChanges { persist() }
-    }
-
 }

@@ -1,6 +1,7 @@
 # Privacy & Usage Data
 
-> **Fork note:** telemetry is switched off in this fork (`TelemetryConfig.isEnabled`). No ping, extra
+> This fork excludes the PostHog SDK by default. With telemetry off (`TelemetryConfig.isEnabled`),
+> the app skips the recorder, installation ID setup and local rollups. No ping, extra
 > analytics, or crash report is sent, and the **Help Make HopUsage Better** switch is hidden from
 > Settings. The telemetry sections below describe the original behavior.
 
@@ -55,6 +56,10 @@ provider.
 Claude Desktop access is strictly read-only. HopUsage may ask macOS for permission to use the
 `Claude Safe Storage` Keychain item so it can decrypt Desktop's current access token. It never uses
 Desktop's rotating refresh token and never modifies Desktop's config, cookies, or Keychain data.
+
+Codex stores fingerprints of the login and history directories in the local snapshot cache, along
+with the selected fallback model. It uses them to check whether an older estimate still applies.
+These fields are absent from local API and command-line responses.
 
 ## Other network requests
 

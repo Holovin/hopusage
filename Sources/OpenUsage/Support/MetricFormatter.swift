@@ -35,14 +35,13 @@ enum MetricFormatter {
         case .dollars:
             // Tray and row abbreviate four figures and up ("$1.2M", "$2.1K") so neither carries
             // "$2,059.07"; the full form (tooltips/headlines) always keeps grouped cents.
-            let symbol = Formatters.currencySymbol(currencyCode)
             if abs(value) >= 1000, style != .full {
-                return symbol + value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(locale))
+                return Formatters.currencySymbol(currencyCode) + value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(locale))
             }
             switch style {
             case .tray:
                 // Shortest below $1k: whole dollars ("$130").
-                return symbol + value.formatted(.number.precision(.fractionLength(0)).locale(locale))
+                return Formatters.currencySymbol(currencyCode) + value.formatted(.number.precision(.fractionLength(0)).locale(locale))
             case .row, .full:
                 // Full cents below $1k; the row's token-count neighbor stays readable.
                 return Formatters.currency(value, fractionDigits: 2, currencyCode: currencyCode)

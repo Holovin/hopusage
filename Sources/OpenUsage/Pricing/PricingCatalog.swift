@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One pricing source (LiteLLM or models.dev) as a flat model-key -> rates table with ccusage's
 /// lookup semantics: exact key first, then a boundary-aware fuzzy match that tolerates provider
@@ -6,7 +7,34 @@ import Foundation
 /// (`claude-sonnet-4` -> `claude-sonnet-4-20250514`) without conflating numeric versions
 /// (`claude-sonnet-4` never matches `claude-sonnet-4-5`).
 struct PricingCatalog: Sendable, Equatable {
-    var entries: [String: ModelRates]
+    let entries: [String: ModelRates]
+    private let fuzzyIndex = OSAllocatedUnfairLock<[SearchKey]?>(initialState: nil)
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.retrievedAt == rhs.retrievedAt && lhs.entries == rhs.entries
+    }
+
+    private struct SearchKey: Sendable {
+        let name: String
+        let raw: [UInt8]
+        let normalized: [UInt8]?
+
+        init(_ name: String) {
+            self.name = name
+            raw = Array(name.utf8)
+            let key = PricingCatalog.normalizedKey(name)
+            normalized = key == name ? nil : Array(key.utf8)
+        }
+
+        func matches(_ other: Self) -> Bool {
+            if containsKey(raw, key: other.raw) || containsKey(other.raw, key: raw) { return true }
+            guard normalized != nil || other.normalized != nil else { return false }
+            let lhs = normalized ?? raw
+            let rhs = other.normalized ?? other.raw
+            return containsKey(lhs, key: rhs) || containsKey(rhs, key: lhs)
+        }
+    }
+
     /// When the source published its data (informational, for logs).
     var retrievedAt: String?
 
@@ -22,19 +50,21 @@ struct PricingCatalog: Sendable, Equatable {
     /// Fuzzy lookup over every entry; prefers the longest matching key (then the lexicographically
     /// smallest for determinism). Only called after exact lookups miss.
     func findFuzzy(_ model: String) -> (key: String, rates: ModelRates)? {
-        let normalizedModel = Self.normalizedKey(model)
-        var best: (key: String, rates: ModelRates)?
-        for (key, rates) in entries {
-            guard Self.keyMatches(candidate: key, model: model, normalizedModel: normalizedModel) else { continue }
-            if let current = best {
-                if key.count > current.key.count || (key.count == current.key.count && key < current.key) {
-                    best = (key, rates)
-                }
-            } else {
-                best = (key, rates)
-            }
+        // A secondary catalog is exact-only, so only build this index on the first fuzzy lookup.
+        let candidates = fuzzyIndex.withLock { index -> [SearchKey] in
+            if let index { return index }
+            let built = entries.keys.map(SearchKey.init)
+            index = built
+            return built
         }
-        return best
+        let query = SearchKey(model)
+        var best: String?
+        for candidate in candidates where candidate.matches(query) {
+            let name = candidate.name
+            if let best, best.count > name.count || (best.count == name.count && best < name) { continue }
+            best = name
+        }
+        return best.flatMap(findExact)
     }
 
     /// Merge another catalog on top of this one; `other`'s entries win per key.
@@ -54,37 +84,21 @@ extension PricingCatalog {
         return value.replacingOccurrences(of: ".", with: "-").replacingOccurrences(of: "@", with: "-")
     }
 
-    /// A candidate key matches when either string contains the other at word boundaries, on the raw
-    /// or separator-normalized forms.
-    static func keyMatches(candidate: String, model: String, normalizedModel: String) -> Bool {
-        if containsKey(model, key: candidate) || containsKey(candidate, key: model) {
-            return true
-        }
-        let normalizedCandidate = normalizedKey(candidate)
-        return containsKey(normalizedModel, key: normalizedCandidate)
-            || containsKey(normalizedCandidate, key: normalizedModel)
-    }
-
     /// Finds `key` inside `value` only where the surrounding characters are non-alphanumeric
     /// boundaries, and the suffix does not continue a numeric version.
-    static func containsKey(_ value: String, key: String) -> Bool {
-        guard !key.isEmpty else { return false }
-        let valueBytes = Array(value.utf8)
-        let keyBytes = Array(key.utf8)
-        guard keyBytes.count <= valueBytes.count else { return false }
-        for start in 0...(valueBytes.count - keyBytes.count) {
-            guard valueBytes[start..<(start + keyBytes.count)].elementsEqual(keyBytes) else { continue }
-            let beforeOK = start == 0 || !valueBytes[start - 1].isASCIIAlphanumeric
-            guard beforeOK else { continue }
-            let suffix = Array(valueBytes[(start + keyBytes.count)...])
-            if suffixAllowsMatch(key: keyBytes, suffix: suffix) {
+    private static func containsKey(_ value: [UInt8], key: [UInt8]) -> Bool {
+        guard let first = key.first, key.count <= value.count else { return false }
+        for start in 0...(value.count - key.count) where value[start] == first {
+            guard start == 0 || !value[start - 1].isASCIIAlphanumeric else { continue }
+            let end = start + key.count
+            if value[start..<end].elementsEqual(key), suffixAllowsMatch(key: key, suffix: value[end...]) {
                 return true
             }
         }
         return false
     }
 
-    private static func suffixAllowsMatch(key: [UInt8], suffix: [UInt8]) -> Bool {
+    private static func suffixAllowsMatch(key: [UInt8], suffix: ArraySlice<UInt8>) -> Bool {
         guard let separator = suffix.first else { return true }
         if separator.isASCIIAlphanumeric { return false }
         return !suffixStartsWithNumericModelVersion(key: key, suffix: suffix)
@@ -92,7 +106,7 @@ extension PricingCatalog {
 
     /// Rejects matches where the suffix looks like a version continuation of a numeric key
     /// (`claude-sonnet-4` + `-5-...`), while allowing 8-digit date suffixes (`-20250514`).
-    private static func suffixStartsWithNumericModelVersion(key: [UInt8], suffix: [UInt8]) -> Bool {
+    private static func suffixStartsWithNumericModelVersion(key: [UInt8], suffix: ArraySlice<UInt8>) -> Bool {
         let dateSuffixDigits = 8
         guard let last = key.last, last.isASCIIDigit else { return false }
         guard let separator = suffix.first, separator == UInt8(ascii: "-") || separator == UInt8(ascii: ".") else {

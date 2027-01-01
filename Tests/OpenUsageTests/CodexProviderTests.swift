@@ -398,7 +398,7 @@ final class CodexProviderTests: XCTestCase {
             }
             return HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
         }
-        let provider = CodexProvider(
+        let provider = CodexProvider.isolated(
             authStore: CodexAuthStore(
                 environment: FakeEnvironment(["CODEX_HOME": "/test/codex"]),
                 files: FakeFiles(),
@@ -520,6 +520,7 @@ final class CodexProviderTests: XCTestCase {
                 statusCode: 200, headers: [:], body: Data("{}".utf8)
             ))),
             logUsageScanner: CodexLogFixture.scanner(home: nil),
+            piUsageScanner: .emptyFixture(),
             openCodeUsageScanner: openCodeScanner,
             now: { now },
             pricing: {

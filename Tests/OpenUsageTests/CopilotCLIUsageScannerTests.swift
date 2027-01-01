@@ -38,7 +38,7 @@ final class CopilotCLIUsageScannerTests: XCTestCase {
         ].joined(separator: "\n").write(to: sessionDir.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8)
 
         let scanner = CopilotCLIUsageScanner(
-            sqlite: sqlite, databasePath: path,
+            databasePath: path,
             eventLog: CopilotCLIEventLogScanner(directoryPath: sessionState.path, incrementalScanner: IncrementalJSONLScanner())
         )
         // A period that began a minute ago holds today's rows (stamped `now`) but not yesterday's.
@@ -68,7 +68,6 @@ final class CopilotCLIUsageScannerTests: XCTestCase {
     func testNoDatabaseAndNoLogsIsNil() async throws {
         let dir = try makeTempDir()
         let scanner = CopilotCLIUsageScanner(
-            sqlite: SQLiteCLIAccessor(),
             databasePath: dir.appendingPathComponent("missing.db").path,
             eventLog: CopilotCLIEventLogScanner(directoryPath: dir.appendingPathComponent("session-state").path, incrementalScanner: IncrementalJSONLScanner())
         )
@@ -76,13 +75,19 @@ final class CopilotCLIUsageScannerTests: XCTestCase {
         XCTAssertNil(scan)
     }
 
-    func testParseRowsAcceptsSQLiteDefaultTimestampAndSkipsBadRows() {
-        let rows = CopilotCLIUsageScanner.parseRows(#"[["2026-11-16 13:02:26", 7, 3, 1e9, "grok-4.7", "s1"], ["garbage", 5, 0, 0, "x", "s"], [null, 1, 1, 1, "y", "s"]]"#)
-
-        XCTAssertEqual(rows, [CopilotCLIUsageScanner.Row(
-            createdAt: Date(timeIntervalSince1970: 1_794_834_146), sessionID: "s1", model: "grok-4.7",
-            inputTokens: 7, outputTokens: 3, nanoCredits: 1e9
-        )])
+    func testParseRowsAcceptsSQLiteDefaultTimestampAndSkipsBadRows() async throws {
+        let dir = try makeTempDir()
+        let scanner = try makeScanner(in: dir, rows: """
+            ('2026-11-16 13:02:26', 7, 3, 1e9, 'grok-4.7', 's1'),
+            ('garbage', 5, 0, 0, 'x', 's'), (NULL, 1, 1, 1, 'y', 's')
+            """)
+        let timestamp = Date(timeIntervalSince1970: 1_794_834_146)
+        let result = try await scanner.scan(now: timestamp, periodStart: timestamp)
+        XCTAssertEqual(result?.window.series.daily.map(\.totalTokens), [10])
+        XCTAssertEqual(result?.period?.series.daily.first?.costUSD, 0.01)
+        XCTAssertEqual(result?.period?.modelUsage?.daily.first?.models.first?.model, "grok-4.7")
+        let after = try await scanner.scan(now: timestamp, periodStart: timestamp.addingTimeInterval(1))
+        XCTAssertEqual(after?.period?.series.daily.count, 0)
     }
 
     func testPeriodStartIsOneUTCMonthBeforeTheCreditsReset() {
@@ -96,19 +101,58 @@ final class CopilotCLIUsageScannerTests: XCTestCase {
         XCTAssertEqual(CopilotCLIUsageScanner.periodStart(resetsAt: iso("2027-01-01T00:00:00.000Z"), now: now), iso("2026-11-01T00:00:00.000Z"))
     }
 
-    func testMergeSkipsRequestsTheDatabaseHoldsAsAMultiset() {
-        let date = Date(timeIntervalSince1970: 1_794_834_146)
-        let row = CopilotCLIUsageScanner.Row(createdAt: date, sessionID: "s", model: "m", inputTokens: 10, outputTokens: 2, nanoCredits: 1)
-        func event(_ id: String, session: String = "s") -> CopilotCLIEventLogScanner.Entry {
-            .init(sessionID: session, usageID: id, timestamp: date, model: "m", inputTokens: 10, outputTokens: 2, nanoCredits: 1)
+    func testMergeSkipsRequestsTheDatabaseHoldsAsAMultiset() async throws {
+        let dir = try makeTempDir()
+        let date = Date()
+        let timestamp = OpenUsageISO8601.string(from: date)
+        let scanner = try makeScanner(in: dir, rows: "('\(timestamp)', 10, 2, 1e9, 'm', 's')")
+        for (session, ids) in [("s", ["1", "2"]), ("other", ["3"])] {
+            let folder = dir.appendingPathComponent("session-state/\(session)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let lines = [Self.startLine(session: session)] + ids.map {
+                Self.usageLine(model: "m", input: 10, output: 2, nano: 2_000_000_000, usageID: $0, at: timestamp)
+            }
+            try lines.joined(separator: "\n").write(
+                to: folder.appendingPathComponent("events.jsonl"), atomically: true, encoding: .utf8
+            )
         }
+        // Exactly one request uses the database's price. Both other requests retain their log price.
+        let result = try await scanner.scan(now: date)
+        let day = try XCTUnwrap(result?.window.series.daily.first)
+        XCTAssertEqual(day.totalTokens, 36)
+        XCTAssertEqual(try XCTUnwrap(day.costUSD), 0.05, accuracy: 1e-10)
+    }
 
-        // Two identical logged requests, one in the database: only the second is added. A same-shaped
-        // request in another session is a different request.
-        let merged = CopilotCLIUsageScanner.merge([row], [event("1"), event("2"), event("3", session: "other")])
+    func testUnreadableSessionLogKeepsTheReadablePeriodTotal() async throws {
+        let dir = try makeTempDir()
+        let date = Date()
+        let scanner = try makeScanner(in: dir, rows: "('\(OpenUsageISO8601.string(from: date))', 10, 2, 1e9, 'm', 's')")
+        let folder = dir.appendingPathComponent("session-state/s")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = folder.appendingPathComponent("events.jsonl")
+        try Data(Self.startLine(session: "s").utf8).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: log.path)
+        let result = try await scanner.scan(now: date, periodStart: date.addingTimeInterval(-60))
+        XCTAssertEqual(result?.window.hasReadFailures, true)
+        XCTAssertEqual(result?.period?.series.daily.map(\.totalTokens), [12])
+    }
 
-        XCTAssertEqual(merged.count, 3)
-        XCTAssertEqual(merged.filter { $0.sessionID == "s" }.count, 2)
+    private func makeScanner(in dir: URL, rows: String) throws -> CopilotCLIUsageScanner {
+        let path = dir.appendingPathComponent("session-store.db").path
+        try SQLiteCLIAccessor().execute(path: path, sql: """
+            CREATE TABLE assistant_usage_events(
+                created_at TEXT, input_tokens INTEGER, output_tokens INTEGER,
+                total_nano_aiu INTEGER, model TEXT, session_id TEXT
+            );
+            INSERT INTO assistant_usage_events VALUES \(rows);
+            """)
+        return CopilotCLIUsageScanner(
+            databasePath: path,
+            eventLog: CopilotCLIEventLogScanner(
+                directoryPath: dir.appendingPathComponent("session-state").path,
+                incrementalScanner: IncrementalJSONLScanner()
+            )
+        )
     }
 
     private func makeTempDir() throws -> URL {

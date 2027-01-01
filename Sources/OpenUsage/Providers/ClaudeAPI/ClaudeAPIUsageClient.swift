@@ -2,14 +2,11 @@ import Foundation
 
 /// Fork: the Anthropic Admin API's Cost and Messages Usage reports. Both need an organization Admin key
 /// (`sk-ant-admin01-…`) and page through daily buckets; each fetch follows `next_page` to the end
-/// (bounded by `maxPages`). A fetch that cannot reach the end fails with `incompleteResults` rather than
+/// (bounded by `BilledUsagePages.maxPages`). A fetch that cannot reach the end fails with `incompleteResults` rather than
 /// returning part of the period as if it were all of it.
 struct ClaudeAPIUsageClient: Sendable {
     static let baseURL = "https://api.anthropic.com/v1/organizations"
     static let anthropicVersion = "2023-06-01"
-    /// A period is at most 31 daily buckets and a page holds up to 31, so one or two pages cover it; the
-    /// cap only stops a misbehaving cursor from looping forever.
-    static let maxPages = 20
 
     var http: any HTTPClient
 
@@ -28,29 +25,16 @@ struct ClaudeAPIUsageClient: Sendable {
     }
 
     private func fetchBuckets(path: String, since start: Date, groupBy: String, apiKey: String) async throws -> [[String: Any]] {
-        var buckets: [[String: Any]] = []
-        var cursor: String?
-        var seen = Set<String>()
-        for _ in 0..<Self.maxPages {
-            var query = [
-                URLQueryItem(name: "starting_at", value: ISO8601DateFormatter().string(from: start)),
-                URLQueryItem(name: "bucket_width", value: "1d"),
-                URLQueryItem(name: "group_by[]", value: groupBy),
-                URLQueryItem(name: "limit", value: "31")
-            ]
-            if let cursor { query.append(URLQueryItem(name: "page", value: cursor)) }
-            let body = try await get(path: path, query: query, apiKey: apiKey)
-            guard let page = OpenAIAPIUsageMapper.bucketPage(body) else { throw ClaudeAPIUsageError.invalidResponse }
-            buckets += page.buckets
-            guard page.hasMore else { return buckets }
-            guard let next = page.nextPage, seen.insert(next).inserted else {
-                AppLog.warn(LogTag.plugin("anthropic-api"), "Anthropic \(path) pagination did not advance; discarding the partial result")
-                throw ClaudeAPIUsageError.incompleteResults
-            }
-            cursor = next
-        }
-        AppLog.warn(LogTag.plugin("anthropic-api"), "Anthropic \(path) still had more pages after \(Self.maxPages); discarding the partial result")
-        throw ClaudeAPIUsageError.incompleteResults
+        let query = [
+            URLQueryItem(name: "starting_at", value: ISO8601DateFormatter().string(from: start)),
+            URLQueryItem(name: "bucket_width", value: "1d"),
+            URLQueryItem(name: "group_by[]", value: groupBy),
+            URLQueryItem(name: "limit", value: "31")
+        ]
+        let pages = BilledUsagePages(tag: LogTag.plugin("anthropic-api"), report: "Anthropic \(path)",
+                                     invalidResponse: ClaudeAPIUsageError.invalidResponse,
+                                     incompleteResults: ClaudeAPIUsageError.incompleteResults)
+        return try await pages.buckets(query: query) { try await get(path: path, query: $0, apiKey: apiKey) }
     }
 
     private func get(path: String, query: [URLQueryItem], apiKey: String) async throws -> Data {

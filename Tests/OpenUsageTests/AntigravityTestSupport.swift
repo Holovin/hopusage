@@ -105,7 +105,7 @@ struct AntigravityFixtureRow: Sendable {
     var blob: [UInt8]?
 }
 
-final class AntigravityFakeSQLite: SQLiteAccessing, @unchecked Sendable {
+final class AntigravityFakeSQLite: AntigravityDatabaseReading, @unchecked Sendable {
     private let lock = NSLock()
     private var rowsByPath: [String: [AntigravityFixtureRow]]
     private var cursors: [Int] = []
@@ -118,34 +118,17 @@ final class AntigravityFakeSQLite: SQLiteAccessing, @unchecked Sendable {
         self.cancellingPath = cancellingPath
     }
 
-    func queryValue(path: String, sql: String) throws -> String? {
+    func read(path: String, after: Int, hadSteps: Bool?, pending: [Int: Int], since: Date) throws -> AntigravityGenerations {
         lock.lock()
         defer { lock.unlock() }
-
-        if failingPaths.contains(path) {
-            throw SQLiteError.queryFailed("database locked")
-        }
+        if failingPaths.contains(path) { throw SQLiteError.queryFailed("database locked") }
         if path == cancellingPath { withUnsafeCurrentTask { $0?.cancel() } }
-        if sql == AntigravityDbUsageScanner.stepMetadataProbeSQL { return nil }
-        let marker = "WHERE idx > "
-        guard let markerRange = sql.range(of: marker),
-              let cursor = Int(sql[markerRange.upperBound...].split(whereSeparator: \.isWhitespace).first ?? "")
-        else {
-            throw SQLiteError.queryFailed("missing batch cursor")
+        cursors.append(after)
+        var added = AntigravityGenerations(lastIndex: after, hasSteps: false)
+        for row in rowsByPath[path, default: []].sorted(by: { $0.index < $1.index }) where row.index > after {
+            try added.append(index: row.index, blob: row.blob, since: since)
         }
-        cursors.append(cursor)
-
-        let rows: [[String: Any]] = rowsByPath[path, default: []]
-            .filter { $0.index > cursor }
-            .sorted { $0.index < $1.index }
-            .prefix(AntigravityDbUsageScanner.batchSize)
-            .map { row in
-                let value: Any = row.blob.map(antigravityHex) ?? NSNull()
-                return ["index": row.index, "hex": value]
-            }
-
-        let json = try JSONSerialization.data(withJSONObject: rows)
-        return String(decoding: json, as: UTF8.self)
+        return added
     }
 
     func append(_ row: AntigravityFixtureRow, to path: String) {
@@ -155,6 +138,4 @@ final class AntigravityFakeSQLite: SQLiteAccessing, @unchecked Sendable {
     var queriedCursors: [Int] {
         lock.withLock { cursors }
     }
-
-    func execute(path: String, sql: String) throws {}
 }

@@ -2,6 +2,7 @@ import Foundation
 
 enum ProviderRefreshContext {
     @TaskLocal static var isManual = false
+    @TaskLocal static var batch: ProviderRefreshBatch?
 }
 
 /// One AI provider OpenUsage can track. A conformer reads credentials already on the machine, calls the

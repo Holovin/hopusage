@@ -97,8 +97,7 @@ final class ClaudeSwapAccountTests: XCTestCase {
             XCTAssertEqual(request.url.path, "/api/oauth/profile")
             return HTTPResponse(statusCode: 401, headers: [:], body: Data())
         }
-        let provider = ClaudeProvider(authStore: store, usageClient: ClaudeUsageClient(httpClient: http),
-                                      logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+        let provider = ClaudeProvider.isolated(authStore: store, usageClient: ClaudeUsageClient(httpClient: http))
         let hasCredentials = await provider.hasLocalCredentials()
         XCTAssertTrue(hasCredentials)
         let result = await provider.refresh()

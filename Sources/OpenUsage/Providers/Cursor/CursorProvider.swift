@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class CursorProvider: ProviderRuntime {
-    let provider = Provider(
+final class CursorProvider: SingleCardProvider {
+    static let card = Provider(
         id: "cursor",
         displayName: "Grok Build",
         icon: .providerMark("cursor"),
@@ -35,7 +35,7 @@ final class CursorProvider: ProviderRuntime {
         self.usageHistoryStore = usageHistoryStore
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "cursor.usage", provider: provider, title: "Total Usage", metricLabel: "Total usage")
                 .exportingLimit("totalUsage", unit: "percent"),
@@ -145,7 +145,7 @@ final class CursorProvider: ProviderRuntime {
                 planName: displayPlanName ?? routingPlanName,
                 unavailableMessage: fallback.message
             )
-            await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
+            if let bot = await grokBotLine(accessToken: currentToken) { mapped.lines.append(bot) }
             let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
             return snapshot(mapped, usageHistory: history, accessToken: currentToken)
         }
@@ -157,7 +157,7 @@ final class CursorProvider: ProviderRuntime {
                     planName: displayPlanName ?? routingPlanName,
                     unavailableMessage: "Grok Build request-based usage data unavailable. Try again later."
                 )
-                await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
+                if let bot = await grokBotLine(accessToken: currentToken) { mapped.lines.append(bot) }
                 let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
                 return snapshot(mapped, usageHistory: history, accessToken: currentToken)
             } catch {
@@ -165,8 +165,11 @@ final class CursorProvider: ProviderRuntime {
             }
         }
 
+        // The account and routing plan are settled. Keep the untyped grant JSON on this actor.
+        async let bot = grokBotLine(accessToken: currentToken)
+        async let balance = fetchStripeBalanceCents(accessToken: currentToken)
         let creditGrants = await fetchCreditGrants(accessToken: currentToken)
-        let stripeBalanceCents = await fetchStripeBalanceCents(accessToken: currentToken)
+        let stripeBalanceCents = await balance
         var mapped = try CursorUsageMapper.mapUsage(
             usage: usage,
             planName: planInfoName,
@@ -184,7 +187,7 @@ final class CursorProvider: ProviderRuntime {
             membershipType: authState.membershipType,
             mapped: &mapped
         )
-        await appendGrokBotUsage(to: &mapped.lines, accessToken: currentToken)
+        if let line = await bot { mapped.lines.append(line) }
         let history = await appendSpendLines(to: &mapped.lines, accessToken: currentToken)
         return snapshot(mapped, usageHistory: history, accessToken: currentToken)
     }
@@ -232,140 +235,26 @@ final class CursorProvider: ProviderRuntime {
 
     /// Grok Bot uses the same Cursor account but keeps a separate weekly allowance. Missing access is
     /// normal for ineligible accounts; malformed data and request failures remain visible in diagnostics.
-    private func appendGrokBotUsage(to lines: inout [MetricLine], accessToken: String) async {
+    private func grokBotLine(accessToken: String) async -> MetricLine? {
         guard let usage = await fetchOptionalJSONObject(label: "Grok Bot usage", request: {
             try await self.usageClient.fetchGrokBotUsage(accessToken: accessToken)
         }) else {
-            return
+            return nil
         }
         guard usage["usesPooledEnterpriseAllowance"] as? Bool != true,
               usage["hasNonZeroIncludedLimit"] as? Bool != false,
               usage["includedLimitZero"] as? Bool != true
         else {
-            return
+            return nil
         }
         guard let line = CursorUsageMapper.mapGrokBotUsage(usage) else {
             if usage["usagePercent"] != nil || usage["hasNonZeroIncludedLimit"] as? Bool == true ||
                 usage["hasAvailableUsage"] as? Bool == true {
                 AppLog.warn(LogTag.plugin("cursor"), "optional Grok Bot usage response contained invalid usage metadata")
             }
-            return
-        }
-        lines.append(line)
-    }
-
-    /// Shown beside the spend rows while a day in the window has no fully read version yet.
-    static let incompleteSpendHistoryWarning =
-        "Some days of Grok Build usage history couldn't be fully read yet, so spend totals may be low. HopUsage asks again on the next refresh."
-
-    /// Spend history is best-effort and never affects the live Cursor usage mapping.
-    private func appendSpendLines(to lines: inout [MetricLine], accessToken: String) async -> SpendHistory? {
-        guard let session = CursorUsageClient.session(from: accessToken) else {
-            AppLog.warn(LogTag.plugin("cursor"), "usage events could not be prepared from the current session")
             return nil
         }
-        let currentTime = now()
-        let fetcher = CursorSpendHistoryFetcher(
-            client: usageClient,
-            store: usageHistoryStore,
-            budget: spendHistoryBudget
-        )
-        guard let days = await fetcher.refresh(
-            accessToken: accessToken,
-            userID: session.userID,
-            now: currentTime
-        ) else {
-            return nil
-        }
-        let pricing = await pricing()
-        let rows = days.flatMap { dayStart, day in
-            day.models.map { model, tokens in
-                CursorUsageRow(
-                    date: dayStart,
-                    model: model,
-                    tokens: tokens,
-                    imputedCostDollars: pricing.estimatedCostDollars(
-                        model: model,
-                        tokens: tokens,
-                        applyLongContextRates: false
-                    )
-                )
-            }
-        }
-        let history = CursorUsageMapper.appendSpendLines(rows: rows, now: currentTime, pricing: pricing, to: &lines)
-        let partialDays = days.filter { $0.day.isPartial }.count
-        if partialDays > 0 {
-            AppLog.info(LogTag.plugin("cursor"), "spend history: \(partialDays) day\(partialDays == 1 ? "" : "s") without a full version yet")
-        }
-        return SpendHistory(usage: history, hasPartialDays: partialDays > 0)
-    }
-
-    struct SpendHistory {
-        var usage: ProviderUsageHistory
-        var hasPartialDays: Bool
-    }
-
-    private func fetchUsageWithRetry(accessToken: String, authState: inout CursorAuthState) async throws -> HTTPResponse {
-        var working = authState
-        defer { authState = working }
-        return try await ProviderAuthRetry.fetch(
-            token: accessToken,
-            attempt: { try await self.usageClient.fetchUsage(accessToken: $0) },
-            refreshAccessToken: {
-                guard let refreshed = try await self.refreshAccessToken(authState: working) else {
-                    throw CursorAuthError.tokenExpired
-                }
-                working.accessToken = refreshed
-                return refreshed
-            },
-            connectionFailed: CursorUsageError.connectionFailed,
-            retriedConnectionFailed: CursorUsageError.usageAfterRefreshFailed,
-            authExpired: CursorAuthError.tokenExpired
-        )
-    }
-
-    private func refreshAccessToken(authState: CursorAuthState) async throws -> String? {
-        guard let refreshToken = authState.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
-            return nil
-        }
-
-        let response = try await usageClient.refreshToken(refreshToken)
-        if response.statusCode == 400 || response.statusCode == 401 {
-            let body = ProviderParse.jsonObject(response.body)
-            if body?["shouldLogout"] as? Bool == true {
-                throw CursorAuthError.sessionExpired
-            }
-            throw CursorAuthError.tokenExpired
-        }
-        guard (200..<300).contains(response.statusCode),
-              let body = ProviderParse.jsonObject(response.body)
-        else {
-            return nil
-        }
-        if body["shouldLogout"] as? Bool == true {
-            throw CursorAuthError.sessionExpired
-        }
-        guard let accessToken = (body["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
-            return nil
-        }
-        // Fail loudly, but do NOT interpolate the error: the Cursor token is persisted via a SQL
-        // statement that embeds the token, and a sqlite3 failure surfaces as stderr that could echo a
-        // fragment of that statement (JWTs aren't covered by log redaction). A generic error line keeps
-        // it loud without risking a token leak. The refreshed token still works for this session.
-        let persisted: Bool
-        do {
-            let source = authState.source
-            persisted = try await loadOffMainActor { [authStore, accessToken, source, refreshToken] in
-                try authStore.saveAccessToken(accessToken, source: source, ifRefreshTokenIs: refreshToken)
-            }
-        } catch {
-            persisted = true
-            AppLog.error(LogTag.auth("cursor"), "failed to persist rotated access token to the Cursor state DB; using it for this session only")
-        }
-        // The user signed out or switched accounts while the request was in flight: the token
-        // belongs to a login that is no longer current, so neither store nor use it.
-        guard persisted else { throw CursorAuthError.credentialsChanged }
-        return accessToken
+        return line
     }
 
     private func fetchPlanName(accessToken: String) async -> (String?, Bool) {
@@ -429,6 +318,14 @@ final class CursorProvider: ProviderRuntime {
         label: String,
         request: () async throws -> HTTPResponse?
     ) async -> [String: Any]? {
+        let body = await fetchOptionalBody(label: label, request: request)
+        return decodeOptionalObject(body, label: label)
+    }
+
+    private func fetchOptionalBody(
+        label: String,
+        request: () async throws -> HTTPResponse?
+    ) async -> Data? {
         let response: HTTPResponse?
         do {
             response = try await request()
@@ -444,7 +341,12 @@ final class CursorProvider: ProviderRuntime {
             AppLog.warn(LogTag.plugin("cursor"), "optional \(label) request returned HTTP \(response.statusCode)")
             return nil
         }
-        guard let body = ProviderParse.jsonObject(response.body) else {
+        return response.body
+    }
+
+    private func decodeOptionalObject(_ data: Data?, label: String) -> [String: Any]? {
+        guard let data else { return nil }
+        guard let body = ProviderParse.jsonObject(data) else {
             AppLog.warn(LogTag.plugin("cursor"), "optional \(label) response was invalid")
             return nil
         }
@@ -472,15 +374,17 @@ final class CursorProvider: ProviderRuntime {
         planName: String?,
         unavailableMessage: String
     ) async throws -> CursorMappedUsage {
+        // This route always needs both responses. Keep untyped JSON local to the parent task.
+        async let requestBody = fetchOptionalBody(label: "request-based usage", request: {
+            try await self.usageClient.fetchRequestBasedUsage(accessToken: accessToken)
+        })
         let summary = await fetchOptionalJSONObject(label: "usage-summary", request: {
             try await self.usageClient.fetchUsageSummary(accessToken: accessToken)
         })
         if let summary, !CursorUsageSummaryMapper.hasUsableSummaryPayload(summary) {
             AppLog.warn(LogTag.plugin("cursor"), "optional usage-summary response contained no usable usage fields")
         }
-        let requestUsage = await fetchOptionalJSONObject(label: "request-based usage", request: {
-            try await self.usageClient.fetchRequestBasedUsage(accessToken: accessToken)
-        })
+        let requestUsage = decodeOptionalObject(await requestBody, label: "request-based usage")
         if let requestUsage, !CursorUsageSummaryMapper.hasUsableRequestPayload(requestUsage) {
             AppLog.warn(LogTag.plugin("cursor"), "optional request-based usage response contained no usable usage fields")
         }

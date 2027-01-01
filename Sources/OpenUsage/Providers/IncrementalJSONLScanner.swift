@@ -1,8 +1,33 @@
 import Foundation
 
-/// The incremental, off-main-actor scan machinery shared by the Claude, Codex, Grok, and pi log scanners:
+/// A partial read can still yield useful rows, but it cannot prove zero usage.
+struct JSONLRead<Item: Sendable>: Sendable {
+    // Each array shares storage with a cached file or tail. Combining the events here would
+    // copy a whole multi-hour session before the provider can start deduplication or pricing.
+    let chunks: [[Item]]
+    let hasReadFailures: Bool
+
+    var entries: FlattenSequence<[[Item]]> { chunks.joined() }
+
+    var availableItems: [Item]? {
+        if hasReadFailures && entries.isEmpty { return nil }
+        return chunks.count == 1 ? chunks[0] : Array(entries)
+    }
+
+    func deduplicated(using dedup: (FlattenSequence<[[Item]]>) -> [Item]) -> Self {
+        Self(chunks: [dedup(entries)], hasReadFailures: hasReadFailures)
+    }
+
+    func history(_ aggregate: (FlattenSequence<[[Item]]>) -> LogUsageScan) -> LogUsageScan {
+        var history = aggregate(entries)
+        if hasReadFailures { history.hasReadFailures = true }
+        return history
+    }
+}
+
+/// The incremental, off-main-actor scan machinery shared by the Claude, Codex, Copilot, Grok and pi:
 /// discover `*.jsonl` files, re-parse only those changed since the last scan (a per-file cache keyed by path +
-/// size + mtime), and return the parsed items concatenated in file order. Each provider supplies its own
+/// size + mtime + version), and return the parsed chunks in file order. Each provider supplies its own
 /// file discovery, per-file parser, and post-parse dedup/aggregation; this owns the cache, the parallel
 /// parse, the mtime-window skip, and (via `JSONLScanning`) the jsonl enumeration so that scaffolding
 /// isn't copied per provider.
@@ -24,6 +49,8 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
     private var dirtyUpsertPaths: [String: Set<String>] = [:]
     private var dirtyRemovals: [String: [String: JSONLScanCacheFileMetadata]] = [:]
     private var invalidPersistenceIdentities: Set<String> = []
+    // Account cards can request disjoint subsets of the same manifest. Keep just metadata for later cards.
+    private var deferredRecords: [String: DeferredJSONLRecords] = [:]
     private var loadedIdentities: Set<String> = []
     private var activeIdentities: Set<String> = []
     private var identityWaiters: [String: [IdentityWaiter]] = [:]
@@ -47,7 +74,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         self.parsePermitPool = JSONLParsePermitPool(limit: maxConcurrentParses)
         self.readFailureReporter = UsageLogReadFailureReporter(logTag: logTag, warning: readFailureWarning)
         self.persistence = persistence
-        if let persistence {
+    }
+
+    private func pruneOnFirstRead(_ persistence: JSONLScanCachePersistence) {
+        if loadedIdentities.isEmpty {
             let cutoff = Date().addingTimeInterval(-JSONLScanCachePaths.staleIdentityRetention)
             Task.detached(priority: .utility) {
                 await JSONLScanCacheWriter.shared.pruneStaleIdentities(
@@ -58,11 +88,11 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         }
     }
 
-    /// Re-parse the in-window files (reusing the cache on an unchanged path + size + mtime), then return
+    /// Re-parse the in-window files (reusing the cache on an unchanged path + size + mtime + version), then return
     /// every file's items concatenated in the input order — callers pass a path-sorted list so a
     /// keep-first dedup stays deterministic. Files whose mtime predates `since` are skipped, so a
     /// years-deep tree stays cheap to rescan; an unreadable file is skipped and not cached, so a
-    /// transient read failure doesn't stick. `nil` means the scan was canceled; a completed scan with
+    /// transient read failure doesn't stick. `nil` means cancellation or a failed read without rows. A completed scan with
     /// no parsed rows returns `[]`, so callers never mistake cancellation for authoritative empty data.
     func items(
         from files: [JSONLScanning.DiscoveredFile],
@@ -88,9 +118,6 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         parse: @Sendable @escaping (Data, inout State) -> [Item]?
     ) async -> [Item]? {
         let strategy: JSONLParseStrategy<Item> = .streamed { file in
-            guard FileManager.default.fileExists(atPath: file.path) else {
-                return JSONLParseResult(outcome: .skipped, oversizedRecordCount: 0)
-            }
             do {
                 let streamed = try JSONLStreamingReader.read(
                     path: file.path,
@@ -116,12 +143,9 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 return JSONLParseResult(outcome: .unreadable, oversizedRecordCount: 0)
             }
         }
-        return await items(
-            from: files,
-            since: since,
-            cacheIdentity: cacheIdentity,
-            strategy: strategy
-        )
+        return await read(
+            from: files, since: since, cacheIdentity: cacheIdentity, strategy: strategy
+        )?.availableItems
     }
 
     /// A parser with opaque resumable state reads only complete lines appended after a cached offset.
@@ -131,60 +155,39 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
         cacheIdentity: String = "default",
         tailParser: JSONLTailParser<Item>
     ) async -> [Item]? {
-        await items(
-            from: files,
-            since: since,
-            cacheIdentity: cacheIdentity,
-            strategy: .tail(tailParser)
-        )
+        await read(
+            from: files, since: since, cacheIdentity: cacheIdentity, tailParser: tailParser
+        )?.availableItems
     }
 
-    private func items(
+    func read(
+        from files: [JSONLScanning.DiscoveredFile],
+        since: Date,
+        cacheIdentity: String,
+        tailParser: JSONLTailParser<Item>
+    ) async -> JSONLRead<Item>? {
+        await read(from: files, since: since, cacheIdentity: cacheIdentity, strategy: .tail(tailParser))
+    }
+
+    private func read(
         from files: [JSONLScanning.DiscoveredFile],
         since: Date,
         cacheIdentity: String,
         strategy: JSONLParseStrategy<Item>
-    ) async -> [Item]? {
+    ) async -> JSONLRead<Item>? {
         precondition(!cacheIdentity.isEmpty)
         guard await acquire(cacheIdentity) else { return nil }
         defer { release(cacheIdentity) }
         guard !Task.isCancelled else { return nil }
 
-        await loadCacheIfNeeded(identity: cacheIdentity)
+        await loadCacheIfNeeded(identity: cacheIdentity, files: files, since: since)
         guard !Task.isCancelled else { return nil }
         let currentCache = caches[cacheIdentity] ?? [:]
-        // Keep other same-parser scans' files in the shared partition until they age out of the window.
-        // This lets multi-account cards with disjoint roots share one actor safely; only the current
-        // call's input paths are returned below.
-        var nextCache = currentCache.filter { $0.value.mtime >= since }
-        var toParse: [JSONLParseRequest] = []
-        var resumeItems: [String: [Item]] = [:]
-        for file in files {
-            guard file.mtime >= since else { continue }
-            if let cached = currentCache[file.path], cached.size == file.size, cached.mtime == file.mtime {
-                nextCache[file.path] = cached
-            } else {
-                nextCache[file.path] = nil
-                var resume: JSONLResumeHint?
-                if case .tail = strategy,
-                   let cached = currentCache[file.path],
-                   let offset = cached.parsedOffset,
-                   let fingerprint = cached.tailFingerprint,
-                   file.size > cached.size,
-                   offset <= cached.size
-                {
-                    resume = JSONLResumeHint(
-                        offset: offset,
-                        state: cached.resumeState,
-                        fingerprint: fingerprint
-                    )
-                    resumeItems[file.path] = cached.items
-                }
-                toParse.append(JSONLParseRequest(file: file, resume: resume))
-            }
-        }
+        let allowsResume: Bool
+        if case .tail = strategy { allowsResume = true } else { allowsResume = false }
+        var plan = JSONLScanPlan(files: files, since: since, currentCache: currentCache, allowsResume: allowsResume)
         let parseResults = await JSONLScanParseWorker.parseFiles(
-            toParse,
+            plan.toParse,
             maxConcurrentParses: maxConcurrentParses,
             permitPool: parsePermitPool,
             strategy: strategy
@@ -212,9 +215,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             let file = result.file
             switch result.outcome {
             case .replaced(let items, let offset, let state, let fingerprint):
-                nextCache[file.path] = CachedFile(
+                plan.nextCache[file.path] = CachedFile(
                     size: file.size,
                     mtime: file.mtime,
+                    version: file.version,
                     items: items,
                     parsedOffset: offset,
                     resumeState: state,
@@ -222,41 +226,42 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 )
                 parsedPaths.insert(file.path)
             case .appended(let newItems, let offset, let state, let fingerprint):
-                nextCache[file.path] = CachedFile(
-                    size: file.size,
-                    mtime: file.mtime,
-                    items: (resumeItems[file.path] ?? []) + newItems,
-                    parsedOffset: offset,
-                    resumeState: state,
-                    tailFingerprint: fingerprint
+                guard let original = currentCache[file.path] else { preconditionFailure("Missing resume source") }
+                plan.nextCache[file.path] = original.appending(
+                    newItems, file: file, offset: offset, state: state, fingerprint: fingerprint,
+                    saved: dirtyUpsertPaths[cacheIdentity]?.contains(file.path) != true
                 )
                 parsedPaths.insert(file.path)
             case .skipped, .unreadable:
                 break
             }
         }
-        for (path, cached) in currentCache where nextCache[path] == nil {
-            dirtyRemovals[cacheIdentity, default: [:]][path] = JSONLScanCacheFileMetadata(
-                size: cached.size,
-                mtime: cached.mtime,
-                recordFileName: JSONLScanCachePaths.recordFileName(path: path)
-            )
-        }
-        caches[cacheIdentity] = nextCache
-        dirtyUpsertPaths[cacheIdentity, default: []].formUnion(parsedPaths)
-        if !dirtyUpsertPaths[cacheIdentity, default: []].isEmpty
-            || !dirtyRemovals[cacheIdentity, default: [:]].isEmpty
-            || invalidPersistenceIdentities.contains(cacheIdentity)
-        {
-            scheduleWrite(identity: cacheIdentity)
+        caches[cacheIdentity] = plan.nextCache
+        if persistence != nil {
+            for path in plan.evictedPaths where plan.nextCache[path] == nil {
+                guard let cached = currentCache[path] else { continue }
+                // Pruning can overtake a debounced insert. Never request an upsert for an absent
+                // record. The conditional removal still protects a newer app/CLI generation.
+                dirtyUpsertPaths[cacheIdentity]?.remove(path)
+                dirtyRemovals[cacheIdentity, default: [:]][path] = cached.metadata(path: path)
+            }
+            dirtyUpsertPaths[cacheIdentity, default: []].formUnion(parsedPaths)
+            if dirtyUpsertPaths[cacheIdentity]?.isEmpty == false
+                || dirtyRemovals[cacheIdentity]?.isEmpty == false
+                || invalidPersistenceIdentities.contains(cacheIdentity)
+            {
+                scheduleWrite(identity: cacheIdentity)
+            }
         }
 
-        var items: [Item] = []
+        var chunks: [[Item]] = []
+        chunks.reserveCapacity(files.count)
         for file in files {
-            guard let cached = nextCache[file.path] else { continue }
-            items.append(contentsOf: cached.items)
+            guard let cached = plan.nextCache[file.path] else { continue }
+            if let prefix = cached.prefix { chunks.append(prefix.items) }
+            if !cached.items.isEmpty { chunks.append(cached.items) }
         }
-        return Task.isCancelled ? nil : items
+        return Task.isCancelled ? nil : JSONLRead(chunks: chunks, hasReadFailures: !unreadablePaths.isEmpty)
     }
 
     /// Wait for the real debounced tasks rather than bypassing them. Tests configure a tiny debounce,
@@ -292,6 +297,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             identity: identity,
             fileName: JSONLScanCachePaths.recordFileName(path: filePath)
         )
+    }
+
+    func pendingUpsertCountForTesting(identity: String) -> Int {
+        dirtyUpsertPaths[identity]?.count ?? 0
     }
 
     func queuedScanCountForTesting(identity: String) -> Int {
@@ -346,13 +355,30 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
 
     // MARK: - Persistence
 
-    private func loadCacheIfNeeded(identity: String) async {
-        guard loadedIdentities.insert(identity).inserted, let persistence else { return }
+    private func loadCacheIfNeeded(
+        identity: String, files: [JSONLScanning.DiscoveredFile], since: Date
+    ) async {
+        guard let persistence else { return }
+        pruneOnFirstRead(persistence)
+        let first = loadedIdentities.insert(identity).inserted
+        let previous = deferredRecords[identity]?.index
+        let requested: Set<String>
+        if first {
+            requested = Set(files.lazy.filter { $0.mtime >= since }.map(\.path))
+        } else {
+            guard let paths = deferredRecords[identity]?.take(
+                files, since: since, removals: &dirtyRemovals[identity, default: [:]]
+            ) else { return }
+            if deferredRecords[identity]?.remaining.isEmpty == true { deferredRecords[identity] = nil }
+            guard !paths.isEmpty else { return }
+            requested = paths
+        }
         do {
             // Detached, so another home's scan isn't held up and a cancelled scan still keeps the result.
             let loaded = try await Task.detached(priority: .utility) {
                 try JSONLScanCacheWriter.shared.load(
-                    persistence: persistence, identity: identity, itemType: Item.self
+                    persistence: persistence, identity: identity, itemType: Item.self,
+                    requestedPaths: requested, since: since, previous: previous
                 )
             }.value
             guard let snapshot = loaded else { return }
@@ -365,7 +391,16 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
                 invalidPersistenceIdentities.insert(identity)
                 return
             }
-            caches[identity] = snapshot.files
+            if first { caches[identity] = snapshot.files }
+            else { caches[identity, default: [:]].merge(snapshot.files) { current, _ in current } }
+            if !snapshot.reusedManifest {
+                var paths = Set(snapshot.deferredRecords.keys)
+                if let loaded = caches[identity] { paths.subtract(loaded.keys) }
+                deferredRecords[identity] = paths.isEmpty ? nil : DeferredJSONLRecords(
+                    index: snapshot.index, remaining: paths, cutoff: since
+                )
+            }
+            dirtyRemovals[identity, default: [:]].merge(snapshot.expiredRecords) { _, new in new }
             dirtyRemovals[identity, default: [:]].merge(snapshot.invalidRecords) { _, new in new }
             if !snapshot.invalidRecords.isEmpty {
                 AppLog.warn(
@@ -388,6 +423,7 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
 
     private func scheduleWrite(identity: String) {
         guard let persistence else { return }
+        PendingJSONLWrites.current?.register(self)
         let generation = writeGenerations[identity, default: 0] + 1
         writeGenerations[identity] = generation
         writeTasks[identity]?.cancel()
@@ -416,42 +452,10 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
               let files = caches[identity]
         else { return }
 
-        let manifestFiles = metadata(for: files)
         let pathsToWrite = dirtyUpsertPaths[identity, default: []]
-        let records = pathsToWrite.compactMap {
-            path -> (path: String, metadata: JSONLScanCacheFileMetadata, record: JSONLScanCacheRecord<Item>)? in
-            guard let cached = files[path], let metadata = manifestFiles[path] else { return nil }
-            return (
-                path,
-                metadata,
-                JSONLScanCacheRecord(
-                    path: path,
-                    size: cached.size,
-                    mtime: cached.mtime,
-                    items: cached.items,
-                    parsedOffset: cached.parsedOffset,
-                    resumeState: cached.resumeState,
-                    tailFingerprint: cached.tailFingerprint
-                )
-            )
-        }
         let removalSnapshot = dirtyRemovals[identity, default: [:]]
         do {
-            // Only changed per-source records are encoded, avoiding an O(all 30-day history) rewrite
-            // whenever the active rollout grows. The writer builds the small merged manifest under lock.
-            let upserts = try await Task.detached(priority: .utility) {
-                let encoder = PropertyListEncoder()
-                encoder.outputFormat = .binary
-                return try Dictionary(uniqueKeysWithValues: records.map { input in
-                    (
-                        input.path,
-                        JSONLScanCacheUpsert(
-                            metadata: input.metadata,
-                            recordData: try encoder.encode(input.record)
-                        )
-                    )
-                })
-            }.value
+            let upserts = try await JSONLScanCacheUpsert.encodeChanged(paths: pathsToWrite, files: files)
             guard !Task.isCancelled, writeGenerations[identity] == generation else { return }
             let result = try await JSONLScanCacheWriter.shared.commit(
                 JSONLScanCacheWriteBatch(
@@ -463,10 +467,16 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             )
             guard writeGenerations[identity] == generation else { return }
             dirtyUpsertPaths[identity, default: []].subtract(result.acceptedUpsertPaths)
+            dirtyUpsertPaths[identity, default: []].subtract(result.staleUpsertPaths)
             for path in removalSnapshot.keys {
                 dirtyRemovals[identity]?[path] = nil
             }
             invalidPersistenceIdentities.remove(identity)
+            if !result.needsFullRecord.isEmpty {
+                // A competing writer replaced our base. Retry once with standalone records.
+                for path in result.needsFullRecord { caches[identity]?[path]?.compact() }
+                await persistCache(identity: identity, generation: generation)
+            }
             AppLog.debug(
                 .cache,
                 "persisted \(result.acceptedUpsertPaths.count) changed / \(result.manifest.files.count) retained \(persistence.namespace) log files"
@@ -480,18 +490,4 @@ actor IncrementalJSONLScanner<Item: Codable & Sendable> {
             )
         }
     }
-
-    private func metadata(for files: [String: CachedFile]) -> [String: JSONLScanCacheFileMetadata] {
-        var result: [String: JSONLScanCacheFileMetadata] = [:]
-        result.reserveCapacity(files.count)
-        for (path, cached) in files {
-            result[path] = JSONLScanCacheFileMetadata(
-                size: cached.size,
-                mtime: cached.mtime,
-                recordFileName: JSONLScanCachePaths.recordFileName(path: path)
-            )
-        }
-        return result
-    }
-
 }

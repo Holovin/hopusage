@@ -12,6 +12,11 @@ Prices are layered from three sources; when the same model appears in more than 
 
 The app ships with bundled snapshots of all three, so pricing works offline and on first launch. At runtime each source is refetched about once an hour (with ETag revalidation) and cached in `~/Library/Application Support/HopUsage/pricing/`. If a cached file is missing, unreadable, or holds no models, its source is fetched in full instead of revalidated, so the cache is restored. A refresh never blocks a usage scan — scans always price against the freshest data already on hand.
 
+Due sources download in parallel. After the downloads finish, the app rebuilds the price table
+once in the priority order above. Each catalog prepares its fuzzy search keys on the first lookup
+that needs them. Codex reuses model rates during a scan and still applies token thresholds, service
+tiers and date changes to each request.
+
 Because apps fetch the supplement straight from the `fork/v0.7-base` branch, a pricing correction pushed there reaches installed apps within about an hour — no app update needed.
 
 Updating the app also works. The supplement carries an ISO-8601 `updated_at` timestamp, and the app uses whichever of the cached and bundled copies is newer, so a build shipping fresher rates applies them straight away instead of waiting on the cache to expire. Timestamp precision matters because multiple pricing changes can land on the same day. Older date-only values remain supported. This matters most offline: without it, an old cache would shadow the shipped rates for as long as the feed stayed unreachable.

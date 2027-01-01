@@ -55,7 +55,11 @@ mkdir -p "$APP_MACOS" "$APP_HELPERS" "$APP_RESOURCES"
 cp "$BUILD_BINARY" "$APP_BINARY"
 cp "$BUILD_CLI_BINARY" "$CLI_BINARY"
 chmod +x "$APP_BINARY" "$CLI_BINARY"
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$CLI_BINARY"
+# Detect the linked SDK, since an incremental build may still have old frameworks on disk.
+LINKED_LIBRARIES="$(/usr/bin/otool -L "$APP_BINARY" "$CLI_BINARY")"
+if [[ "$LINKED_LIBRARIES" == *"Sparkle.framework/"* ]]; then
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "$CLI_BINARY"
+fi
 # Fail loudly if the build ever silently regresses to a single arch.
 for binary in "$APP_BINARY" "$CLI_BINARY"; do
   lipo -archs "$binary" | grep -q "x86_64" && lipo -archs "$binary" | grep -q "arm64" \
@@ -75,6 +79,10 @@ fi
 
 shopt -s nullglob
 for bundle in "$BUILD_DIR"/*.bundle; do
+  # The upstream adapters are compiled together. Skip orphaned PostHog resources when both are off.
+  if [[ "$LINKED_LIBRARIES" != *"Sparkle.framework/"* && "$bundle" == */PostHog_*.bundle ]]; then
+    continue
+  fi
   cp -R "$bundle" "$APP_RESOURCES/$(basename "$bundle")"
 done
 shopt -u nullglob
@@ -111,13 +119,11 @@ cat >"$APP_CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc ("-") signatures, inside out. No hardened runtime: it only matters for notarization, and its
-# library validation would refuse to load an ad-hoc signed Sparkle.framework. Sparkle is still embedded
-# because the binary links it, even though the updater never starts.
-"$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "-"
+if [[ "$LINKED_LIBRARIES" == *"Sparkle.framework/"* ]]; then
+  "$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "-"
+fi
 codesign --force --sign - "$CLI_BINARY"
 echo "==> signing app (ad-hoc)"
-# Not --deep: the Sparkle framework is signed above and must keep that signature.
 codesign --force --sign - "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 

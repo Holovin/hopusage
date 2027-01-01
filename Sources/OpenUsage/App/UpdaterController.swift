@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import Observation
+#if HOPUSAGE_UPSTREAM_SDKS
 import Sparkle
 
 /// Wraps Sparkle's standard updater so the rest of the app stays Sparkle-agnostic.
@@ -145,6 +146,25 @@ final class UpdaterController {
     }
 }
 
+#else
+/// Fork: keep the environment contract available without loading an updater or writing preferences.
+@MainActor
+@Observable
+final class UpdaterController {
+    let isActive = false
+    let canCheckForUpdates = false
+    let availableUpdateVersion: String? = nil
+    var betaChannelEnabled = false
+    var automaticallyChecksForUpdates = false
+
+    func start() {}
+    func checkForUpdates() {}
+    func installAvailableUpdate() {}
+    func dismissAvailableUpdate() {}
+    func resetToDefaults() {}
+}
+#endif
+
 /// Owns the narrow AppKit boundary required to present Sparkle from a dockless menu-bar app.
 ///
 /// `NSApplication.activate()` is unreliable when another app is active (sparkle-project/Sparkle#2889),
@@ -201,6 +221,7 @@ final class UpdaterPresentationController {
     }
 }
 
+#if HOPUSAGE_UPSTREAM_SDKS
 /// Channel selection. `SPUUpdaterDelegate` is `NS_SWIFT_UI_ACTOR` (main-actor) in Sparkle, so this
 /// delegate is too — which lets `allowedChannels` read the main-actor-isolated defaults key directly.
 @MainActor
@@ -233,10 +254,13 @@ private final class UpdaterChannelDelegate: NSObject, SPUUpdaterDelegate {
     }
 }
 
+extension UpdaterUserDriverDelegate: SPUStandardUserDriverDelegate {}
+#endif
+
 /// The accessory-app activation dance. `SPUStandardUserDriverDelegate` is nonisolated in Sparkle, so
 /// this delegate stays nonisolated; its callbacks run on the main thread, so they assume main-actor
 /// isolation to touch `NSApp`.
-final class UpdaterUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
+final class UpdaterUserDriverDelegate: NSObject {
     /// Publishes "a scheduled check found version X" back to `UpdaterController` (main actor), which
     /// renders it as the dashboard's update banner.
     var onUpdateFound: (@MainActor @Sendable (String) -> Void)?
@@ -248,6 +272,7 @@ final class UpdaterUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
     /// Restores OpenUsage to its normal dockless activation policy after Sparkle finishes the session.
     var onUpdateSessionFinished: (@MainActor @Sendable () -> Void)?
 
+    #if HOPUSAGE_UPSTREAM_SDKS
     /// Opt into "gentle" reminders: as a menu-bar (accessory) app we don't want Sparkle stealing focus
     /// with an alert for scheduled checks.
     var supportsGentleScheduledUpdateReminders: Bool { true }
@@ -297,6 +322,8 @@ final class UpdaterUserDriverDelegate: NSObject, SPUStandardUserDriverDelegate {
             onUpdateResolved?()
         }
     }
+
+    #endif
 
     /// …then drop back to a pure menu-bar app once the update session ends and clear any in-app
     /// indicator still left behind by a dismissal, skip, install, or failure.

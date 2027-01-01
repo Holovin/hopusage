@@ -34,6 +34,7 @@ final class BilledUsageRowCache {
     }
 
     private var lastFetch: Fetch?
+    private(set) var generation = 0
     private let logTag: String
     private let refreshInterval: @Sendable () -> TimeInterval
     private let now: @Sendable () -> Date
@@ -46,16 +47,27 @@ final class BilledUsageRowCache {
 
     /// Forget the last fetch, so the next `current` fetches again.
     func invalidate() {
+        generation &+= 1
         lastFetch = nil
     }
 
     /// The last fetch while it's still valid, else a new one. `rateLimit` picks the 429s out of the
     /// errors `fetch` throws.
     func current(
-        apiKey: String, periodStart: Date,
+        loadKey: () async -> String?, periodStart start: () -> Date,
         rateLimit: (Error) -> RateLimit?,
-        fetch fetchLine: () async throws -> MetricLine
+        fetch fetchLine: (String, Date) async throws -> MetricLine
     ) async -> Result {
+        guard !Task.isCancelled else { return Result() }
+        generation &+= 1
+        let request = generation
+        let key = await loadKey()
+        guard request == generation, !Task.isCancelled else { return Result() }
+        guard let apiKey = key else {
+            lastFetch = nil
+            return Result()
+        }
+        let periodStart = start()
         if let last = lastFetch, last.apiKey == apiKey, last.periodStart == periodStart,
            now() < (last.retryAt ?? last.at.addingTimeInterval(refreshInterval())) {
             return Result(line: last.line, warning: last.warning)
@@ -63,9 +75,12 @@ final class BilledUsageRowCache {
 
         let fetch: Fetch
         do {
-            let line = try await fetchLine()
+            let line = try await fetchLine(apiKey, periodStart)
+            guard request == generation, !Task.isCancelled else { return Result() }
             fetch = Fetch(apiKey: apiKey, periodStart: periodStart, at: now(), line: line)
         } catch {
+            guard request == generation, !Task.isCancelled, !(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled else { return Result() }
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
             // Keep showing the last good row for the same key and period, flagged by the warning.
             let same = lastFetch.flatMap { $0.apiKey == apiKey && $0.periodStart == periodStart ? $0 : nil }

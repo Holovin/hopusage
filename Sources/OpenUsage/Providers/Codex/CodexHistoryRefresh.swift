@@ -1,10 +1,10 @@
 import Foundation
 
-/// A single local scan can outlive a quota refresh. Never start overlapping scans, and consume the
-/// completed result on the next refresh if it misses this one's short wait budget. Unlike a task
+/// A single local scan can outlive a quota refresh. Reuse an in-flight scan of the same inputs and
+/// collect it on the next refresh if it misses this one's short wait budget. Unlike a task
 /// group, this bounded wait does not wait for a scanner that ignores cancellation to unwind.
 ///
-/// `key` names the inputs the scan was started with (the Fallback Model). A scan running or finished
+/// The key names the signed-in user, source assignments and Fallback Model. A scan running or finished
 /// for another key was computed for an old setting: it is dropped and a scan for the current key
 /// starts, so a reset never publishes totals priced the old way.
 @MainActor
@@ -22,6 +22,7 @@ final class CodexHistoryRefresh<Value: Sendable, Key: Equatable & Sendable> {
         guard !Task.isCancelled else { return nil }
         if task != nil, taskKey != key {
             task?.cancel()
+            waitTimers.forEach { $0.cancel() }
             task = nil
             completed = nil
         }
@@ -34,6 +35,8 @@ final class CodexHistoryRefresh<Value: Sendable, Key: Equatable & Sendable> {
                 self?.waitTimers.forEach { $0.cancel() }
             }
         }
+        // A waiter for A must not take the result of a different scan after a switch A → B → A.
+        let awaitedTask = task
         if completed == nil, wait > .zero {
             // Never await the scan itself: it may ignore cancellation.
             let timer = Task<Void, Never> { try? await Task.sleep(for: wait) }
@@ -45,7 +48,7 @@ final class CodexHistoryRefresh<Value: Sendable, Key: Equatable & Sendable> {
                 timer.cancel()
             }
         }
-        guard !Task.isCancelled, taskKey == key, let result = completed else { return nil }
+        guard !Task.isCancelled, task == awaitedTask, let result = completed else { return nil }
         completed = nil
         task = nil
         return result

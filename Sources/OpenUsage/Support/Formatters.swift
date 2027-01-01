@@ -1,15 +1,35 @@
 import Foundation
+import os
 
 /// Shared display formatters for live usage data: the mode-aware deadline/reset phrasing
 /// (`deadlineLabel`, `resetRelativeLabel`, `resetAbsoluteLabel`), compact durations, and USD currency.
 enum Formatters {
+    private struct CurrencyKey: Hashable {
+        let code: String
+        let digits: Int
+    }
+
+    // Only the constructor mutates a formatter. Keep the table bounded for provider-supplied codes.
+    private static let currencies = OSAllocatedUnfairLock(initialState: [CurrencyKey: NumberFormatter]())
+
+    private static func currencyFormatter(code: String, digits: Int) -> NumberFormatter {
+        let key = CurrencyKey(code: code, digits: digits)
+        return currencies.withLock { cache in
+            if let cached = cache[key] { return cached }
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .currency
+            formatter.currencyCode = code
+            formatter.locale = Locale(identifier: "en_US")
+            formatter.maximumFractionDigits = digits
+            formatter.minimumFractionDigits = digits
+            if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = formatter
+            return formatter
+        }
+    }
+
     static func currency(_ amount: Double, fractionDigits: Int = 2, currencyCode: String? = nil) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.currencyCode = currencyCode ?? "USD"
-        f.locale = Locale(identifier: "en_US")
-        f.maximumFractionDigits = fractionDigits
-        f.minimumFractionDigits = fractionDigits
+        let f = currencyFormatter(code: currencyCode ?? "USD", digits: fractionDigits)
         // The fallback must also respect the requested precision: a raw "$\(amount)" would leak the
         // double's full decimals (e.g. "$180.168"), which is exactly the rounding glitch we're fixing.
         return f.string(from: amount as NSNumber) ?? "$\(String(format: "%.\(fractionDigits)f", amount))"
@@ -18,11 +38,8 @@ enum Formatters {
     /// The symbol a currency code prints with ("$" for USD, "€" for EUR). `nil` means USD.
     static func currencySymbol(_ currencyCode: String?) -> String {
         guard let currencyCode, currencyCode.uppercased() != "USD" else { return "$" }
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.currencyCode = currencyCode.uppercased()
-        f.locale = Locale(identifier: "en_US")
-        return f.currencySymbol ?? currencyCode.uppercased()
+        let code = currencyCode.uppercased()
+        return currencyFormatter(code: code, digits: 2).currencySymbol ?? code
     }
 
     /// The app's compact day/month, e.g. "21 Jun" — no year. Fork: the day always comes first, whatever

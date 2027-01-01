@@ -12,43 +12,45 @@ struct StalenessHint: Equatable {
 @MainActor
 @Observable
 final class WidgetDataStore {
-    private let registry: WidgetRegistry
-    private let providersByID: [String: ProviderRuntime]
-    private let cache: ProviderSnapshotCache
+    // Immutable inputs are shared by the refresh, history and notification extensions.
+    let registry: WidgetRegistry
+    let providersByID: [String: ProviderRuntime]
+    let cache: ProviderSnapshotCache
     private let defaults: UserDefaults
     /// Whether a provider is currently enabled. Injected so the store consults the single
     /// `ProviderEnablementStore` without owning it; defaults to "all enabled" for tests and previews.
-    private let isProviderEnabled: @MainActor (String) -> Bool
+    let isProviderEnabled: @MainActor (String) -> Bool
     /// The user's widget order (already enablement-filtered) that drives the menu-bar value. Injected
     /// so the store reads `LayoutStore.visiblePlaced` without owning it; defaults to registry order.
-    private let orderedDescriptors: @MainActor () -> [WidgetDescriptor]
+    let orderedDescriptors: @MainActor () -> [WidgetDescriptor]
+    let shownDescriptors: @MainActor (String) -> [WidgetDescriptor]
     /// Clock for the failure-backoff window. Injected so tests can advance time deterministically.
-    private let now: () -> Date
+    let now: () -> Date
     /// Monotonic clock for refresh durations, kept separate from wall time so a clock adjustment cannot
     /// produce a negative or wildly inflated provider timing. Tests inject exact ticks.
-    private let monotonicNow: () -> TimeInterval
-    private let slowProviderRefreshThreshold: TimeInterval
+    let monotonicNow: () -> TimeInterval
+    let slowProviderRefreshThreshold: TimeInterval
     /// See `defaultProviderRefreshTimeout`. Injected so tests can drive the deadline in milliseconds.
-    private let providerRefreshTimeout: TimeInterval
+    let providerRefreshTimeout: TimeInterval
     /// Quota-notification preferences (three independent triggers). Injected; `nil` disables
     /// notifications entirely (tests and previews that don't wire it).
-    private let notificationSettings: (@MainActor () -> NotificationSettingsStore)?
+    let notificationSettings: (@MainActor () -> NotificationSettingsStore)?
     /// Card id → the account identity currently signed in there, resolved once at launch by
     /// `ProviderAccountAssembly`. Drives the snapshot cache's account stamp: writes record the
     /// producer, and launch loads only paint an entry whose stamp matches. A card absent here has an
     /// unresolved identity this launch (or isn't account-aware) — its cache behaves as it always did.
-    private let providerIdentityKeys: [String: String]
+    let providerIdentityKeys: [String: String]
     /// Re-reads which account a card is signed in as right now. The launch-resolved
     /// `providerIdentityKeys` go stale when the user switches accounts at the same home while the app
     /// runs; resolving the owner before and after each fetch stamps a write with the account that was
     /// actually current, and drops a result whose owner changed while it was in flight. `nil` (tests,
     /// previews) keeps the launch identity.
-    private let currentIdentityKey: (@MainActor (String) async -> String?)?
+    let currentIdentityKey: (@MainActor (String) async -> String?)?
     /// Where a fired milestone is delivered: `(idPrefix, title, subtitle, body) -> Bool`. The Bool is
     /// whether it was actually delivered (authorized + scheduled); on false the caller leaves the
     /// milestone un-marked so it retries next pass. Injected so tests can record posts without a live
     /// notification center; defaults to the shared `AppNotifications`.
-    private let postNotification: @MainActor (String, String, String, String) async -> Bool
+    let postNotification: @MainActor (String, String, String, String) async -> Bool
 
     /// Fork: early server resets the user hasn't seen yet, fed by every reading. `nil` (the CLI, tests,
     /// previews) tracks nothing.
@@ -70,7 +72,7 @@ final class WidgetDataStore {
     /// failing provider to one probe per window. Shorter than the refresh interval, so the normal
     /// 5-minute heartbeat always retries; it only suppresses the sub-interval re-probes a wake burst
     /// would cause. The manual `force` refresh (⌘R) always bypasses it.
-    private static let failureRetryBackoff: TimeInterval = 60
+    static let failureRetryBackoff: TimeInterval = 60
     static let defaultSlowProviderRefreshThreshold: TimeInterval = 10
     /// Hard deadline for a single provider's `refresh()` call. If the provider hasn't returned by then
     /// the refresh is cancelled, the spinner stops, and the failure is surfaced like any other error.
@@ -78,10 +80,9 @@ final class WidgetDataStore {
     /// This is a last-resort backstop for a provider that hangs (a subprocess that never exits, a
     /// credential read that blocks) — not a latency budget. It must therefore sit well above the sum of
     /// the per-request timeouts a healthy provider can legitimately spend, or a slow network would turn
-    /// working providers into errors. The worst legitimate case is Cursor, whose probe is sequential:
-    /// token refresh (15s) → usage (10s, plus a 401 refresh-and-retry of another 25s) → plan (10s) →
-    /// usage summary (10s) → credits (10s) → spend history (20s), i.e. up to ~100s. Slowness short of the
-    /// deadline is already reported separately by `slowProviderRefreshThreshold`.
+    /// working providers into errors. Cursor can rotate credentials, retry usage, resolve the plan,
+    /// choose a fallback, and then load history. On its primary path, credit grants, Stripe balance
+    /// and Grok Bot overlap. Shorter delays are reported by the slow-provider threshold.
     static let defaultProviderRefreshTimeout: TimeInterval = 120
 
     /// Rendered snapshots consumed by every UI/API surface. Equal to `localSnapshots` when iCloud sync
@@ -90,13 +91,12 @@ final class WidgetDataStore {
     /// Last-good snapshots produced on this Mac. These alone are cached and exported to iCloud, so a
     /// peer contribution can never echo back out and multiply on the next device.
     private(set) var localSnapshots: [String: ProviderSnapshot] = [:]
+    /// Keep ownership next to the reading actually on screen. A background merge can learn a
+    /// different login's stamp before the dashboard is allowed to adopt that login's snapshot.
+    @ObservationIgnored private(set) var localSnapshotOwners: [String: String] = [:]
+    @ObservationIgnored private(set) var localSnapshotRevisions: [String: String] = [:]
     var refreshingProviderIDs: Set<String> = []
-    /// Bumped whenever a setting the provider reads at fetch time changes; a refresh that started under
-    /// an older generation fetched for the old value and is not published.
-    @ObservationIgnored private var settingsGenerations: [String: Int] = [:]
-    /// At most one queued post-change refresh per provider; later changes join it.
-    @ObservationIgnored private var settingsRefreshTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var inFlightWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    @ObservationIgnored let refreshState = RefreshState()
     /// Wall-clock time the most recent full refresh pass finished (timed or manual). The footer's
     /// countdown uses `nextScheduledRefreshAt`, and this only as its fallback before the loop's first
     /// sleep. `nil` until the first pass completes.
@@ -111,13 +111,10 @@ final class WidgetDataStore {
     /// displaying (stale-while-revalidate) instead of being replaced by dead "No data" rows.
     var providerErrors: [String: String] = [:]
 
-    /// Per-provider earliest next-probe time after a failure (see `failureRetryBackoff`). Not part of
-    /// observable UI state, so it's excluded from `@Observable` tracking.
-    @ObservationIgnored private var failureRetryAfter: [String: Date] = [:]
 
     /// Owns the quota pace-notification subsystem (dedup state, fire/deliver decision, trace). This store
     /// just gathers each pass's enabled bounded metrics and delegates.
-    @ObservationIgnored private let notificationEvaluator = QuotaNotificationEvaluator()
+    @ObservationIgnored let notificationEvaluator = QuotaNotificationEvaluator()
 
     /// Telemetry hook wired by `AppContainer`. Invoked once per *real* provider fetch — `.refreshed` or
     /// `.failed` only, never the cache-hit/skip/backoff outcomes that the 5-minute timer produces in
@@ -126,13 +123,7 @@ final class WidgetDataStore {
     @ObservationIgnored var onRefreshOutcome: (@MainActor (String, RefreshOutcome, ErrorCategory?, Bool) -> Void)?
     /// Wired by `ICloudUsageSyncStore`; debounced there so a concurrent provider batch produces one file.
     @ObservationIgnored var onLocalHistoryChanged: (@MainActor () -> Void)?
-    @ObservationIgnored private var peerHistoryDocuments: [UsageHistoryDocument] = []
-    @ObservationIgnored private var snapshotRebuildDeferrals = 0
-    @ObservationIgnored private var pendingSnapshotRebuild = false
-    /// The owner each batched write was stamped with, to adopt a newer stored entry only when the
-    /// same account produced it.
-    @ObservationIgnored private var deferredOwners: [String: String?] = [:]
-    @ObservationIgnored private var coalescedRebuildTask: Task<Void, Never>?
+    @ObservationIgnored var peerHistoryDocuments: [UsageHistoryDocument] = []
 
     /// Global meter style: whether every bounded tile (and the menu-bar value) renders as "used" or
     /// "left/remaining". Persisted so the choice survives relaunch; defaults to `.remaining`.
@@ -169,6 +160,7 @@ final class WidgetDataStore {
         defaults: UserDefaults = .standard,
         isProviderEnabled: @escaping @MainActor (String) -> Bool = { _ in true },
         orderedDescriptors: (@MainActor () -> [WidgetDescriptor])? = nil,
+        shownDescriptors: (@MainActor (String) -> [WidgetDescriptor])? = nil,
         now: @escaping () -> Date = Date.init,
         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         slowProviderRefreshThreshold: TimeInterval = WidgetDataStore.defaultSlowProviderRefreshThreshold,
@@ -186,7 +178,9 @@ final class WidgetDataStore {
         self.cache = cache
         self.defaults = defaults
         self.isProviderEnabled = isProviderEnabled
-        self.orderedDescriptors = orderedDescriptors ?? { registry.descriptors }
+        let ordered = orderedDescriptors ?? { registry.descriptors }
+        self.orderedDescriptors = ordered
+        self.shownDescriptors = shownDescriptors ?? { id in ordered().filter { $0.providerID == id } }
         self.now = now
         self.monotonicNow = monotonicNow
         self.slowProviderRefreshThreshold = slowProviderRefreshThreshold
@@ -224,665 +218,17 @@ final class WidgetDataStore {
         self.snapshots = loaded
         // Only a snapshot the card's current account provably produced may seed a provider's fallback.
         for (cardID, snapshot) in loaded {
-            guard let identity = providerIdentityKeys[cardID],
-                  cache.producedByIdentityKey(providerID: cardID) == identity
-            else { continue }
+            let owner = cache.producedByIdentityKey(providerID: cardID)
+            localSnapshotOwners[cardID] = owner
+            localSnapshotRevisions[cardID] = cache.storedRevision(for: cardID)
+            guard let identity = providerIdentityKeys[cardID], owner == identity else { continue }
             providersByID[cardID]?.adoptLaunchSnapshot(snapshot)
         }
     }
 
-    /// Refresh every enabled provider, concurrently — one slow provider never delays the rest.
-    /// Everything stays MainActor-isolated; the overlap happens at the network awaits inside each
-    /// provider, and the per-provider in-flight guard in `refresh` still prevents duplicate fetches.
-    /// `force` bypasses the snapshot cache (the manual "refresh now" path); the periodic loop keeps
-    /// honoring it.
-    func refreshAll(force: Bool = false) async {
-        // `Task {}` from MainActor context inherits the isolation (a task-group child can't capture
-        // the non-Sendable store), so: fire one task per provider, then await them all.
-        let providerIDs = registry.providers.map(\.id).filter { isProviderEnabled($0) }
-        let start = monotonicNow()
-        AppLog.info(.refresh, "batch start (\(providerIDs.count) providers, force=\(force))")
-        snapshotRebuildDeferrals += 1
-        let tasks = providerIDs.map { providerID in
-            Task { await self.refresh(providerID: providerID, force: force, notifyHistoryChange: false) }
-        }
-        var outcomes: [RefreshOutcome] = []
-        outcomes.reserveCapacity(tasks.count)
-        for task in tasks {
-            outcomes.append(await task.value)
-        }
-        snapshotRebuildDeferrals -= 1
-        if snapshotRebuildDeferrals == 0 {
-            coalescedRebuildTask?.cancel()
-            coalescedRebuildTask = nil
-            flushPendingSnapshotWork()
-        }
-        // Stamp the end of the pass. The footer counts down to the loop's own `nextScheduledRefreshAt`;
-        // this is only its fallback before the loop first sleeps.
-        lastRefreshAt = Date()
-        let durationMs = durationMilliseconds(since: start)
-        // Count THIS batch's actual outcomes, not the long-lived `providerErrors` map (which persists
-        // across passes, so reading it would miscount cache hits and stale earlier failures).
-        let refreshed = outcomes.count { $0 == .refreshed }
-        let failed = outcomes.count { $0 == .failed }
-        let cached = outcomes.count { $0 == .cacheHit }
-        let backedOff = outcomes.count { $0 == .backedOff }
-        if refreshed > 0 { onLocalHistoryChanged?() }
-        AppLog.info(.refresh, "batch end (\(durationMs)ms, \(refreshed) ok / \(failed) failed / \(cached) cached / \(backedOff) backed off)")
+    func updateLocalSnapshot(_ snapshot: ProviderSnapshot?, for providerID: String, owner: String?) {
+        localSnapshotOwners[providerID] = owner
+        localSnapshotRevisions[providerID] = snapshot == nil ? nil : cache.storedRevision(for: providerID)
+        localSnapshots[providerID] = snapshot
     }
-
-    /// The user's own Refresh. It's the only refresh that lets a login they denied ask again.
-    func refreshOnUserRequest(providerID: String? = nil) async {
-        KeychainAccessGuard.forgetDenials()
-        if let providerID {
-            await refresh(providerID: providerID, force: true)
-        } else {
-            await refreshAll(force: true)
-        }
-    }
-
-    /// Evaluate every visible, enabled metric for a quota pace milestone and post a notification for any
-    /// that just crossed one. Driven from the periodic loop *after* `refreshAll`, so it catches pace
-    /// worsening from time passing (not only from a fresh fetch). Deduped per metric per reset window by
-    /// the evaluator's per-key state. No-data metrics never fire; bounded level-only metrics can fire
-    /// Almost Out, but not pace-based milestones. A no-op when notifications are unconfigured
-    /// (tests/previews) or all triggers are off.
-    ///
-    /// State for metrics not visited this pass (e.g. a provider the user just disabled, or a metric
-    /// removed from the layout) is pruned, so re-enabling/re-adding starts fresh rather than carrying a
-    /// stale "already fired" flag.
-    func evaluateNotifications(now: Date = Date()) async {
-        guard let settingsProvider = notificationSettings else { return }
-        let toggles = settingsProvider().toggles
-        // Gather this pass's enabled, bounded, visible metrics — unbounded rows and charts have no pace
-        // story (their meterState never fires), so they're skipped here rather than occupying state.
-        // Order is the layout order; the evaluator prunes state for anything not passed this pass.
-        // Deliberate delta from the pre-extraction loop: the pass decides from this snapshot, taken
-        // before the first delivery `await`, where the old inline loop re-read `data(for:)` between
-        // deliveries — a mid-pass refresh no longer changes later metrics' inputs within one pass.
-        var accounts: [String: String?] = [:]
-        // Fork: a row's companions (Fable under Weekly) are alerted on as metrics of their own.
-        let metrics = orderedDescriptors()
-            .filter { isProviderEnabled($0.providerID) }
-            .flatMap { [$0] + $0.companions }
-            .compactMap { descriptor -> QuotaNotificationEvaluator.Metric? in
-                let data = data(for: descriptor)
-                guard data.isBounded else { return nil }
-                let providerID = descriptor.providerID
-                if accounts[providerID] == nil {
-                    accounts[providerID] = .some(cache.producedByIdentityKey(providerID: providerID))
-                }
-                return QuotaNotificationEvaluator.Metric(
-                    key: "\(providerID).\(descriptor.id)",
-                    providerID: providerID,
-                    data: data,
-                    account: accounts[providerID] ?? nil
-                )
-            }
-        await notificationEvaluator.evaluate(
-            metrics: metrics,
-            toggles: toggles,
-            now: now,
-            providerName: { [providersByID] id in providersByID[id]?.provider.displayName ?? id },
-            post: postNotification
-        )
-    }
-
-    /// What a single provider's refresh actually did this pass, so `refreshAll` can summarize the batch
-    /// from real outcomes rather than cumulative error state. `.backedOff` is a probe deliberately skipped
-    /// because the provider failed within the last `failureRetryBackoff` — distinct from `.skipped`
-    /// (disabled / unknown / already in flight) so a wake-burst's suppression is visible in the logs.
-    enum RefreshOutcome: Sendable { case refreshed, failed, cacheHit, skipped, backedOff }
-
-    @discardableResult
-    func refresh(
-        providerID: String,
-        force: Bool = false,
-        notifyHistoryChange: Bool = true
-    ) async -> RefreshOutcome {
-        guard isProviderEnabled(providerID) else { return .skipped }
-        // Skip if an in-flight refresh already owns this provider (e.g. the background timer racing the
-        // first popover open), so we never fire duplicate network calls for the same provider. Claimed
-        // before the first suspension point (resolving the owner) so two callers can't both pass.
-        guard !refreshingProviderIDs.contains(providerID) else {
-            AppLog.debug(.refresh, "cache skip \(providerID) (already in flight)")
-            return .skipped
-        }
-        refreshingProviderIDs.insert(providerID)
-        defer { endInFlightRefresh(providerID) }
-        let settingsGeneration = settingsGenerations[providerID]
-        // The account signed in right now, not the one resolved at launch: a switch at the same home
-        // while the app runs must neither cache-hit nor stamp under the previous account.
-        let ownerBefore = await resolveOwner(providerID)
-        // A TTL-fresh entry that provably belongs to another account (swap since it was written) must
-        // not short-circuit the refresh — under persisted freshness (the one-shot CLI) it would copy
-        // the previous account's snapshot back in. Treat it as a miss so the fetch overwrites it.
-        let staleAccountStamp = cache.hasStaleAccountStamp(
-            providerID: providerID,
-            currentIdentityKey: ownerBefore
-        )
-        if !force, !staleAccountStamp, let cached = cache.snapshot(providerID: providerID) {
-            // Skip the no-op write: `@Observable` doesn't compare values, so unconditionally
-            // re-assigning an unchanged snapshot would re-render the menu-bar label every pass.
-            AppLog.debug(.refresh, "cache hit \(providerID)")
-            if localSnapshots[providerID] != cached {
-                localSnapshots[providerID] = cached
-                requestSnapshotRebuild()
-                observeResets(cached, providerID: providerID, account: ownerBefore)
-            }
-            return .cacheHit
-        }
-        if !force { AppLog.debug(.refresh, "cache miss \(providerID)") }
-
-        // A provider that just failed isn't cached, so nothing else stops the loop from re-probing it on
-        // every wake. Hold off until its backoff expires; the manual `force` refresh ignores the backoff.
-        if !force, let retryAfter = failureRetryAfter[providerID], now() < retryAfter {
-            AppLog.debug(.refresh, "backoff skip \(providerID) (failed <\(Int(Self.failureRetryBackoff))s ago)")
-            return .backedOff
-        }
-
-        guard let provider = providersByID[providerID] else { return .skipped }
-        let start = monotonicNow()
-        // A provider that never returns would otherwise hold the in-flight entry — and the spinner —
-        // forever. Past the deadline, stop waiting and treat it as any other failed refresh.
-        let fetched = await ProviderRefreshDeadline.snapshot(
-            from: provider,
-            force: force,
-            timeout: providerRefreshTimeout
-        )
-        // A key or period changed mid-fetch: this answer (or failure) belongs to the old value. The
-        // queued post-change refresh publishes the current one.
-        guard settingsGenerations[providerID] == settingsGeneration else {
-            AppLog.info(.refresh, "\(providerID) settings changed during refresh; result dropped")
-            return .skipped
-        }
-        guard var snapshot = fetched else {
-            dropSnapshotOfAnotherAccount(providerID, owner: ownerBefore)
-            providerErrors[providerID] = "Refresh timed out after \(Int(providerRefreshTimeout))s"
-            failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
-            AppLog.warn(.refresh, "\(providerID) timed out after \(Int(providerRefreshTimeout))s")
-            onRefreshOutcome?(providerID, .failed, .network, force)
-            return .failed
-        }
-        // A canceled refresh may still return if a provider's underlying work is non-throwing. Never
-        // publish that potentially partial snapshot; keep the last-good state exactly as it was.
-        guard !Task.isCancelled else {
-            AppLog.debug(.refresh, "cancelled \(providerID) refresh; keeping last-good snapshot")
-            return .skipped
-        }
-        let durationMs = durationMilliseconds(since: start)
-        if TimeInterval(durationMs) >= slowProviderRefreshThreshold * 1000 {
-            AppLog.warn(
-                .refresh,
-                "\(providerID) slow refresh (\(durationMs)ms, threshold=\(Int(slowProviderRefreshThreshold * 1000))ms)"
-            )
-        }
-        if let message = Self.errorMessage(in: snapshot) {
-            // Failed refresh: surface the error but keep the last good snapshot on screen rather than
-            // collapsing every row to "No data". The provider error string is already user-safe. The
-            // exception is a last-good snapshot another account produced (a switch since it was
-            // fetched): it is not this login's data, so the card shows the error without it.
-            dropSnapshotOfAnotherAccount(providerID, owner: ownerBefore)
-            providerErrors[providerID] = message
-            // Negative-cache the failure so a wake burst can't re-probe this provider in a tight loop.
-            failureRetryAfter[providerID] = now().addingTimeInterval(Self.failureRetryBackoff)
-            AppLog.warn(.refresh, "\(providerID) failed: \(message)")
-            onRefreshOutcome?(providerID, .failed, snapshot.errorCategory, force)
-            return .failed
-        }
-        if providerErrors[providerID] != nil {
-            providerErrors[providerID] = nil
-        }
-        // The account changed while the request was in flight: the answer may belong to either login.
-        // Publishing it would show (and stamp) one account's limits under the other; drop it and let
-        // the next pass fetch for the account that is current then.
-        let ownerAfter = await resolveOwner(providerID)
-        guard ownerAfter == ownerBefore else {
-            AppLog.info(.refresh, "\(providerID) account changed during refresh; result dropped")
-            dropSnapshotOfAnotherAccount(providerID, owner: ownerAfter)
-            return .skipped
-        }
-        // Resolving the owner suspends too: a key or period change during that wait also makes this
-        // answer the old value's.
-        guard settingsGenerations[providerID] == settingsGeneration else {
-            AppLog.info(.refresh, "\(providerID) settings changed during refresh; result dropped")
-            return .skipped
-        }
-        // Recovered: drop any backoff so the provider resumes the normal cadence immediately.
-        failureRetryAfter[providerID] = nil
-        // A provider can refresh its live limits successfully while its optional local log/CSV scan
-        // produces no result. Keep only the last-good normalized history in that case; the new plan,
-        // limits, warnings, and timestamp still win. A non-nil empty history remains authoritative and
-        // clears the old rows, because it proves the scan completed and found no usage.
-        // The history is carried only when the same account produced it: the stamp of the stored
-        // snapshot (claude/codex cards) and the token subject a provider records itself (Cursor).
-        if snapshot.usageHistory == nil,
-           cache.producedByIdentityKey(providerID: providerID) == ownerAfter,
-           localSnapshots[providerID]?.producedByAccount == snapshot.producedByAccount,
-           let history = localSnapshots[providerID]?.usageHistory,
-           let descriptor = registry.historyDescriptorsByProvider[providerID]
-        {
-            snapshot.usageHistory = history
-            snapshot = UsageHistorySnapshotRenderer.render(
-                local: snapshot,
-                history: history,
-                descriptor: descriptor,
-                now: now(),
-                combined: false
-            )
-            AppLog.debug(.refresh, "preserved last-good history for \(providerID) after scan miss")
-        }
-        // Stamp the write with the account that was current for the whole fetch; nil (no stamp) for
-        // non-account providers and for cards whose identity is unresolved.
-        let persistNow = snapshotRebuildDeferrals == 0
-        let kept = cache.store(snapshot, producedByIdentityKey: ownerAfter, persist: persistNow)
-        // The other process (the app or the CLI) stored a newer reading for the same account while this
-        // one was in flight: show what the cache kept, not the older answer.
-        if let kept, kept != snapshot, cache.producedByIdentityKey(providerID: providerID) == ownerAfter {
-            AppLog.debug(.refresh, "\(providerID) newer cached reading kept over this refresh")
-            localSnapshots[providerID] = kept
-        } else {
-            localSnapshots[providerID] = snapshot
-        }
-        if let published = localSnapshots[providerID] {
-            observeResets(published, providerID: providerID, account: ownerAfter)
-        }
-        if !persistNow { deferredOwners[providerID] = ownerAfter }
-        requestSnapshotRebuild()
-        if notifyHistoryChange { onLocalHistoryChanged?() }
-        AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
-        onRefreshOutcome?(providerID, .refreshed, nil, force)
-        return .refreshed
-    }
-
-    /// Fork: feeds a reading to the early-reset notices with the limits turned on for the card, a row's
-    /// companions (Fable under Weekly) included. Cards without a resolved owner use the account the
-    /// provider recorded itself, when it did.
-    private func observeResets(_ snapshot: ProviderSnapshot, providerID: String, account: String?) {
-        guard let resetNotices else { return }
-        let shown = orderedDescriptors()
-            .filter { $0.providerID == providerID }
-            .flatMap { [$0] + $0.companions }
-            .map(\.metricLabel)
-        resetNotices.observe(
-            snapshot, providerID: providerID,
-            account: account ?? snapshot.producedByAccount, shownLimits: Set(shown)
-        )
-    }
-
-    /// A card whose current owner is known must not keep painting a snapshot another account
-    /// produced (the account changed at the default home since that snapshot was stored).
-    private func dropSnapshotOfAnotherAccount(_ providerID: String, owner: String?) {
-        guard owner != nil, localSnapshots[providerID] != nil,
-              cache.hasStaleAccountStamp(providerID: providerID, currentIdentityKey: owner)
-        else { return }
-        AppLog.info(.refresh, "\(providerID) last-good snapshot belongs to another account; hidden")
-        localSnapshots[providerID] = nil
-        requestSnapshotRebuild()
-    }
-
-    private func resolveOwner(_ providerID: String) async -> String? {
-        guard let currentIdentityKey else { return providerIdentityKeys[providerID] }
-        return await currentIdentityKey(providerID)
-    }
-
-    private func durationMilliseconds(since start: TimeInterval) -> Int {
-        max(0, Int((monotonicNow() - start) * 1000))
-    }
-
-    /// Clears a provider's failure backoff so the next pass probes it immediately. Called when the user
-    /// re-enables a provider: the enablement wake exists to fetch promptly, so a stale backoff from a
-    /// failure just before it was turned off must not suppress that fetch (the loop wouldn't otherwise
-    /// retry until the 5-minute heartbeat). The periodic loop never calls this — only the user action does.
-    /// A setting the provider reads at fetch time (API key, billing-period start) just changed: fetch
-    /// again for the new value right away.
-    ///
-    /// A refresh already in flight was fetched for the old value: it is invalidated (not published),
-    /// and one forced refresh runs after it ends, reading whatever is current then. Rapid changes
-    /// (stepping through a picker) join that one queued refresh instead of each queueing their own.
-    ///
-    /// Fork: `keepingInFlight` is for one more pass while the setting itself is unchanged; the refresh in
-    /// flight still publishes.
-    @discardableResult
-    func refreshAfterSettingsChange(providerID: String, keepingInFlight: Bool = false) -> Task<Void, Never> {
-        if !keepingInFlight { settingsGenerations[providerID, default: 0] += 1 }
-        clearFailureBackoff(for: providerID)
-        if let queued = settingsRefreshTasks[providerID] { return queued }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            while self.refreshingProviderIDs.contains(providerID) {
-                await withCheckedContinuation { self.inFlightWaiters[providerID, default: []].append($0) }
-            }
-            // Leave the queue before starting, so a change made during this refresh queues another.
-            self.settingsRefreshTasks[providerID] = nil
-            await self.refresh(providerID: providerID, force: true)
-        }
-        settingsRefreshTasks[providerID] = task
-        return task
-    }
-
-    private func endInFlightRefresh(_ providerID: String) {
-        refreshingProviderIDs.remove(providerID)
-        for waiter in inFlightWaiters.removeValue(forKey: providerID) ?? [] { waiter.resume() }
-    }
-
-    func clearFailureBackoff(for providerID: String) {
-        failureRetryAfter[providerID] = nil
-    }
-
-    /// Rebuild the in-memory union immediately after a provider toggle. Local cached data remains
-    /// available to direct API reads, but disabled providers stop receiving peer contributions.
-    func providerEnablementDidChange() {
-        rebuildRenderedSnapshots()
-    }
-
-    /// Replaces the downloaded peer set. A conflicted duplicate device file resolves to the newest
-    /// valid document, and this Mac's own downloaded copy is excluded in favor of current memory.
-    func setPeerHistoryDocuments(_ documents: [UsageHistoryDocument], ownDeviceID: String) {
-        peerHistoryDocuments = UsageHistoryDocument.newestByDevice(documents)
-            .filter { $0.deviceID != ownDeviceID }
-        rebuildRenderedSnapshots()
-    }
-
-    func clearPeerHistoryDocuments() {
-        guard !peerHistoryDocuments.isEmpty else { return }
-        peerHistoryDocuments = []
-        rebuildRenderedSnapshots()
-    }
-
-    func localHistoryDocument(deviceID: String, deviceName: String, updatedAt: Date = Date()) -> UsageHistoryDocument {
-        var providers: [String: ProviderUsageHistory] = [:]
-        var identities: [String: String] = [:]
-        let hasMultipleClaudeCards = registry.providers.count {
-            ProviderAccountID.family(of: $0.id) == "claude"
-        } > 1
-        for (providerID, descriptor) in registry.historyDescriptorsByProvider
-        where descriptor.scope == .machineLocal && isProviderEnabled(providerID) {
-            if let history = localSnapshots[providerID]?.usageHistory {
-                if ProviderAccountID.family(of: providerID) == "claude" {
-                    if let identity = providerIdentityKeys[providerID] {
-                        identities[providerID] = identity.lowercased()
-                    } else if hasMultipleClaudeCards || providerID != "claude" {
-                        AppLog.warn(.config, "sync: omitting Claude history without account ownership")
-                        continue
-                    }
-                }
-                if ProviderAccountID.family(of: providerID) == "codex",
-                   let identity = providerIdentityKeys[providerID], identity.contains("|") {
-                    guard CodexAccountIdentity.isComplete(key: identity) else { continue }
-                    identities[providerID] = identity.lowercased()
-                }
-                providers[providerID] = history
-            }
-        }
-        let exportedClaudeIDs = providers.keys.filter {
-            ProviderAccountID.family(of: $0) == "claude"
-        }
-        if let onlyClaudeID = exportedClaudeIDs.first,
-           exportedClaudeIDs.count == 1, onlyClaudeID != "claude"
-        {
-            providers["claude"] = providers.removeValue(forKey: onlyClaudeID)
-            identities["claude"] = identities.removeValue(forKey: onlyClaudeID)
-        }
-        let hasClaudeAccountCards = providers.keys.contains {
-            ProviderAccountID.family(of: $0) == "claude" && $0 != "claude"
-        }
-        let usesAccountSchema = hasClaudeAccountCards || identities.keys.contains {
-            ProviderAccountID.family(of: $0) == "codex"
-        }
-        // v2 requires ownership for every Claude entry, even a legacy bare card. One unresolved
-        // login must not invalidate the document and block syncing every other provider.
-        if usesAccountSchema, providers["claude"] != nil, identities["claude"] == nil {
-            providers.removeValue(forKey: "claude")
-            AppLog.warn(.config, "sync: omitting unresolved Claude history from account-aware export")
-        }
-        return UsageHistoryDocument(
-            schema: usesAccountSchema ? UsageHistoryDocument.accountSchema : UsageHistoryDocument.currentSchema,
-            deviceID: deviceID,
-            deviceName: deviceName,
-            updatedAt: updatedAt,
-            providers: providers,
-            identities: identities.isEmpty ? nil : identities
-        )
-    }
-
-    private func requestSnapshotRebuild() {
-        guard snapshotRebuildDeferrals > 0 else {
-            rebuildRenderedSnapshots()
-            return
-        }
-        pendingSnapshotRebuild = true
-        guard coalescedRebuildTask == nil else { return }
-        coalescedRebuildTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard let self, !Task.isCancelled else { return }
-            self.coalescedRebuildTask = nil
-            self.flushPendingSnapshotWork()
-        }
-    }
-
-    func flushPendingSnapshotWork() {
-        if pendingSnapshotRebuild {
-            pendingSnapshotRebuild = false
-            rebuildRenderedSnapshots()
-        }
-        let keptNewer = cache.persistPending()
-        let owners = deferredOwners
-        deferredOwners = [:]
-        let stored = keptNewer.isEmpty ? [:] : cache.loadSnapshots(providerIDs: Array(keptNewer))
-        var adopted = false
-        for providerID in keptNewer.sorted() {
-            guard let newer = stored[providerID],
-                  cache.producedByIdentityKey(providerID: providerID) == owners[providerID] ?? nil
-            else { continue }
-            localSnapshots[providerID] = newer
-            adopted = true
-        }
-        if adopted { rebuildRenderedSnapshots() }
-    }
-
-    private func rebuildRenderedSnapshots() {
-        guard !peerHistoryDocuments.isEmpty else {
-            snapshots = localSnapshots
-            return
-        }
-        let renderDate = now()
-        let enabledDescriptors = registry.historyDescriptorsByProvider.reduce(
-            into: [String: UsageHistoryDescriptor]()
-        ) { result, entry in
-            if isProviderEnabled(entry.key) { result[entry.key] = entry.value }
-        }
-        let merged = UsageHistoryAggregator.merged(
-            localSnapshots: localSnapshots,
-            peerDocuments: peerHistoryDocuments,
-            descriptors: enabledDescriptors,
-            providerIdentityKeys: providerIdentityKeys,
-            now: renderDate
-        )
-        var rendered = localSnapshots
-        for (providerID, history) in merged {
-            guard let descriptor = registry.historyDescriptorsByProvider[providerID],
-                  let provider = registry.provider(id: providerID)
-            else { continue }
-            let local = localSnapshots[providerID] ?? ProviderSnapshot(
-                providerID: providerID,
-                displayName: provider.displayName,
-                lines: [],
-                refreshedAt: peerHistoryDocuments.map(\.updatedAt).max() ?? renderDate
-            )
-            rendered[providerID] = UsageHistorySnapshotRenderer.render(
-                local: local,
-                history: history,
-                descriptor: descriptor,
-                now: renderDate
-            )
-        }
-        snapshots = rendered
-    }
-
-    /// The provider's latest refresh error, or `nil` when its last refresh succeeded.
-    func errorMessage(for providerID: String) -> String? {
-        providerErrors[providerID]
-    }
-
-    /// A soft, non-blocking notice from the provider's latest *successful* snapshot (e.g. Claude's
-    /// "Re-login for live usage" when the login lacks the `user:profile` scope). `nil` when there's no
-    /// warning. After a *failed* refresh the store keeps the last good snapshot (so this warning can
-    /// linger) while setting `providerErrors` — use `headerNotice(for:)` for the rendered triangle so a
-    /// current hard error isn't masked by a stale soft warning.
-    func warningMessage(for providerID: String) -> String? {
-        snapshots[providerID]?.warning
-    }
-
-    /// The provider header's amber-triangle notice: a hard refresh error takes precedence over a stale
-    /// soft warning from the last successful snapshot. After a failed refresh the store keeps the last
-    /// good snapshot (so `warningMessage` still returns its warning) while `errorMessage` holds the
-    /// current failure — the error must win, or a stale "Re-login for live usage" warning would hide a
-    /// real "Token expired" failure. When there's no error, the soft warning (if any) shows.
-    func headerNotice(for providerID: String) -> String? {
-        errorMessage(for: providerID) ?? warningMessage(for: providerID)
-    }
-
-    /// A snapshot that carries only error lines is a failed refresh; its message comes from the badge.
-    private static func errorMessage(in snapshot: ProviderSnapshot) -> String? {
-        guard !snapshot.lines.isEmpty, snapshot.lines.allSatisfy(\.isError) else { return nil }
-        if case .badge(_, let text, _, _) = snapshot.lines[0] { return text }
-        return "Refresh failed"
-    }
-
-    func data(for descriptor: WidgetDescriptor) -> WidgetData {
-        var result: WidgetData
-        if let snapshot = snapshots[descriptor.providerID],
-           let line = snapshot.line(label: descriptor.metricLabel),
-           let data = resolve(line, descriptor: descriptor) {
-            result = data
-            result.title = snapshot.lineTitles?[descriptor.metricLabel] ?? result.title
-            if result.showsResetExpiries { result.resetNames = snapshot.resetNames ?? [] }
-        } else {
-            // No real metric line backs this placed tile, so the sample's numbers are placeholders.
-            // Flag it as no-data; the tile renders "No data" instead of inventing usage.
-            result = descriptor.sample
-            result.hasData = false
-        }
-
-        // Single global choke point: dashboard/share rows and menu-bar values all funnel through here,
-        // so stamping the mode once makes them follow the global setting. Inert for unbounded rows
-        // (limit == nil), whose displayed value ignores displayMode.
-        result.displayMode = meterStyle
-        result.resetDisplayMode = resetDisplayMode
-        result.alwaysShowPacing = alwaysShowPacing
-        result.companions = descriptor.companions.map { data(for: $0) }.filter { $0.hasData && $0.isBounded }
-        return result
-    }
-
-    /// The plan label for a provider's latest snapshot. `nil` until a snapshot exists or when the
-    /// provider doesn't expose a plan. Provider section headers render this beside the provider name.
-    func plan(for providerID: String) -> String? {
-        snapshots[providerID]?.plan
-    }
-
-    /// How long a displayed snapshot may age before the header calls it out. A healthy provider's
-    /// snapshot resets to ~0 on every successful pass and only brushes one interval just before the next
-    /// one, so the threshold sits at two intervals: it fires only when a refresh has actually been missed
-    /// — a refresh loop that keeps failing, or a long-suspended background timer — never on the normal
-    /// per-cycle aging, which would flicker a hint on healthy providers.
-    static let stalenessThreshold = RefreshSetting.interval * 2
-
-    /// A compact "Outdated" hint for the provider's on-screen snapshot, surfaced only once that snapshot
-    /// has aged past `stalenessThreshold`; `nil` while the data is still current (the common case), so the
-    /// header stays clean until staleness is real. The label is short on purpose — a long plan name plus a
-    /// full "Updated 3h ago" string would overflow the header — so the precise age rides in the tooltip.
-    /// This is the visible counterpart to the silent fossilized-cache problem (#582): a failing-refresh
-    /// loop keeps the last good plan/limits on screen, and without this nothing told the user that data was
-    /// stale. Reads the store's injected clock, which tests pin to a fixed value.
-    func stalenessHint(for providerID: String) -> StalenessHint? {
-        guard let refreshedAt = snapshots[providerID]?.refreshedAt else { return nil }
-        let age = now().timeIntervalSince(refreshedAt)
-        guard age >= Self.stalenessThreshold, let duration = Formatters.compactDuration(age) else {
-            return nil
-        }
-        return StalenessHint(label: "Outdated", tooltip: "Last updated \(duration) ago")
-    }
-
-    private func resolve(_ line: MetricLine, descriptor: WidgetDescriptor) -> WidgetData? {
-        switch line {
-        case .progress(_, let used, let limit, let format, let resetsAt, let periodDurationMs, _, let currencyCode):
-            // A percent meter is a bounded 0...100 domain; sanitize an out-of-range sample (a provider
-            // reporting a negative or >100 utilization) here, at the single construction choke point
-            // every provider funnels through, so no surface — headline, flip tooltip, menu bar — can
-            // render "-5%" or "105%". For percent the limit is always 100, so clamping `used` also
-            // keeps the meter's spent verdict intact (>=100 still reads "Limit reached"). Non-percent
-            // meters keep their raw `used`: a dollar/count overage (used > limit) is real and is
-            // conveyed by the meter's spent state rather than hidden.
-            let normalizedUsed = format.metricKind == .percent ? ProviderParse.clampPercent(used) : used
-            var result = WidgetData(
-                title: descriptor.sample.title,
-                icon: descriptor.sample.icon,
-                kind: format.metricKind,
-                used: normalizedUsed,
-                limit: limit,
-                countSuffix: format.countSuffix,
-                valuePrefix: descriptor.sample.valuePrefix,
-                resetsAt: resetsAt,
-                periodDurationMs: periodDurationMs,
-                limitNoun: descriptor.sample.limitNoun,
-                infoNote: descriptor.sample.infoNote
-            )
-            // Descriptor opt-in (session-window meters show no reset when unused); the fresh
-            // `.progress` result doesn't start from the sample, so carry the signal explicitly.
-            result.sessionStartSignal = descriptor.sample.sessionStartSignal
-            result.hidesResetAtZero = descriptor.sample.hidesResetAtZero
-            result.currencyCode = currencyCode
-            if case .percentWithDollars(let usedDollars, let limitDollars) = format {
-                result.secondaryDollars = WidgetData.DollarEquivalent(used: usedDollars, limit: limitDollars)
-            }
-            return result
-        case .text:
-            // Text lines carry provider notices for the local API; no dashboard descriptor consumes
-            // them. Numeric widgets use typed progress/values lines and must never parse display text.
-            return nil
-        case .values(_, let values, _, let expiriesAt, let unknownModels, let modelBreakdown):
-            // The number is carried raw — no regex re-parse. Presentation (title, icon, selection,
-            // trailing word) comes from the descriptor's sample; the live numbers come from the line.
-            var data = descriptor.sample
-            data.values = values
-            // A `.values` line is unbounded by definition (see `MetricLine`), so it never renders as a
-            // meter even when the descriptor template carries a placeholder limit — e.g. Claude's
-            // `claude.extra` is `boundedDollars` for its capped `.progress` case but feeds an uncapped
-            // `.values` row when there's no monthly cap.
-            data.limit = nil
-            // Optional expiry instants (Codex rate-limit-reset credits): surfaced in the row's hover
-            // tooltip (see `expiryTooltip`), with the row re-rendering on the clock tick so they stay live.
-            data.expiriesAt = expiriesAt
-            // Unknown-model names (Cursor spend tiles): drive the label warning triangle whose hover lists
-            // the models this period used that the pricing manifest can't price, so the cost is incomplete.
-            data.unknownModels = unknownModels
-            data.modelBreakdown = modelBreakdown
-            // A tile whose selection finds no value (e.g. a cost-only tile on a day the scanner couldn't
-            // price) has nothing real to show — render "No data" rather than a misleading $0.00 / 0.
-            data.hasData = !data.selectedValues.isEmpty
-            // The ⓘ is data-driven: it shows when a *shown* value is locally estimated (a spend row's
-            // dollars) and stays off for a measured one (its tokens), so the tokens-only tile reads clean.
-            data.infoNote = data.selectedValues.contains(where: \.estimated)
-                ? WidgetData.localEstimateNote
-                : descriptor.sample.infoNote
-            return data
-        case .badge(_, let text, _, let subtitle):
-            var data = descriptor.sample
-            data.valueTextOverride = text
-            data.subtitleOverride = subtitle
-            return data
-        case .chart(_, let points, let note):
-            // Presentation (title, icon) from the sample; the live per-day points from the line. No
-            // points means the source was read but had no usable day — render "No data", not an empty
-            // axis (and so descriptor template data never leaks onto the dashboard).
-            var data = descriptor.sample
-            data.isChart = true
-            data.chartPoints = points
-            data.chartNote = note
-            data.hasData = !points.isEmpty
-            return data
-        }
-    }
-
 }

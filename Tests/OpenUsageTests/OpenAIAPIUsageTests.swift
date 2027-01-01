@@ -127,12 +127,12 @@ final class OpenAIAPIUsageMapperTests: XCTestCase {
     }
 
     func testPagesReadTheCursorOnlyWhileMoreRemain() {
-        let more = OpenAIAPIUsageMapper.bucketPage(Data(#"{"data":[{"results":[]}],"has_more":true,"next_page":"p2"}"#.utf8))
-        let last = OpenAIAPIUsageMapper.bucketPage(Data(#"{"data":[],"has_more":false,"next_page":"p3"}"#.utf8))
+        let more = BilledUsagePages.bucketPage(Data(#"{"data":[{"results":[]}],"has_more":true,"next_page":"p2"}"#.utf8))
+        let last = BilledUsagePages.bucketPage(Data(#"{"data":[],"has_more":false,"next_page":"p3"}"#.utf8))
         XCTAssertEqual(more?.nextPage, "p2")
         XCTAssertEqual(more?.buckets.count, 1)
         XCTAssertNil(last?.nextPage)
-        XCTAssertNil(OpenAIAPIUsageMapper.bucketPage(Data(#"{"error":{}}"#.utf8)))
+        XCTAssertNil(BilledUsagePages.bucketPage(Data(#"{"error":{}}"#.utf8)))
 
         let projects = OpenAIAPIUsageMapper.projectsPage(Data(#"{"data":[{"id":"proj_a","name":"App"},{"id":"proj_b","name":" "}],"has_more":true,"last_id":"proj_b"}"#.utf8))
         XCTAssertEqual(projects?.names, ["proj_a": "App", "proj_b": "proj_b"])
@@ -374,6 +374,34 @@ final class OpenAIAPIPaginationTests: XCTestCase {
     func testMoreWithoutACursorFails() async {
         let pages = client { _ in #"{"data":[\#(Self.bucket(1))],"has_more":true}"# }
         await assertIncomplete { try await pages.fetchCosts(since: Date(timeIntervalSince1970: 0), apiKey: "k") }
+    }
+
+    func testProjectsAdvanceByLastIDAndRejectAnEmptyCursor() async {
+        let http = RoutingHTTPClient { request in
+            if request.url.query?.contains("after=first") == true {
+                return okResponse(#"{"data":[],"has_more":true,"last_id":""}"#)
+            }
+            return okResponse(#"{"data":[],"has_more":true,"last_id":"first"}"#)
+        }
+        do {
+            _ = try await OpenAIAPIUsageClient(http: http).fetchProjectNames(apiKey: "k")
+            XCTFail("The project list was incomplete")
+        } catch {
+            XCTAssertEqual(error as? OpenAIAPIUsageError, .incompleteResults)
+        }
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertTrue(http.requests.last?.url.query?.contains("after=first") == true)
+    }
+
+    func testAnthropicRejectsRepeatedCursorsWithItsOwnError() async {
+        let http = RoutingHTTPClient { _ in okResponse(#"{"data":[],"has_more":true,"next_page":"same"}"#) }
+        do {
+            _ = try await ClaudeAPIUsageClient(http: http).fetchCosts(since: Date(), apiKey: "k")
+            XCTFail("The cost report was incomplete")
+        } catch {
+            XCTAssertEqual(error as? ClaudeAPIUsageError, .incompleteResults)
+        }
+        XCTAssertEqual(http.requests.count, 2)
     }
 
     func testRunningOutOfPagesFails() async {

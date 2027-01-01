@@ -22,7 +22,7 @@ final class ResetNoticeTests: XCTestCase {
     private func observe(
         _ store: ResetNoticeStore, after: TimeInterval, weekly: Double, session: Double = 0,
         resetsIn: TimeInterval? = nil, account: String? = "a", card: String = "codex",
-        shown: Set<String> = ["Session", "Weekly"]
+        shown: Set<String> = ["Session", "Weekly"], deferPersistence: Bool = false
     ) {
         let weeklyReset = start.addingTimeInterval(resetsIn ?? 3 * day)
         store.observe(
@@ -36,7 +36,7 @@ final class ResetNoticeTests: XCTestCase {
                 ],
                 refreshedAt: start.addingTimeInterval(after)
             ),
-            providerID: card, account: account, shownLimits: shown
+            providerID: card, account: account, shownLimits: shown, deferPersistence: deferPersistence
         )
     }
 
@@ -46,6 +46,21 @@ final class ResetNoticeTests: XCTestCase {
         XCTAssertNil(store.notice(for: "codex"))
         observe(store, after: 5 * minute, weekly: 0)
         return (store, try XCTUnwrap(store.notice(for: "codex")))
+    }
+
+    func testBatchPublishesImmediatelyButPersistsAllCardsAtTheFlush() {
+        let store = ResetNoticeStore(defaults: defaults)
+        for id in ["codex", "claude"] {
+            observe(store, after: 0, weekly: 100, card: id, deferPersistence: true)
+            observe(store, after: 60, weekly: 0, card: id, deferPersistence: true)
+            XCTAssertNotNil(store.notice(for: id))
+        }
+        XCTAssertNil(defaults.data(forKey: "resetNotices"))
+        store.persistPending()
+        let loaded = ResetNoticeStore(defaults: defaults)
+        for id in ["codex", "claude"] {
+            XCTAssertEqual(loaded.notice(for: id), store.notice(for: id))
+        }
     }
 
     func testAnUnseenNoticeOutlivesUsageAndARelaunch() throws {
@@ -162,6 +177,39 @@ final class ResetNoticeTests: XCTestCase {
         )
         await data.refreshAll()
         XCTAssertEqual(notices.notice(for: "antigravity")?.limits, [weekly[0]])
+    }
+
+    func testOnlyTheWinningSnapshotCanReportAnEarlyResetInABatch() async {
+        let codex = CodexProvider()
+        func reading(used: Double, after: Double) -> ProviderSnapshot {
+            ProviderSnapshot(
+                providerID: "codex", displayName: "Codex",
+                lines: [.progress(label: "Weekly", used: used, limit: 100, format: .percent,
+                                  resetsAt: start.addingTimeInterval(3 * day), periodDurationMs: Int(7 * day) * 1000)],
+                refreshedAt: start.addingTimeInterval(after)
+            )
+        }
+        for cliWinsWithReset in [false, true] {
+            let key = "snapshots-\(cliWinsWithReset)"
+            let notices = ResetNoticeStore(defaults: defaults)
+            let base: Double = cliWinsWithReset ? 600 : 0
+            observe(notices, after: base, weekly: 90, account: nil)
+            let app = TestProviderRuntime(
+                provider: codex.provider, descriptors: codex.widgetDescriptors,
+                snapshot: reading(used: cliWinsWithReset ? 90 : 0, after: base + 300.1)
+            )
+            let data = WidgetDataStore(
+                registry: WidgetRegistry(providers: [codex.provider], descriptors: codex.widgetDescriptors),
+                providers: [app], cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: key),
+                defaults: defaults, resetNotices: notices
+            )
+            let winning = reading(used: cliWinsWithReset ? 0 : 90, after: base + 300.9)
+            ProviderSnapshotCache(userDefaults: defaults, storageKey: key).store(winning)
+            await data.refreshAll(force: true)
+            XCTAssertEqual(data.snapshots["codex"]?.lines, winning.lines)
+            XCTAssertEqual(notices.notice(for: "codex") != nil, cliWinsWithReset)
+            XCTAssertEqual(ResetNoticeStore(defaults: defaults).notice(for: "codex") != nil, cliWinsWithReset)
+        }
     }
 
     func testARefreshFeedsTheStore() async {

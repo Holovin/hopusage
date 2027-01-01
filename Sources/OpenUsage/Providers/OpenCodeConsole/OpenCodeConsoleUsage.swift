@@ -31,6 +31,7 @@ final class OpenCodeConsoleUsage {
     private var identity: (apiKey: String, value: OpenCodeConsoleMapper.Identity)?
     private var balance: (apiKey: String, dollars: Double)?
     private var usage: UsageFetch?
+    private var generation = 0
 
     init(
         cardID: String,
@@ -56,13 +57,18 @@ final class OpenCodeConsoleUsage {
 
     /// Forget every answer, so the next refresh asks OpenCode again (after the key changed).
     func invalidate() {
+        generation &+= 1
         identity = nil
         balance = nil
         usage = nil
     }
 
     func current() async -> Result {
-        guard let apiKey = await loadOffMainActor({ [authStore] in authStore.currentAPIKey() }) else {
+        generation &+= 1
+        let request = generation
+        let key = await loadOffMainActor { [authStore] in authStore.currentAPIKey() }
+        guard request == generation, !Task.isCancelled else { return Result() }
+        guard let apiKey = key else {
             invalidate()
             return Result()
         }
@@ -73,8 +79,15 @@ final class OpenCodeConsoleUsage {
 
         let me: OpenCodeConsoleMapper.Identity
         do {
-            me = try await loadIdentity(apiKey: apiKey)
+            if let identity, identity.apiKey == apiKey {
+                me = identity.value
+            } else {
+                me = try OpenCodeConsoleMapper.identity(try await client.fetchIdentity(apiKey: apiKey))
+                guard request == generation, !Task.isCancelled else { return Result() }
+                identity = (apiKey, me)
+            }
         } catch {
+            guard request == generation, !Task.isCancelled else { return Result() }
             AppLog.error(logTag, "OpenCode API key check failed: \(error.localizedDescription)")
             let kept = OpenCodeConsoleMapper.line(models: usage?.models, balance: balance?.dollars)
             return Result(lines: kept.map { [$0] } ?? [], warning: "OpenCode API: \(error.localizedDescription)")
@@ -85,35 +98,36 @@ final class OpenCodeConsoleUsage {
             try Self.require(OpenCodeConsoleMapper.billingScope, in: me)
             let dollars = try OpenCodeConsoleMapper.balance(
                 try await client.fetchBillingStatus(apiKey: apiKey, workspaceID: me.workspaceID))
+            guard request == generation, !Task.isCancelled else { return Result() }
             balance = (apiKey, dollars)
         } catch {
+            guard request == generation, !Task.isCancelled else { return Result() }
             AppLog.error(logTag, "Zen balance refresh failed: \(error.localizedDescription)")
             forgetIdentityIfDenied(error)
             warnings.append("Zen balance: \(error.localizedDescription)")
         }
 
         let usageResult = await currentUsage(apiKey: apiKey, identity: me)
+        guard request == generation, !Task.isCancelled else { return Result() }
         if let warning = usageResult.warning { warnings.append(warning) }
         let line = OpenCodeConsoleMapper.line(models: usageResult.models, balance: balance?.dollars)
         return Result(lines: line.map { [$0] } ?? [], warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
     }
 
-    private func loadIdentity(apiKey: String) async throws -> OpenCodeConsoleMapper.Identity {
-        if let identity, identity.apiKey == apiKey { return identity.value }
-        let value = try OpenCodeConsoleMapper.identity(try await client.fetchIdentity(apiKey: apiKey))
-        identity = (apiKey, value)
-        return value
-    }
-
     private func currentUsage(apiKey: String, identity: OpenCodeConsoleMapper.Identity) async -> (models: [BilledUsageItem]?, warning: String?) {
+        let request = generation
         if let usage, now() < usage.retryAt {
             return (usage.models, usage.warning)
         }
         do {
             try Self.require(OpenCodeConsoleMapper.usageScope, in: identity)
-            let models = try OpenCodeConsoleMapper.models(csv: try await client.fetchUsageExport(apiKey: apiKey))
+            let data = try await client.fetchUsageExport(apiKey: apiKey)
+            guard request == generation, !Task.isCancelled else { return (nil, nil) }
+            let models = try await OpenCodeConsoleMapper.parseExport(data)
+            guard request == generation, !Task.isCancelled else { return (nil, nil) }
             usage = UsageFetch(apiKey: apiKey, retryAt: now().addingTimeInterval(refreshInterval()), models: models)
         } catch {
+            guard request == generation, !Task.isCancelled else { return (nil, nil) }
             AppLog.error(logTag, "API usage refresh failed: \(error.localizedDescription)")
             forgetIdentityIfDenied(error)
             // Keep the last good spend, flagged by the warning.

@@ -78,28 +78,56 @@ enum CodexUsagePricing {
         )
     }
 
-    /// Resolves a timestamped request's model. Reuse only for requests with the same effective
-    /// `pricingModel(for:at:)`, so historical and free auto-review never share prepared rates.
-    static func prepare(pricing: ModelPricing, model: String, at timestamp: Date) -> Prepared? {
-        let resolution = resolveRates(pricing: pricing, model: model, at: timestamp)
-        guard let rates = resolution.rates else { return nil }
-        return Prepared(
-            rates: adjusted(rates, model: resolution.rateModel),
-            fastTier: resolution.isFastAlias && resolution.hasBaseRates
-        )
+    /// One per source scan. The model key includes auto-review's pricing era, but not request size
+    /// or service tier. These are applied per request so crossing a threshold never reuses a cost.
+    struct ScanRates {
+        private let pricing: ModelPricing
+        private let fallback: (model: String, rates: ModelRates)?
+        private(set) var models: [String: Quote] = [:]
+        var hasFallback: Bool { fallback != nil }
+
+        init(pricing: ModelPricing, fallbackModel: String? = nil) {
+            self.pricing = pricing
+            fallback = fallbackModel.flatMap { model in
+                pricing.fallbackRates(model: model, providerID: "codex").map { (model, $0) }
+            }
+        }
+
+        mutating func quote(for model: String, at timestamp: Date) -> Quote {
+            let key = pricingModel(for: model, at: timestamp)
+            if let cached = models[key] { return cached }
+            let resolution = resolveRates(pricing: pricing, model: model, at: timestamp)
+            let reference = resolution.rates == nil ? fallback : nil
+            let rateModel = reference?.model ?? resolution.rateModel
+            let canApplyTier = !resolution.isFastAlias || resolution.hasBaseRates || reference != nil
+            let base = datedBaseModel(rateModel)
+            let prepared = (resolution.rates ?? reference?.rates).map {
+                Prepared(rates: adjusted($0, base: base), fastTier: resolution.isFastAlias && canApplyTier)
+            }
+            let quote = Quote(prepared: prepared, base: base, canApplyTier: canApplyTier,
+                              fallbackModel: reference?.model)
+            models[key] = quote
+            return quote
+        }
     }
 
-    /// The user's Fallback Model rates for a request whose own model has no price, prepared like a
-    /// known model's so every local source (rollouts, pi, OpenCode) estimates it the same way. Nil
-    /// when no fallback is selected or its rates are unavailable: that usage stays excluded.
-    static func fallbackPrepared(
-        pricing: ModelPricing, fallbackModel: String?, requestModel: String, at timestamp: Date
-    ) -> Prepared? {
-        guard let fallbackModel, let rates = pricing.fallbackRates(model: fallbackModel, providerID: "codex") else {
-            return nil
+    struct Quote {
+        let prepared: Prepared?
+        let base: String
+        let canApplyTier: Bool
+        let fallbackModel: String?
+        var unknown: Bool { prepared == nil || fallbackModel != nil }
+
+        func cost(_ tokens: TokenBreakdown, at timestamp: Date, fast: Bool = false, ultrafast: Bool = false) -> Double? {
+            guard let prepared else { return nil }
+            return requestCost(prepared, tokens: tokens, base: base, at: timestamp,
+                               fast: canApplyTier && fast, ultrafast: canApplyTier && ultrafast)
         }
-        let isFastAlias = resolveRates(pricing: pricing, model: requestModel, at: timestamp).isFastAlias
-        return Prepared(rates: adjusted(rates, model: fallbackModel), fastTier: isFastAlias)
+    }
+
+    static func prepare(pricing: ModelPricing, model: String, at timestamp: Date) -> Prepared? {
+        var table = ScanRates(pricing: pricing)
+        return table.quote(for: model, at: timestamp).prepared
     }
 
     /// Prices an already normalized request. Unlike native Codex rollout events, `tokens.input` here
@@ -115,17 +143,25 @@ enum CodexUsagePricing {
         return prepared.rates.costDollars(for: pricedTokens)
     }
 
-    /// Lower-level entry point for the native scanner, which resolves its own rates so it can swap in
-    /// the user's selected fallback model and carry the per-event service-tier flags.
+    /// One request with caller-supplied rates uses exactly the same tier logic as a scan.
     static func cost(
         rates: ModelRates, tokens: TokenBreakdown, model: String, fastTier: Bool, ultrafastTier: Bool = false,
         at timestamp: Date
     ) -> Double {
-        var prepared = Prepared(rates: adjusted(rates, model: model), fastTier: fastTier || ultrafastTier)
-        if ultrafastTier, let multiplier = ultrafastMultiplier(base: datedBaseModel(model), at: timestamp) {
-            prepared.rates.fastMultiplier = multiplier
+        let base = datedBaseModel(model)
+        let prepared = Prepared(rates: adjusted(rates, base: base), fastTier: false)
+        return requestCost(prepared, tokens: tokens, base: base, at: timestamp, fast: fastTier, ultrafast: ultrafastTier)
+    }
+
+    private static func requestCost(
+        _ prepared: Prepared, tokens: TokenBreakdown, base: String, at timestamp: Date, fast: Bool, ultrafast: Bool
+    ) -> Double {
+        var request = prepared
+        request.fastTier = request.fastTier || fast || ultrafast
+        if ultrafast, let multiplier = ultrafastMultiplier(base: base, at: timestamp) {
+            request.rates.fastMultiplier = multiplier
         }
-        return cost(prepared: prepared, tokens: tokens)
+        return cost(prepared: request, tokens: tokens)
     }
 
     /// GPT-6.2 Ultrafast is 3x through February 28, 2027 and 6x from March 1, 2027, Pacific time
@@ -142,8 +178,7 @@ enum CodexUsagePricing {
     }
 
     /// Applies every model-derived Codex adjustment in one pass so the slug is normalized once.
-    private static func adjusted(_ rates: ModelRates, model: String) -> ModelRates {
-        let base = datedBaseModel(model)
+    private static func adjusted(_ rates: ModelRates, base: String) -> ModelRates {
         var effective = rates
         if let longContext = longContextRates(base: base) {
             effective.inputAbove200kPerMillion = longContext.input

@@ -79,8 +79,7 @@ final class ClaudeSwapReviewRegressionTests: XCTestCase {
             swapAccount: swap)
         let generation = auth.credentialGeneration()
         let http = usageHTTP()
-        let provider = ClaudeProvider(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+        let provider = ClaudeProvider.isolated(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http))
         let result = await provider.refresh()
         XCTAssertEqual(auth.loadCredentialCandidates().map(\.oauth.accessToken), ["session", "limited-default"])
         XCTAssertNil(result.warning)
@@ -108,8 +107,7 @@ final class ClaudeSwapReviewRegressionTests: XCTestCase {
         let auth = ClaudeAuthStore(environment: FakeEnvironment([:]), files: files, keychain: keychain,
             swapAccount: swap)
         let http = usageHTTP(profileOrganization: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
-        let provider = ClaudeProvider(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+        let provider = ClaudeProvider.isolated(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http))
         let result = await provider.refresh()
         XCTAssertNil(result.line(label: "Session"))
         XCTAssertEqual(result.warning, ClaudeUsageMapper.missingProfileScopeWarning)

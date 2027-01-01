@@ -28,9 +28,9 @@ final class CodexDiscoveryGateTests: XCTestCase {
         )
     }
 
-    /// The plain card exactly as `ProviderCatalog` builds it, on the test file system.
+    /// Use the catalog's plain-card credential sources with empty local history.
     private func plainProvider(_ discovery: CodexAccountDiscovery, files: FakeFiles, http: RoutingHTTPClient) -> CodexProvider {
-        CodexProvider(
+        CodexProvider.isolated(
             authStore: CodexAuthStore(
                 environment: FakeEnvironment([:]), files: files, keychain: FakeKeychain(), now: { Self.now },
                 additionalAuthHomes: discovery.plainAuthHomes,
@@ -90,7 +90,7 @@ final class CodexDiscoveryGateTests: XCTestCase {
         let scanner = try XCTUnwrap(providers.first?.logUsageScanner)
 
         XCTAssertEqual(providers.map(\.provider.id), ["codex"])
-        let homes = await scanner.codexHomes().map(\.path)
+        let homes = scanner.codexHomes().map(\.path)
         XCTAssertTrue(homes.contains("/Users/dev/.codex-work"), "\(homes)")
     }
 

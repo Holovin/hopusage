@@ -143,13 +143,16 @@ struct ProviderAccountAssembly {
             switch outcome {
             case .resolved(let identityKey, let label, let anchor):
                 identityKeys[family] = identityKey
+                // The plain Codex card has a member-specific snapshot stamp, but the registry
+                // uses the original workspace key. A "|" there would opt into account cards.
+                let registryKey = family == "codex" ? String(identityKey.prefix { $0 != "|" }) : identityKey
                 observations.append(ProviderAccountsStore.Observation(
                     family: family,
-                    identityKey: identityKey,
+                    identityKey: registryKey,
                     label: label,
                     sources: [ProviderAccountSource(kind: .defaultHome, anchor: anchor, holdsDefaultSource: true)]
                 ))
-                AppLog.info(.config, "accounts: \(family) default identity resolved (\(ProviderAccountID.make(family: family, identityKey: identityKey)))")
+                AppLog.info(.config, "accounts: \(family) default identity resolved (\(ProviderAccountID.make(family: family, identityKey: registryKey)))")
             case .unresolved(let reason):
                 // The soak signal for later phases: how often a real login can't name its account.
                 AppLog.info(.config, "accounts: \(family) default identity unresolved — \(reason)")

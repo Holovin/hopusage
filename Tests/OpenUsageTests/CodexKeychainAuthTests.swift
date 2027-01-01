@@ -152,6 +152,18 @@ final class CodexKeychainAuthTests: XCTestCase {
         XCTAssertEqual(http.requests.count, 2, "The file login should fetch usage and reset credits")
     }
 
+    func testAccountCardWithWorkingFileDoesNotReadKeychain() async throws {
+        let identity = try XCTUnwrap(CodexAccountIdentity(accountID: "workspace", email: "test@example.com"))
+        let login = CodexSwapAccountTests.credential(identity, token: "file")
+        let keychain = AccountKeychain(values: [:])
+        var auth = store(keychain, files: FakeFiles([home + "/auth.json": login]))
+        auth.expectedIdentity = identity
+        let http = RoutingHTTPClient { _ in HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8)) }
+        _ = await provider(auth, http: http, now: Date()).refresh()
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertTrue(keychain.readAccounts.isEmpty)
+    }
+
     // MARK: - Rotation keeps the rest of the document
 
     private let richDocument = #"""

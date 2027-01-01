@@ -5,18 +5,17 @@ import Foundation
 struct JSONLTailParser<Item: Codable & Sendable>: Sendable {
     let read: @Sendable (
         _ path: String,
-        _ start: Int,
-        _ upTo: Int?,
-        _ state: Data?
+        _ resume: JSONLResumeHint?,
+        _ upTo: Int?
     ) throws -> JSONLStreamingReader.Result<Item, Data?>?
 
     static func stateful<State: Codable & Sendable>(
         initial: State,
         parse: @escaping @Sendable (Data, inout State) -> [Item]?
     ) -> Self {
-        Self(read: { path, start, upTo, encodedState in
+        Self(read: { path, resume, upTo in
             var initialState = initial
-            if let encodedState {
+            if let encodedState = resume?.state {
                 guard let decoded = try? JSONDecoder().decode(State.self, from: encodedState) else {
                     return nil
                 }
@@ -24,7 +23,7 @@ struct JSONLTailParser<Item: Codable & Sendable>: Sendable {
             }
             let result: JSONLStreamingReader.Result<Item, State> = try JSONLStreamingReader.read(
                 path: path,
-                startingAt: start,
+                resume: resume,
                 upTo: upTo,
                 initialState: initialState,
                 parse: parse
@@ -35,7 +34,8 @@ struct JSONLTailParser<Item: Codable & Sendable>: Sendable {
                 state: state,
                 oversizedRecordCount: result.oversizedRecordCount,
                 parsedOffset: result.parsedOffset,
-                endsAtLineBoundary: result.endsAtLineBoundary
+                endsAtLineBoundary: result.endsAtLineBoundary,
+                fingerprint: result.fingerprint
             )
         })
     }
@@ -43,11 +43,11 @@ struct JSONLTailParser<Item: Codable & Sendable>: Sendable {
     static func stateless(
         _ parse: @escaping @Sendable (Data) -> [Item]?
     ) -> Self {
-        Self(read: { path, start, upTo, _ in
+        Self(read: { path, resume, upTo in
             let result: JSONLStreamingReader.Result<Item, JSONLStatelessParserState> =
                 try JSONLStreamingReader.read(
                     path: path,
-                    startingAt: start,
+                    resume: resume,
                     upTo: upTo,
                     initialState: JSONLStatelessParserState(),
                     parse: { chunk, _ in parse(chunk) }
@@ -57,7 +57,8 @@ struct JSONLTailParser<Item: Codable & Sendable>: Sendable {
                 state: nil,
                 oversizedRecordCount: result.oversizedRecordCount,
                 parsedOffset: result.parsedOffset,
-                endsAtLineBoundary: result.endsAtLineBoundary
+                endsAtLineBoundary: result.endsAtLineBoundary,
+                fingerprint: result.fingerprint
             )
         })
     }
@@ -94,8 +95,6 @@ struct JSONLParseResult<Item: Codable & Sendable>: Sendable {
 }
 
 enum JSONLTailIO {
-    static let fingerprintWindow = 4096
-
     static func parse<Item>(
         request: JSONLParseRequest,
         strategy: JSONLParseStrategy<Item>
@@ -118,14 +117,14 @@ enum JSONLTailIO {
         parser: JSONLTailParser<Item>
     ) -> JSONLParseResult<Item> {
         do {
-            guard let streamed = try parser.read(file.path, 0, nil, nil) else {
+            guard let streamed = try parser.read(file.path, nil, nil) else {
                 return JSONLParseResult(outcome: .unreadable, oversizedRecordCount: 0)
             }
             guard let items = streamed.items else {
                 return JSONLParseResult(outcome: .skipped, oversizedRecordCount: streamed.oversizedRecordCount)
             }
             guard streamed.endsAtLineBoundary, streamed.parsedOffset == file.size,
-                  let fingerprint = fingerprint(path: file.path, endingAt: file.size)
+                  let fingerprint = streamed.fingerprint
             else {
                 return JSONLParseResult(
                     outcome: .replaced(items: items, offset: nil, state: nil, fingerprint: nil),
@@ -151,29 +150,16 @@ enum JSONLTailIO {
         resume: JSONLResumeHint,
         parser: JSONLTailParser<Item>
     ) -> JSONLParseResult<Item>? {
-        guard file.size > resume.offset,
-              resume.offset >= 0,
-              resume.offset <= file.size,
-              let handle = FileHandle(forReadingAtPath: file.path)
-        else { return nil }
-        defer { try? handle.close() }
-
-        let windowStart = max(0, resume.offset - fingerprintWindow)
-        let prefixLength = resume.offset - windowStart
-        guard (try? handle.seek(toOffset: UInt64(windowStart))) != nil,
-              let prefix = read(from: handle, count: prefixLength),
-              fingerprint(of: prefix) == resume.fingerprint
-        else { return nil }
-
+        guard file.size > resume.offset, resume.offset >= 0 else { return nil }
         do {
-            guard let streamed = try parser.read(file.path, resume.offset, file.size, resume.state) else {
+            guard let streamed = try parser.read(file.path, resume, file.size) else {
                 return nil
             }
             guard let items = streamed.items,
                   streamed.endsAtLineBoundary,
                   streamed.parsedOffset == file.size,
                   streamed.parsedOffset > resume.offset,
-                  let fingerprint = fingerprint(path: file.path, endingAt: streamed.parsedOffset)
+                  let fingerprint = streamed.fingerprint
             else { return nil }
             return JSONLParseResult(
                 outcome: .appended(
@@ -187,34 +173,5 @@ enum JSONLTailIO {
         } catch {
             return nil
         }
-    }
-
-    static func fingerprint(of bytes: Data) -> Int64 {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in bytes {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return Int64(bitPattern: hash)
-    }
-
-    private static func fingerprint(path: String, endingAt offset: Int) -> Int64? {
-        let start = max(0, offset - fingerprintWindow)
-        guard let handle = FileHandle(forReadingAtPath: path),
-              (try? handle.seek(toOffset: UInt64(start))) != nil
-        else { return nil }
-        defer { try? handle.close() }
-        guard let bytes = read(from: handle, count: offset - start) else { return nil }
-        return fingerprint(of: bytes)
-    }
-
-    private static func read(from handle: FileHandle, count: Int) -> Data? {
-        var result = Data(capacity: count)
-        while result.count < count {
-            guard let chunk = try? handle.read(upToCount: count - result.count) else { return nil }
-            guard !chunk.isEmpty else { break }
-            result.append(chunk)
-        }
-        return result.count == count ? result : nil
     }
 }

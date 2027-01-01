@@ -83,7 +83,8 @@ it's always visible.
   card, with the reason in the log; the Go meters and local tiles keep working. When there's nothing
   else to show, the card shows that reason as its error. A missing permission is checked again on the
   next refresh, so a key whose permissions you change in the Console starts working without a restart.
-  An unreadable local database doesn't hide the API Balance row either.
+  An incomplete quoted field invalidates the export. The card keeps the last successful spend for
+  the same key and retries after 15 minutes. An unreadable local database doesn't hide API Balance.
 
 ## Troubleshooting
 

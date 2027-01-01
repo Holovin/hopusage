@@ -36,6 +36,21 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     /// miss — is only carried forward between snapshots of the same account. Cache bookkeeping: the
     /// local HTTP API encodes its own wire shape and never exposes it. Older cached snapshots carry none.
     var producedByAccount: String?
+    /// Cache-only information used when a fresh quota arrives before the local spend calculation.
+    /// No credentials, account names or file paths are stored here or sent by the local API.
+    var historyContext: UsageHistoryContext?
+    /// Cache-only. The history comes from an earlier snapshot because this refresh couldn't read every
+    /// log. Saved with the snapshot, so neither a relaunch nor the CLI can extend that one-refresh grace.
+    var keptHistoryAfterPartialRead: Bool?
+
+    func canCarryHistory(from previous: ProviderSnapshot) -> Bool {
+        guard producedByAccount == previous.producedByAccount else { return false }
+        if let historyContext, let prior = previous.historyContext {
+            return historyContext.canReuse(prior)
+        }
+        // A legacy entry without context cannot prove a match for a provider that now supplies one.
+        return historyContext == nil && previous.historyContext == nil
+    }
 
     init(
         providerID: String,
@@ -52,8 +67,14 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
         self.plan = plan
         self.lines = lines
         self.refreshedAt = refreshedAt
-        self.usageHistory = usageHistory
-        self.warning = warning
+        if let usageHistory, usageHistory.hasReadFailures == true {
+            self.usageHistory = usageHistory.series.daily.isEmpty ? nil : usageHistory
+            self.warning = [warning, "Some local usage logs could not be read. History may be incomplete."]
+                .compactMap { $0 }.joined(separator: " ")
+        } else {
+            self.usageHistory = usageHistory
+            self.warning = warning
+        }
         self.errorCategory = errorCategory
     }
 

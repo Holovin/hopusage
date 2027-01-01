@@ -26,12 +26,16 @@ struct DailyUsageSeries: Hashable, Sendable, Codable {
 enum UsageHistoryWindow {
     static let previousDays = 29
 
-    static func dayKeys(through now: Date, calendar: Calendar = .current) -> Set<String> {
+    static func days(through now: Date, calendar: Calendar = .current) -> [(date: Date, key: String)] {
         let today = calendar.startOfDay(for: now)
-        return Set((0...previousDays).compactMap { offset in
-            calendar.date(byAdding: .day, value: -offset, to: today)
-                .map { DailyUsageAccumulator.dayKey(from: $0, calendar: calendar) }
-        })
+        return (0...previousDays).reversed().compactMap { offset in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            return (date, DailyUsageAccumulator.dayKey(from: date, calendar: calendar))
+        }
+    }
+
+    static func dayKeys(through now: Date, calendar: Calendar = .current) -> Set<String> {
+        Set(days(through: now, calendar: calendar).map(\.key))
     }
 }
 
@@ -74,6 +78,8 @@ struct ModelUsageSeries: Hashable, Sendable, Codable {
 /// feed the local spend rows and, when explicitly classified as machine-local by the provider's
 /// descriptor, the private iCloud sync file.
 struct ProviderUsageHistory: Hashable, Sendable, Codable {
+    /// Nil for complete scans and older snapshots. A subset of local logs could not be read.
+    var hasReadFailures: Bool?
     var series: DailyUsageSeries
     var modelUsage: ModelUsageSeries?
     var unknownModelsByDay: [String: Set<String>]
@@ -102,23 +108,29 @@ struct ModelUsageBreakdown: Hashable, Sendable, Codable {
     var sourceNote: String
 }
 
-/// Daily token/cost series plus the per-day models the pricing sources couldn't price — the inputs
-/// `SpendTileMapper.appendTokenUsage` needs to render the spend tiles with unknown-model warnings.
-/// Shared result shape of the native log scanners (Claude, Codex).
-struct LogUsageScan: Sendable {
-    var series: DailyUsageSeries
-    var modelUsage: ModelUsageSeries?
-    /// `yyyy-MM-dd` day key → models without known pricing, whether excluded or estimated with a fallback.
-    var unknownModelsByDay: [String: Set<String>]
-    var fallbackPricingModelsByDay: [String: Set<String>]?
+/// Native scanners already produce the normalized history retained by the snapshot.
+typealias LogUsageScan = ProviderUsageHistory
 
-    init(
-        series: DailyUsageSeries, modelUsage: ModelUsageSeries? = nil,
-        unknownModelsByDay: [String: Set<String>], fallbackPricingModelsByDay: [String: Set<String>]? = nil
-    ) {
-        self.series = series
-        self.modelUsage = modelUsage
-        self.unknownModelsByDay = unknownModelsByDay
-        self.fallbackPricingModelsByDay = fallbackPricingModelsByDay
+/// The inputs that must still match before restoring a prior local estimate. An unreadable home
+/// can keep its own last reading. A confirmed transfer or a newly owned home changes the scope.
+struct UsageHistoryContext: Codable, Hashable, Sendable {
+    let source: String
+    let fallbackModel: String?
+    let ownedHomes: Set<String>
+    let unresolvedHomes: Set<String>
+    /// Nil with a fallback model means its rates could not be resolved before the deadline.
+    var fallbackPricing: FallbackPricing?
+
+    enum FallbackPricing: Codable, Hashable, Sendable {
+        case unavailable
+        case available(ModelRates)
+    }
+
+    func canReuse(_ previous: Self) -> Bool {
+        // Unresolved rates don't prove a price change. Known rates, or a known absence, must match.
+        source == previous.source && fallbackModel == previous.fallbackModel
+            && (fallbackPricing == nil || fallbackPricing == previous.fallbackPricing)
+            && ownedHomes.isSubset(of: previous.ownedHomes)
+            && previous.ownedHomes.isSubset(of: ownedHomes.union(unresolvedHomes))
     }
 }

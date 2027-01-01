@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class ZAIProvider: ProviderRuntime {
-    let provider = Provider(
+final class ZAIProvider: SingleCardProvider {
+    static let card = Provider(
         id: "zai",
         displayName: "Z.ai",
         icon: .providerMark("zai"),
@@ -26,7 +26,7 @@ final class ZAIProvider: ProviderRuntime {
         self.now = now
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "zai.session", provider: provider, title: "Session",
                      metricLabel: "Session")

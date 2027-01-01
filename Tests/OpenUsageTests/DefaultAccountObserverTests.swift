@@ -143,7 +143,7 @@ final class DefaultAccountObserverTests: XCTestCase {
 
         XCTAssertEqual(
             observer.observeCodex(),
-            .resolved(identityKey: "codex-acct-1", label: "dev@example.com", anchor: "/opt/codex-alt")
+            .resolved(identityKey: "codex-acct-1|dev@example.com", label: "dev@example.com", anchor: "/opt/codex-alt")
         )
     }
 

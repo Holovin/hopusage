@@ -200,12 +200,10 @@ final class ClaudeLivePlanTests: XCTestCase {
             expectedIdentityKey: expectedIdentityKey,
             now: { now }
         )
-        return ClaudeProvider(
+        return ClaudeProvider.isolated(
             authStore: authStore,
             usageClient: ClaudeUsageClient(httpClient: http),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
     }
 

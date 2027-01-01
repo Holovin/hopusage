@@ -29,10 +29,6 @@ struct CopilotCLIEventLogScanner: Sendable {
         persistence: JSONLScanCachePersistence(namespace: "copilot-cli", schemaVersion: 2)
     )
 
-    static func flushPersistentCacheWrites() async {
-        await sharedScanner.flushPendingWrites()
-    }
-
     private let scanner: IncrementalJSONLScanner<Entry>
     var directoryPath: String
 
@@ -47,18 +43,25 @@ struct CopilotCLIEventLogScanner: Sendable {
     /// Usage records from logs modified since `since`, de-duplicated by the request's usage id. `nil`
     /// when the scan was cancelled; an absent directory yields `[]`.
     func entries(since: Date) async -> [Entry]? {
+        await read(since: since)?.availableItems
+    }
+
+    func read(since: Date) async -> JSONLRead<Entry>? {
         let directory = URL(fileURLWithPath: (directoryPath as NSString).expandingTildeInPath, isDirectory: true)
         let identity = directory.resolvingSymlinksInPath().standardizedFileURL.path
         let files = Self.sessionLogs(under: directory)
         // The reader hands the parser a file in batches, so the session id from the file's first
         // `session.start` is carried across batches as the per-file state.
-        guard let entries = await scanner.items(
+        guard let read = await scanner.read(
             from: files, since: since, cacheIdentity: identity,
-            initialState: String?.none,
-            parse: { data, sessionID in Self.parseBatch(data, sessionID: &sessionID) }
+            tailParser: Self.tailParser
         ), !Task.isCancelled
         else { return nil }
-        return Self.dedup(entries)
+        return read.deduplicated(using: Self.dedup)
+    }
+
+    static let tailParser = JSONLTailParser<Entry>.stateful(initial: String?.none) { data, sessionID in
+        parseBatch(data, sessionID: &sessionID)
     }
 
     /// Each session's own `<session>/events.jsonl`, path-sorted. Checkpoints, files and research folders
@@ -88,7 +91,7 @@ struct CopilotCLIEventLogScanner: Sendable {
     }
 
     /// Keep the first copy of each usage id (a forked session can replay its parent's records).
-    static func dedup(_ entries: [Entry]) -> [Entry] {
+    static func dedup(_ entries: some Sequence<Entry>) -> [Entry] {
         var seen: Set<String> = []
         return entries.filter { entry in
             guard let id = entry.usageID else { return true }

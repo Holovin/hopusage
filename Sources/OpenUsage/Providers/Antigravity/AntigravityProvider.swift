@@ -13,8 +13,8 @@ import Foundation
 /// pools and the weekly windows); builds without it fall back to the legacy per-model endpoints,
 /// which are 5h-only — the weekly meters read "No data" there.
 @MainActor
-final class AntigravityProvider: ProviderRuntime {
-    let provider = Provider(id: "antigravity", displayName: "Antigravity", icon: .providerMark("antigravity"))
+final class AntigravityProvider: SingleCardProvider {
+    static let card = Provider(id: "antigravity", displayName: "Antigravity", icon: .providerMark("antigravity"))
 
     let authStore: AntigravityAuthStore
     let usageClient: AntigravityUsageClient
@@ -41,7 +41,7 @@ final class AntigravityProvider: ProviderRuntime {
         self.pricing = pricing
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: AntigravityMetric.geminiID, provider: provider, title: AntigravityMetric.sessionLabel, sessionStartSignal: .zeroUsage)
                 .exportingLimit("geminiSession", unit: "percent"),
@@ -85,25 +85,8 @@ final class AntigravityProvider: ProviderRuntime {
             var usageHistory: ProviderUsageHistory?
 
             if let scan = await dbUsageScanner.scan(daysBack: 30, now: refreshedAt, pricing: await pricing()) {
-                usageHistory = ProviderUsageHistory(
-                    series: scan.series,
-                    modelUsage: scan.modelUsage,
-                    unknownModelsByDay: scan.unknownModelsByDay
-                )
-                SpendTileMapper.appendTokenUsage(
-                    scan.series,
-                    to: &result.lines,
-                    now: refreshedAt,
-                    unknownModelsByDay: scan.unknownModelsByDay,
-                    modelUsage: scan.modelUsage,
-                    modelSourceNote: Self.usageSourceNote
-                )
-                SpendTileMapper.appendUsageTrend(
-                    scan.series,
-                    to: &result.lines,
-                    now: refreshedAt,
-                    note: Self.usageSourceNote
-                )
+                usageHistory = scan
+                SpendTileMapper.appendHistory(scan, to: &result.lines, now: refreshedAt, note: Self.usageSourceNote)
             }
 
             return ProviderSnapshot.make(

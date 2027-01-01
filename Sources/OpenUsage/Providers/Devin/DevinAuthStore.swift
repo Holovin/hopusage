@@ -26,7 +26,7 @@ struct DevinAuthStore: Sendable {
 
     init(
         files: TextFileAccessing = LocalTextFileAccessor(),
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor()
+        sqlite: SQLiteAccessing = SystemSQLite()
     ) {
         self.files = files
         self.sqlite = sqlite

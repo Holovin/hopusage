@@ -34,28 +34,49 @@ enum OpenCodeConsoleMapper {
     }
 
     /// Spend per model across every row of the usage export.
-    static func models(csv data: Data) throws -> [BilledUsageItem] {
-        guard let text = String(data: data, encoding: .utf8) else { throw OpenCodeConsoleError.invalidResponse }
-        let rows = parseCSV(text)
-        guard let header = rows.first else { throw OpenCodeConsoleError.invalidResponse }
-        let column = Dictionary(header.enumerated().map { ($1.trimmingCharacters(in: .whitespaces), $0) }) { first, _ in first }
-        guard let modelIndex = column["model"],
-              let costIndex = column["cost_micro_cents"] ?? column["cost_usd"]
-        else { throw OpenCodeConsoleError.invalidResponse }
-        let costIsMicroCents = column["cost_micro_cents"] != nil
-        let tokenIndexes = ["input_tokens", "output_tokens", "cache_read_tokens",
-                            "cache_write_5m_tokens", "cache_write_1h_tokens"].compactMap { column[$0] }
+    @concurrent
+    static func parseExport(_ data: Data) async throws -> [BilledUsageItem] {
+        try models(csv: data)
+    }
 
+    private struct Columns {
+        let count: Int
+        let model: Int
+        let cost: Int
+        let costIsMicroCents: Bool
+        let tokens: [Int]
+
+        init(header: [String]) throws {
+            let columns = Dictionary(header.enumerated().map { ($1.trimmingCharacters(in: .whitespaces), $0) }) { first, _ in first }
+            guard let model = columns["model"], let cost = columns["cost_micro_cents"] ?? columns["cost_usd"]
+            else { throw OpenCodeConsoleError.invalidResponse }
+            self.model = model
+            self.cost = cost
+            count = header.count
+            costIsMicroCents = columns["cost_micro_cents"] != nil
+            tokens = ["input_tokens", "output_tokens", "cache_read_tokens",
+                      "cache_write_5m_tokens", "cache_write_1h_tokens"].compactMap { columns[$0] }
+        }
+    }
+
+    static func models(csv data: Data) throws -> [BilledUsageItem] {
+        var header: Columns?
         var costs: [String: Double] = [:]
         var tokens: [String: Int] = [:]
-        for row in rows.dropFirst() where row.count == header.count {
-            let model = row[modelIndex]
-            if let cost = ProviderParse.number(row[costIndex]) {
-                costs[model, default: 0] += costIsMicroCents ? cost / microCentsPerDollar : cost
+        try forEachRow(in: data) { row in
+            guard let columns = header else {
+                header = try Columns(header: row)
+                return
             }
-            let count = tokenIndexes.map { ProviderParse.counter(row[$0]) ?? 0 }.reduce(0) { $0.addingSaturated($1) }
+            guard row.count == columns.count else { return }
+            let model = row[columns.model]
+            if let cost = ProviderParse.number(row[columns.cost]) {
+                costs[model, default: 0] += columns.costIsMicroCents ? cost / microCentsPerDollar : cost
+            }
+            let count = columns.tokens.reduce(0) { $0.addingSaturated(ProviderParse.counter(row[$1]) ?? 0) }
             tokens[model] = (tokens[model] ?? 0).addingSaturated(count)
         }
+        guard header != nil else { throw OpenCodeConsoleError.invalidResponse }
         return BilledUsage.items(costs: costs, tokens: tokens)
     }
 
@@ -77,40 +98,48 @@ enum OpenCodeConsoleMapper {
         return .values(label: label, values: values, modelBreakdown: breakdown)
     }
 
-    /// RFC 4180 rows: commas inside quotes, doubled quotes, and CRLF line ends. Blank lines are dropped.
-    static func parseCSV(_ text: String) -> [[String]] {
-        var rows: [[String]] = []
+    /// CSV delimiters are ASCII. Validate UTF-8 once per field and release a row as soon as it is consumed.
+    static func forEachRow(in data: Data, _ consume: ([String]) throws -> Void) throws {
         var row: [String] = []
-        var field = ""
+        var field: [UInt8] = []
         var inQuotes = false
-        var iterator = text.makeIterator()
-        var pending: Character?
-        while let char = pending ?? iterator.next() {
-            pending = nil
-            if inQuotes {
-                if char == "\"" {
-                    if let next = iterator.next() {
-                        if next == "\"" { field.append("\"") } else { inQuotes = false; pending = next }
-                    } else {
-                        inQuotes = false
-                    }
-                } else {
-                    field.append(char)
+        var afterQuote = false
+
+        func finishField() throws {
+            guard let value = String(validating: field, as: UTF8.self) else { throw OpenCodeConsoleError.invalidResponse }
+            row.append(value)
+            field.removeAll(keepingCapacity: true)
+        }
+        func finishRow() throws {
+            try finishField()
+            if row.count != 1 || !row[0].isEmpty { try consume(row) }
+            row.removeAll(keepingCapacity: true)
+        }
+
+        for (index, byte) in data.enumerated() {
+            if index.isMultiple(of: 16_384) { try Task.checkCancellation() }
+            if afterQuote {
+                afterQuote = false
+                if byte == 34 {
+                    field.append(byte)
+                    continue
                 }
+                inQuotes = false
+            }
+            if inQuotes {
+                if byte == 34 { afterQuote = true } else { field.append(byte) }
                 continue
             }
-            switch char {
-            case "\"": inQuotes = true
-            case ",": row.append(field); field = ""
-            case "\n", "\r\n", "\r":
-                row.append(field); field = ""
-                if row != [""] { rows.append(row) }
-                row = []
-            default: field.append(char)
+            switch byte {
+            case 34: inQuotes = true
+            case 44: try finishField()
+            case 10, 13: try finishRow() // CRLF yields one extra empty row, ignored above.
+            default: field.append(byte)
             }
         }
-        row.append(field)
-        if row != [""] { rows.append(row) }
-        return rows
+        // A final closing quote needs no trailing newline. An open one can have swallowed
+        // multiple rows, so no subtotal in this export can be treated as authoritative.
+        guard !inQuotes || afterQuote else { throw OpenCodeConsoleError.invalidResponse }
+        try finishRow()
     }
 }

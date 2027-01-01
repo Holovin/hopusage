@@ -3,6 +3,56 @@ import XCTest
 
 @MainActor
 final class CursorOptionalEndpointTests: XCTestCase {
+    func testIndependentBalanceAndBotRequestsOverlapAfterPrimaryRouting() async {
+        let probe = ConcurrentRequestProbe(expected: 3)
+        let provider = makeProvider(accessToken: makeCursorJWT()) { request in
+            switch request.url {
+            case CursorUsageClient.usageURL:
+                return Self.primaryUsageResponse
+            case CursorUsageClient.planURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Pro"}}"#.utf8))
+            case CursorUsageClient.grokBotUsageURL, CursorUsageClient.creditsURL, CursorUsageClient.stripeURL:
+                await probe.enter()
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let snapshot = await provider.refresh()
+        let peak = await probe.peak
+        XCTAssertEqual(peak, 3)
+        XCTAssertEqual(progress(snapshot.lines, "Total usage")?.used, 20)
+    }
+
+    func testEnterpriseSummaryAndRequestCountsOverlapAfterRouting() async {
+        let probe = ConcurrentRequestProbe(expected: 2)
+        let provider = makeProvider { request in
+            switch request.url {
+            case CursorUsageClient.usageURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"enabled":true}"#.utf8))
+            case CursorUsageClient.planURL:
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"planInfo":{"planName":"Enterprise"}}"#.utf8))
+            case CursorUsageClient.usageSummaryURL:
+                await probe.enter()
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(
+                    #"{"individualUsage":{"onDemand":{"enabled":true,"used":100,"limit":500}}}"#.utf8
+                ))
+            case let url where url.path == CursorUsageClient.restUsageURL.path:
+                await probe.enter()
+                return HTTPResponse(statusCode: 200, headers: [:], body: Data(
+                    #"{"gpt-4":{"maxRequestUsage":500,"numRequests":100}}"#.utf8
+                ))
+            default:
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+        }
+        let snapshot = await provider.refresh()
+        let peak = await probe.peak
+        XCTAssertEqual(peak, 2)
+        XCTAssertEqual(progress(snapshot.lines, "Requests")?.used, 100)
+        XCTAssertEqual(progress(snapshot.lines, "On-demand")?.used, 1)
+    }
+
     func testOptionalSchemaAndHTTPFailuresAreLoggedWithoutDiscardingPrimaryUsage() async throws {
         let accessToken = makeCursorJWT()
         let provider = makeProvider(accessToken: accessToken) { request in

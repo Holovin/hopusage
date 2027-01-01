@@ -25,9 +25,10 @@ providers, turns it into a `WidgetRegistry`, creates the stores, starts the peri
 starts the local HTTP API. Everything else receives what it needs from here rather than reaching for
 globals, which keeps the pieces testable in isolation.
 
-The `hopusage` executable imports the same module. Every invocation constructs the
-canonical `ProviderCatalog`. A normal one reads `ProviderSnapshotCache` and refreshes only missing or
-stale entries; `--force` calls `WidgetDataStore`'s forced refresh path regardless of cache age. Providers annotate the scalar resources they export through the stable
+The `hopusage` executable imports the same module. It reads descriptions from `ProviderCatalog` for the
+requested cards. `WidgetDataStore` creates the full provider only when its data is missing, stale or
+forced with `--force`. Fresh cache hits still use the same descriptors as the app. A matching launch
+snapshot stays available to a newly created provider. Providers annotate the scalar resources they export through the stable
 limits contract; the CLI and `/v1/limits` share one serializer over those same normalized snapshots.
 It never launches the GUI or duplicates provider, auth, pricing, or mapping logic.
 
@@ -50,17 +51,31 @@ way and doesn't need to know provider-specific details. To add one, see
 Claude, Codex, Grok, Copilot, and pi share `IncrementalJSONLScanner` for local JSONL history. Its per-file parsed events
 are cached by path, size, and modification time in a versioned Application Support store, partitioned by
 provider/home identity. Provider instances reading the same home share one scanner actor, which avoids
-duplicate parsing across cards; the disk store provides the reuse across process launches. Scans drop
+duplicate parsing across cards. At launch the scanner reads a manifest, then opens records for the
+requested paths in the current window. Other cards can load their records later. Scans drop
 source-file records as their modification dates leave the requested history window, while aggregation and
 pricing still run on every refresh from the cached events. Files are read in small bounded batches;
 unusually large individual records are skipped and logged so media-heavy or malformed histories cannot
 exhaust memory.
 
-## Local subprocesses
+A normal write encodes changed records, merges the manifest under the app/CLI lock and removes
+known obsolete records. A sweep on the first write and at most once per day per identity also
+removes orphan records. A schema change or damaged manifest starts a new sweep.
+
+## Local processes and SQLite
 
 Credential and discovery helpers capture stdout and stderr on separate private queues. Both streams
 are read while the command runs, so large output and a busy shared worker pool cannot strand pipe
 reads. A command that reaches its deadline still terminates its process tree and reports a timeout.
+
+Provider database reads use the system SQLite library. A read opens an existing database, checks
+that each statement is read-only and respects cancellation. WAL recovery can require a second open
+with write access to the sidecar files. Query-only mode remains on. Credential writes retain the
+separate command-line path, including the conditional update for a rotated Grok Build login.
+
+OpenCode, its Codex history, and Copilot CLI read usage rows as SQLite returns them. Only a
+completed query contributes to the totals. Each scanner retains the keys or latest messages it
+needs to match copies across tables, release channels, or session logs.
 
 ## Stores
 
@@ -68,9 +83,11 @@ The UI reads from a few observable stores:
 
 - `WidgetDataStore` — the latest snapshot per provider, plus refresh and caching. It keeps machine-local
   cached snapshots separate from rendered snapshots so peer history can never be written back out and
-  counted again.
+  counted again. Refresh scheduling, history rendering, notifications and metric resolution live in
+  separate extensions. The snapshot writer merges updates on a serial queue shared by copies of
+  the cache. Both normal completion and app exit drain pending work.
 - `LayoutStore` — which metrics are shown, the provider/metric order, and which metrics are starred for the
-  menu bar.
+  menu bar. It indexes placements by descriptor until the layout changes.
 - `ProviderEnablementStore` — which providers the user has turned on or off.
 - `ICloudUsageSyncStore` — one coordinated, atomic history file per Mac, iCloud metadata notifications,
   and the visible device/error state. File access is injected for lifecycle and failure tests.

@@ -189,7 +189,7 @@ final class ProviderOwnerResolverTests: XCTestCase {
         let plain = await resolve("codex")
         let card = await resolve("codex-card")
         let cursor = await resolve("cursor")
-        XCTAssertEqual(plain, "workspace-b")
+        XCTAssertEqual(plain, "workspace-b|me@example.com")
         XCTAssertEqual(card, "workspace-c|c@example.com")
         XCTAssertNil(cursor)
     }

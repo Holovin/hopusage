@@ -17,6 +17,27 @@ final class CodexRetainedHistoryTests: XCTestCase {
         await gate.release()
     }
 
+    func testPlainCardStartsANewScanAfterTheLoginChanges() async {
+        let gate = PricingGate()
+        let provider = CodexProvider.isolated(
+            localHistoryWait: .zero, logUsageScanner: CodexLogFixture.scanner(home: nil),
+            pricing: { await gate.value() }
+        )
+        let quota = CodexMappedUsage(plan: nil, lines: [])
+        let first = await provider.snapshot(mapped: quota, login: "one")
+        while await gate.starts == 0 { await Task.yield() }
+        await gate.release()
+        let other = await provider.snapshot(mapped: quota, login: "two")
+        XCTAssertNotEqual(first.historyContext, other.historyContext)
+        XCTAssertFalse(other.canCarryHistory(from: first))
+        XCTAssertNotNil(other.warning)
+        for _ in 0..<1_000 {
+            if await gate.starts == 2 { return }
+            await Task.yield()
+        }
+        XCTFail("The new login reused the previous scan")
+    }
+
     func testCompletedEmptyHistoryStillShowsNoDataBadge() async {
         let provider = CodexProvider.isolated(
             localHistoryWait: .seconds(1),

@@ -106,6 +106,21 @@ final class IncrementalJSONLScannerTests: XCTestCase {
         await rebuilt.waitForPendingWritesForTesting()
     }
 
+    func testRestoringAnOlderFileDoesNotReturnItsPreviouslyCachedRows() async throws {
+        let base = try makeDirectory("Restored")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let recent = try makeFile(named: "usage.jsonl", contents: "7", in: base, mtime: Date())
+        let scanner = IncrementalJSONLScanner<Int>()
+        let counter = ParseCounter()
+        let since = recent.mtime.addingTimeInterval(-60)
+        let first = await scanner.items(from: [recent], since: since, parse: counter.parse)
+        XCTAssertEqual(first, [7])
+        let old = try makeFile(named: "usage.jsonl", contents: "1", in: base, mtime: since.addingTimeInterval(-1))
+        let restored = await scanner.items(from: [old], since: since, parse: counter.parse)
+        XCTAssertEqual(restored, [])
+        XCTAssertEqual(counter.count, 1)
+    }
+
     func testDebouncedPersistenceWritesLatestPrunedSnapshot() async throws {
         let base = try makeDirectory("Pruning")
         defer { try? FileManager.default.removeItem(at: base) }
@@ -125,6 +140,17 @@ final class IncrementalJSONLScannerTests: XCTestCase {
             from: [secondFile], since: now.addingTimeInterval(-1), cacheIdentity: "home", parse: parser.parse
         )
         await scanner.waitForPendingWritesForTesting()
+
+        let manifest = JSONLScanCachePaths.manifestURL(persistence: persistence, identity: "home")
+        let pending = await scanner.pendingUpsertCountForTesting(identity: "home")
+        XCTAssertEqual(pending, 0)
+        let sentinel = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: manifest.path)
+        _ = await scanner.items(
+            from: [secondFile], since: now.addingTimeInterval(-1), cacheIdentity: "home", parse: parser.parse
+        )
+        await scanner.waitForPendingWritesForTesting()
+        XCTAssertEqual(try modificationDate(of: manifest), sentinel, "pruned dirty paths must stop scheduling writes")
 
         let relaunchedParser = ParseCounter()
         let relaunched = IncrementalJSONLScanner<Int>(persistence: persistence)
@@ -156,6 +182,9 @@ final class IncrementalJSONLScannerTests: XCTestCase {
         let secondRecordValue = await scanner.cacheRecordURLForTesting(identity: "home", filePath: secondFile.path)
         let firstRecord = try XCTUnwrap(firstRecordValue)
         let secondRecord = try XCTUnwrap(secondRecordValue)
+        // Simulate an orphan left by a crash. A routine update must not run a full cleanup.
+        let orphan = firstRecord.deletingLastPathComponent().appendingPathComponent("orphan.plist")
+        try Data().write(to: orphan)
         let sentinel = Date(timeIntervalSince1970: 1_000_000)
         try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: firstRecord.path)
         try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: secondRecord.path)
@@ -181,6 +210,16 @@ final class IncrementalJSONLScannerTests: XCTestCase {
         let secondMtime = try modificationDate(of: secondRecord)
         XCTAssertGreaterThan(firstMtime, sentinel)
         XCTAssertEqual(secondMtime, sentinel, "an unchanged source record must not be rewritten")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path))
+        let url = JSONLScanCachePaths.manifestURL(persistence: persistence, identity: "home")
+        var old = try PropertyListDecoder().decode(JSONLScanCacheManifest.self, from: Data(contentsOf: url))
+        old.lastReconciliation = .distantPast
+        try PropertyListEncoder().encode(old).write(to: url)
+        _ = try await JSONLScanCacheWriter.shared.commit(
+            JSONLScanCacheWriteBatch(persistence: persistence, identity: "home", upserts: [:], removals: [:])
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertEqual(try modificationDate(of: secondRecord), sentinel)
     }
 
     func testDisjointScansSharingIdentityKeepEachOthersParsedFiles() async throws {
@@ -349,7 +388,16 @@ final class IncrementalJSONLScannerTests: XCTestCase {
             String(data: data, encoding: .utf8).flatMap(Int.init).map { [$0] }
         }
 
-        _ = await scanner.items(from: [file], since: .distantPast, parse: parse)
+        let failed = await scanner.items(from: [file], since: .distantPast, parse: parse)
+        XCTAssertNil(failed, "An I/O error cannot establish zero usage")
+        let parser = JSONLTailParser<Int>.stateless(parse)
+        let read = await scanner.read(from: [file], since: .distantPast, cacheIdentity: "default", tailParser: parser)
+        let history = read?.history { _ in DailyUsageAccumulator().build() }
+        XCTAssertEqual(history?.hasReadFailures, true)
+        let snapshot = ProviderSnapshot(providerID: "test", displayName: "Test", lines: [],
+                                        usageHistory: history, warning: "Existing warning.")
+        XCTAssertNil(snapshot.usageHistory)
+        XCTAssertTrue(snapshot.warning?.hasPrefix("Existing warning. Some local") == true)
         _ = await scanner.items(from: [file], since: .distantPast, parse: parse)
         XCTAssertEqual(warnings.counts, [1])
 
@@ -428,42 +476,6 @@ final class IncrementalJSONLScannerTests: XCTestCase {
         _ = await scanner.items(from: [file], since: .distantPast) { _ in [] }
 
         XCTAssertEqual(warnings.counts, [])
-    }
-
-    private func makeDirectory(_ suffix: String) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OpenUsageScanner\(suffix)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
-
-    private func makePersistence(in directory: URL, schemaVersion: Int = 1) -> JSONLScanCachePersistence {
-        JSONLScanCachePersistence(
-            namespace: "test",
-            schemaVersion: schemaVersion,
-            directory: directory.appendingPathComponent("cache"),
-            writeDebounce: .milliseconds(1)
-        )
-    }
-
-    private func makeFile(named name: String, contents: String, in directory: URL, mtime: Date) throws
-        -> JSONLScanning.DiscoveredFile
-    {
-        let url = directory.appendingPathComponent(name)
-        let data = Data(contents.utf8)
-        try data.write(to: url)
-        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        return JSONLScanning.DiscoveredFile(
-            path: url.path,
-            size: try XCTUnwrap(values.fileSize),
-            mtime: try XCTUnwrap(values.contentModificationDate)
-        )
-    }
-
-    private func modificationDate(of url: URL) throws -> Date {
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        return try XCTUnwrap(attributes[.modificationDate] as? Date)
     }
 }
 

@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class OllamaProvider: ProviderRuntime {
-    let provider = Provider(
+final class OllamaProvider: SingleCardProvider {
+    static let card = Provider(
         id: "ollama",
         displayName: "Ollama",
         icon: .providerMark("ollama"),
@@ -30,7 +30,7 @@ final class OllamaProvider: ProviderRuntime {
         self.now = now
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             // Session and Weekly exist only on legacy plans; current plans get monthly credits instead.
             .percent(id: "ollama.session", provider: provider, title: "Session",

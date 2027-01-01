@@ -60,7 +60,7 @@ final class ClaudeSessionIdentityTests: XCTestCase {
         )
         for _ in 0..<2 {
             let result = await scanner.scan(pricing: pricing)
-            XCTAssertNil(result, "Conflicts must be excluded even when unattributed sessions are allowed")
+            XCTAssertEqual(result?.series.daily, [], "Conflicts must clear previously attributed sessions")
         }
         XCTAssertEqual(reads.withLock { $0 }, 1)
         try first.write(to: home.appendingPathComponent(".claude/projects/workspace/session.jsonl"),
@@ -68,6 +68,70 @@ final class ClaudeSessionIdentityTests: XCTestCase {
         let recovered = await scanner.scan(pricing: pricing)
         XCTAssertNotNil(recovered)
         XCTAssertEqual(reads.withLock { $0 }, 2)
+    }
+
+    func testReplacementAtSameSizeAndDateInvalidatesCachedOwner() async throws {
+        let home = try ClaudeLogFixture.makeUserHome(claudeFiles: ["workspace/session.jsonl": "{}"])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = home.appendingPathComponent(".claude/projects/workspace/session.jsonl")
+        let cache = ClaudeSessionIdentityCache { try Data(contentsOf: $0) }
+        for owner in ["org-a", "org-b"] {
+            try Data(#"{"ownerOrganizationUuid":"\#(owner)"}"#.utf8).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                                  ofItemAtPath: url.path)
+            let file = try XCTUnwrap(JSONLScanning.regularFile(at: url))
+            let value = await cache.identity(for: file)
+            XCTAssertEqual(value, .owned(organizationID: owner, accountID: nil))
+        }
+    }
+
+    func testIdentityCacheRechecksEvenUnchangedMetadataAfterOneWindow() async {
+        let clock = Mutex(ContinuousClock.now)
+        let reads = Mutex(0)
+        let cache = ClaudeSessionIdentityCache(now: { clock.withLock { $0 } }) { _ in
+            let owner = reads.withLock { count in
+                count += 1
+                return count == 1 ? "org-a" : "org-b"
+            }
+            return Data(#"{"ownerOrganizationUuid":"\#(owner)"}"#.utf8)
+        }
+        let file = JSONLScanning.DiscoveredFile(path: "/fixtures/session.jsonl", size: 33, mtime: Date())
+        let first = await cache.identity(for: file)
+        let anotherCard = await cache.identity(for: file)
+        XCTAssertEqual(first, .owned(organizationID: "org-a", accountID: nil))
+        XCTAssertEqual(anotherCard, first)
+        XCTAssertEqual(reads.withLock { $0 }, 1)
+        clock.withLock { $0 = $0.advanced(by: .seconds(30 * 86_400)) }
+        let revalidated = await cache.identity(for: file)
+        XCTAssertEqual(revalidated, .owned(organizationID: "org-b", accountID: nil))
+        XCTAssertEqual(reads.withLock { $0 }, 2)
+    }
+
+    func testCurrentSessionsSkipUnrelatedOldOwnershipButOldOnlyStillClearsSpend() async throws {
+        let now = Date()
+        let owner = #"{"ownerOrganizationUuid":"org-a"}"#
+        let home = try ClaudeLogFixture.makeUserHome(claudeFiles: [
+            "workspace/old.jsonl": owner, "workspace/recent.jsonl": owner
+        ])
+        defer { try? FileManager.default.removeItem(at: home) }
+        let old = home.appendingPathComponent(".claude/projects/workspace/old.jsonl")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-60 * 86_400)],
+                                              ofItemAtPath: old.path)
+        let reads = Mutex<[String]>([])
+        let scanner = ClaudeLogUsageScanner(
+            environment: FakeEnvironment([:]), homeDirectory: { home }, incrementalScanner: IncrementalJSONLScanner(),
+            organizationUUID: "org-a",
+            readOwnershipData: { url in
+                reads.withLock { $0.append(url.lastPathComponent) }
+                return try Data(contentsOf: url)
+            }
+        )
+        _ = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(reads.withLock { $0 }, ["recent.jsonl"])
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".claude/projects/workspace/recent.jsonl"))
+        let idle = await scanner.scan(now: now, pricing: pricing)
+        XCTAssertEqual(idle?.series.daily, [])
+        XCTAssertEqual(reads.withLock { $0 }, ["recent.jsonl", "old.jsonl"])
     }
 
     func testRecentSubagentKeepsOwnershipFromOldParent() async throws {

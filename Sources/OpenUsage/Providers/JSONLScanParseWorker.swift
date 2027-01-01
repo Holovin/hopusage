@@ -11,7 +11,8 @@ enum JSONLScanParseWorker {
     ) async -> [
         (file: JSONLScanning.DiscoveredFile, outcome: JSONLParseOutcome<Item>, oversizedRecordCount: Int)
     ] {
-        await withTaskGroup(
+        guard !requests.isEmpty else { return [] }
+        return await withTaskGroup(
             of: (Int, JSONLParseResult<Item>).self,
             returning: [
                 (

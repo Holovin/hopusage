@@ -98,7 +98,7 @@ struct ClaudeDesktopAuthStore: Sendable {
 
     init(
         files: TextFileAccessing = LocalTextFileAccessor(),
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteAccessing = SystemSQLite(),
         keyReader: ClaudeDesktopSafeStorageKeyReading = ClaudeDesktopSafeStorageKeyReader(),
         homeDirectory: @escaping @Sendable () -> URL = { FileManager.default.homeDirectoryForCurrentUser },
         now: @escaping @Sendable () -> Date = Date.init,

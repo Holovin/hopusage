@@ -45,6 +45,92 @@ final class PiUsageScannerTests: XCTestCase {
         return Data(json.utf8)
     }
 
+    func testOneBatchUsesOneDeduplicatedInputButPricesOnlyItsOwnCard() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("session.jsonl")
+        let scanner = PiUsageScanner(
+            environment: FakeEnvironment(["PI_CODING_AGENT_SESSION_DIR": directory.path]),
+            incrementalScanner: IncrementalJSONLScanner()
+        )
+        let date = d("2026-07-12T11:00:00Z")
+        let claude = line(id: "claude")
+        let codex = line(id: "codex", provider: "openai-codex", model: "gpt-5.6-sol", cost: "0")
+        let newline = Data("\n".utf8)
+        let original = claude + newline + codex + newline + codex + newline
+        try original.write(to: url)
+        try await ProviderRefreshContext.$batch.withValue(ProviderRefreshBatch()) {
+            let a = await scanner.scan(cardID: "claude", now: date, pricing: pricing)
+            XCTAssertEqual(a?.series.daily.first?.costUSD, 0.5)
+            let extra = line(id: "later", provider: "openai-codex", cost: "9")
+            try (original + extra + newline).write(to: url)
+            let b = await scanner.scan(cardID: "codex", now: date, pricing: codexPricing)
+            XCTAssertEqual(try XCTUnwrap(b?.series.daily.first?.costUSD), 0.002, accuracy: 1e-8)
+            XCTAssertEqual(b?.series.daily.first?.totalTokens, 150)
+            let otherWindow = await scanner.scan(cardID: "codex", daysBack: 1, now: date, pricing: codexPricing)
+            XCTAssertEqual(otherWindow?.series.daily.first?.totalTokens, 300)
+        }
+        let later = await scanner.scan(cardID: "codex", now: date, pricing: codexPricing)
+        XCTAssertEqual(later?.series.daily.first?.totalTokens, 300)
+    }
+
+    @MainActor
+    func testRefreshAllSharesOnePiReadBetweenClaudeAndCodex() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let logs = directory.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let newline = Data("\n".utf8)
+        let first = line(id: "claude")
+        let second = line(id: "codex", provider: "openai-codex", model: "gpt-5.6-sol", cost: "0")
+        try (first + newline + second + newline + second + newline).write(to: logs.appendingPathComponent("session.jsonl"))
+        // Independent, empty caches make a second walk observable even if both cards produce correct totals.
+        typealias Scanner = IncrementalJSONLScanner<PiUsageScanner.Entry>
+        func cache(_ name: String) -> Scanner {
+            Scanner(persistence: .init(namespace: name, schemaVersion: 1, directory: directory,
+                                       writeDebounce: .seconds(60)))
+        }
+        let a = cache("claude")
+        let b = cache("codex")
+        func pi(_ scanner: Scanner) -> PiUsageScanner {
+            PiUsageScanner(environment: FakeEnvironment(["PI_CODING_AGENT_SESSION_DIR": logs.path]),
+                           incrementalScanner: scanner)
+        }
+        let now = d("2026-07-12T11:00:00Z")
+        let http = FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8)))
+        let claude = ClaudeProvider(
+            authStore: ClaudeAuthStore(environment: FakeEnvironment(), files: FakeFiles(), keychain: FakeKeychain()),
+            usageClient: ClaudeUsageClient(httpClient: http), logUsageScanner: ClaudeLogFixture.scanner(home: nil),
+            piUsageScanner: pi(a), now: { now }, pricing: { [pricing] in pricing }
+        )
+        let codex = CodexProvider(
+            authStore: CodexAuthStore(
+                environment: FakeEnvironment(["CODEX_HOME": "/test/codex"]),
+                files: FakeFiles(["/test/codex/auth.json": #"{"tokens":{"access_token":"token"}}"#]),
+                keychain: FakeKeychain()
+            ),
+            usageClient: CodexUsageClient(http: http), logUsageScanner: CodexLogFixture.scanner(home: nil),
+            piUsageScanner: pi(b), openCodeUsageScanner: OpenCodeCodexUsageScanner(databasePaths: { [] }),
+            now: { now }, pricing: { [codexPricing] in codexPricing }, fallbackModel: { nil }
+        )
+        let defaults = makeScratchDefaults("SharedPi")
+        let cards: [ProviderRuntime] = [claude, codex]
+        let store = WidgetDataStore(registry: .from(cards), providers: cards,
+                                    cache: ProviderSnapshotCache(userDefaults: defaults), defaults: defaults)
+        await store.refreshAll(force: true)
+        let root = logs.resolvingSymlinksInPath().path
+        let firstReads = await a.pendingUpsertCountForTesting(identity: root)
+        let secondReads = await b.pendingUpsertCountForTesting(identity: root)
+        await a.flushPendingWrites()
+        await b.flushPendingWrites()
+        XCTAssertEqual(firstReads + secondReads, 1)
+        XCTAssertEqual(store.localSnapshots["claude"]?.usageHistory?.series.daily.first?.costUSD, 0.5)
+        let usage = try XCTUnwrap(store.localSnapshots["codex"]?.usageHistory?.series.daily.first)
+        XCTAssertEqual(usage.totalTokens, 150)
+        XCTAssertEqual(try XCTUnwrap(usage.costUSD), 0.002, accuracy: 1e-8)
+    }
+
     // MARK: - Parsing
 
     func testParsesMappedAnthropicLine() {
@@ -95,8 +181,7 @@ final class PiUsageScannerTests: XCTestCase {
             input: 200_000, output: 10_000, cacheRead: 100_000, total: 310_000, cost: "0"
         )))
         let scan = PiUsageScanner.aggregate(
-            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing,
-            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) }
+            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing
         )
 
         XCTAssertEqual(scan.series.daily.first?.costUSD ?? 0, 1.98, accuracy: 0.000_001)
@@ -110,8 +195,7 @@ final class PiUsageScannerTests: XCTestCase {
             input: 200_000, output: 10_000, cacheRead: 100_000, total: 310_000, cost: "0.25"
         )))
         let scan = PiUsageScanner.aggregate(
-            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing,
-            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) }
+            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing
         )
 
         XCTAssertEqual(scan.series.daily.first?.costUSD ?? 0, 0.25, accuracy: 0.000_001)
@@ -125,14 +209,10 @@ final class PiUsageScannerTests: XCTestCase {
         )))
         let pricing = TestPricing.bundled
         let scan = PiUsageScanner.aggregate(
-            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing,
-            estimateCost: { model, tokens, timestamp in
-                XCTAssertEqual(timestamp, entry.timestamp)
-                XCTAssertEqual(model, "codex-auto-review")
-                return CodexUsagePricing.estimatedCost(pricing: pricing, model: model, tokens: tokens, at: timestamp)
-            }
+            entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing
         )
 
+        XCTAssertEqual(scan.modelUsage?.daily.first?.models.first?.model, "codex-auto-review")
         XCTAssertEqual(try XCTUnwrap(scan.series.daily.first?.costUSD), 0.0248, accuracy: 0.000_001)
     }
 
@@ -151,8 +231,7 @@ final class PiUsageScannerTests: XCTestCase {
                     input: 60_000, output: 10_000, cacheRead: 40_000, total: 110_000, cost: carriedCost
                 )))
                 let scan = PiUsageScanner.aggregate(
-                    entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing,
-                    estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) }
+                    entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing
                 )
 
                 XCTAssertEqual(try XCTUnwrap(scan.series.daily.first?.costUSD), test.cost, accuracy: 0.000_001)
@@ -180,8 +259,7 @@ final class PiUsageScannerTests: XCTestCase {
                 input: 60_000, output: 10_000, cacheRead: 40_000, total: 110_000, cost: "0.75"
             )))
             let scan = PiUsageScanner.aggregate(
-                entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing,
-                estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) }
+                entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing
             )
 
             XCTAssertEqual(try XCTUnwrap(scan.series.daily.first?.costUSD), test.cost, accuracy: 0.000_001)

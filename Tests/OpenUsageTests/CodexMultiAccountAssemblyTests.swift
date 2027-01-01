@@ -29,7 +29,7 @@ final class CodexMultiAccountAssemblyTests: XCTestCase {
 
     private func provider(for card: CodexAccountCard, files: FakeFiles, environment: [String: String],
                           now: Date, http: RoutingHTTPClient) -> CodexProvider {
-        CodexProvider(
+        CodexProvider.isolated(
             authStore: CodexAuthStore(
                 environment: FakeEnvironment(environment), files: files, keychain: FakeKeychain(), now: { now },
                 expectedIdentity: card.identity, additionalAuthHomes: card.authHomes,
@@ -50,7 +50,7 @@ final class CodexMultiAccountAssemblyTests: XCTestCase {
         let assembly = await assemble(files: files, directories: ["/Users/dev": [".codex-work"]])
 
         XCTAssertTrue(assembly.codexCards.isEmpty)
-        XCTAssertEqual(assembly.identityKeysByCard["codex"], "acct-a")
+        XCTAssertEqual(assembly.identityKeysByCard["codex"], "acct-a|alice@test")
     }
 
     func testIncompletePiLoginBesideOnePlainAccountKeepsLocalHistory() async {

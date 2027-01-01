@@ -141,7 +141,34 @@ final class SnapshotOwnerBindingTests: XCTestCase {
 
         XCTAssertNil(store.localSnapshots["codex"]?.usageHistory, "A's history must not ride with B's quota")
         XCTAssertNil(cache.loadSnapshots(providerIDs: ["codex"])["codex"]?.usageHistory)
-        XCTAssertEqual(cache.producedByIdentityKey(providerID: "codex"), "acct-b")
+        XCTAssertEqual(cache.producedByIdentityKey(providerID: "codex"), "acct-b|b@test")
+    }
+
+    func testNewerCliLoginDoesNotRelabelDisplayedHistoryDuringAnUnrelatedWrite() async throws {
+        let defaults = makeScratchDefaults()
+        let files = FakeFiles([
+            "/Users/dev/.codex/auth.json": Fixtures.codexAuth(accountID: "ACCT-A", email: "a@test")
+        ])
+        var first = quota(10, history: historyA)
+        first.refreshedAt = Date().addingTimeInterval(-2)
+        var second = quota(90)
+        second.refreshedAt = first.refreshedAt.addingTimeInterval(2)
+        let (store, cache, _, _) = await plainCodexStore(files, defaults: defaults, snapshots: [first, second])
+        await store.refresh(providerID: "codex", force: true)
+        XCTAssertNotNil(cache.snapshot(providerID: "codex"))
+        var external = quota(80)
+        external.refreshedAt = first.refreshedAt.addingTimeInterval(1)
+        let cli = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots")
+        cli.store(external, producedByIdentityKey: "acct-b|b@test")
+        cache.store(ProviderSnapshot(providerID: "cursor", displayName: "Cursor", lines: []), persist: false)
+        await store.persistSnapshotUpdates()
+        XCTAssertEqual(cache.producedByIdentityKey(providerID: "codex"), "acct-b|b@test")
+        XCTAssertEqual(store.localSnapshotOwners["codex"], "acct-a|a@test")
+        XCTAssertNil(cache.snapshot(providerID: "codex"))
+        files.files["/Users/dev/.codex/auth.json"] = Fixtures.codexAuth(accountID: "ACCT-B", email: "b@test")
+        await store.refresh(providerID: "codex", force: true)
+        XCTAssertEqual(store.localSnapshotOwners["codex"], "acct-b|b@test")
+        XCTAssertNil(store.localSnapshots["codex"]?.usageHistory)
     }
 
     /// A → B, and B's first request fails: A's numbers must not stay on screen under B, and neither
@@ -173,6 +200,69 @@ final class SnapshotOwnerBindingTests: XCTestCase {
         XCTAssertNil(relaunch.localSnapshots["codex"])
         XCTAssertTrue(ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots", ttl: 600)
             .hasStaleAccountStamp(providerID: "codex", currentIdentityKey: relaunchAsB.identityKeysByCard["codex"]))
+    }
+
+    func testPlainCodexCacheSeparatesTwoPeopleInOneWorkspaceAcrossRelaunch() async {
+        let defaults = makeScratchDefaults()
+        let path = "/Users/dev/.codex/auth.json"
+        let files = FakeFiles([path: Fixtures.codexAuth(accountID: "TEAM", email: "Alice@Test")])
+        let (store, cache, runtime, first) = await plainCodexStore(
+            files, defaults: defaults, snapshots: [quota(10, history: historyA), quota(77)]
+        )
+        XCTAssertEqual(first.identityKeysByCard["codex"], "team|alice@test")
+        await store.refresh(providerID: "codex", force: true)
+        let again = await assemble(files, defaults: defaults)
+        XCTAssertTrue(again.codexCards.isEmpty, "A complete cache stamp must not enable multi-account mode")
+
+        files.files[path] = Fixtures.codexAuth(accountID: "TEAM", email: "bob@test")
+        let relaunch = await assemble(files, defaults: defaults)
+        XCTAssertTrue(relaunch.codexCards.isEmpty)
+        XCTAssertTrue(cache.hasStaleAccountStamp(
+            providerID: "codex", currentIdentityKey: relaunch.identityKeysByCard["codex"]
+        ))
+        let result = await store.refresh(providerID: "codex")
+        XCTAssertEqual(result, .refreshed)
+        XCTAssertTrue(runtime.next.isEmpty)
+        XCTAssertNil(store.localSnapshots["codex"]?.usageHistory)
+        XCTAssertEqual(cache.producedByIdentityKey(providerID: "codex"), "team|bob@test")
+    }
+
+    func testBackgroundRefreshIgnoresThePreviousOwnersBackoff() async {
+        let path = "/Users/dev/.codex/auth.json"
+        let files = FakeFiles([path: Fixtures.codexAuth(accountID: "ACCT-A", email: "a@test")])
+        let failure = ProviderSnapshot.error(provider: CodexProvider().provider, message: "Failed for A")
+        let (store, _, runtime, _) = await plainCodexStore(
+            files, defaults: makeScratchDefaults(), snapshots: [quota(10, history: historyA), failure, quota(70)]
+        )
+        await store.refresh(providerID: "codex", force: true)
+        await store.refresh(providerID: "codex", force: true)
+        XCTAssertNotNil(store.errorMessage(for: "codex"))
+        files.files[path] = Fixtures.codexAuth(accountID: "ACCT-B", email: "b@test")
+        runtime.beforeReturn = { [weak store] in
+            XCTAssertNil(store?.localSnapshots["codex"], "Hide the old quota before loading B")
+            XCTAssertNil(store?.errorMessage(for: "codex"))
+        }
+        let outcome = await store.refresh(providerID: "codex")
+        XCTAssertEqual(outcome, .refreshed)
+        XCTAssertNil(store.localSnapshots["codex"]?.usageHistory)
+        XCTAssertTrue(runtime.next.isEmpty)
+    }
+
+    func testSwitchWhileFetchFailsDropsBothOldSnapshotAndFailure() async {
+        let path = "/Users/dev/.codex/auth.json"
+        let files = FakeFiles([path: Fixtures.codexAuth(accountID: "ACCT-A", email: "a@test")])
+        let failure = ProviderSnapshot.error(provider: CodexProvider().provider, message: "Failed for A")
+        let (store, _, runtime, _) = await plainCodexStore(
+            files, defaults: makeScratchDefaults(), snapshots: [quota(10), failure, quota(70)]
+        )
+        await store.refresh(providerID: "codex", force: true)
+        runtime.beforeReturn = { files.files[path] = Fixtures.codexAuth(accountID: "ACCT-B", email: "b@test") }
+        let dropped = await store.refresh(providerID: "codex", force: true)
+        XCTAssertEqual(dropped, .skipped)
+        XCTAssertNil(store.localSnapshots["codex"])
+        XCTAssertNil(store.errorMessage(for: "codex"))
+        let next = await store.refresh(providerID: "codex")
+        XCTAssertEqual(next, .refreshed)
     }
 
     /// Same account across a scan miss still keeps its last-good history.

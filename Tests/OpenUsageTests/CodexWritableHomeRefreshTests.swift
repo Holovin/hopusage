@@ -22,7 +22,7 @@ final class CodexWritableHomeRefreshTests: XCTestCase {
     }
 
     private func provider(_ store: CodexAuthStore, http: RoutingHTTPClient) -> CodexProvider {
-        CodexProvider(authStore: store, usageClient: CodexUsageClient(http: http), now: { Self.now })
+        CodexProvider.isolated(authStore: store, usageClient: CodexUsageClient(http: http), now: { Self.now })
     }
 
     private nonisolated static func refreshResponse(_ token: String, refreshToken: String? = nil, idToken: String? = nil) -> HTTPResponse {

@@ -96,7 +96,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let setup = FirstLaunchSetup(
-            providers: ProviderCatalog.make().map(\.provider),
+            providers: ProviderCatalog.registrations().map(\.provider),
             cards: container.providers,
             enablement: container.enablement,
             dataStore: container.dataStore
@@ -140,6 +140,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// flush keeps low-frequency events from being stranded across a clean quit.
     public func applicationWillTerminate(_ notification: Notification) {
         container?.dataStore.flushPendingSnapshotWork()
-        container?.telemetry.flush()
+        container?.telemetry?.flush()
     }
 }

@@ -5,6 +5,22 @@ import XCTest
 /// (the class of drift behind the ccusage false-zero fix): one `dayKey` spelling, newest-first day
 /// order, per-model accumulation, always-priced days, and unknown models isolated from the series.
 final class DailyUsageAccumulatorTests: XCTestCase {
+    func testSingletonMergeKeepsModelOrderRoundingAndWarnings() throws {
+        var accumulator = DailyUsageAccumulator()
+        let day = "2026-02-20"
+        accumulator.add(day: day, tokens: 10, cost: 0.1, model: "c")
+        accumulator.add(day: day, tokens: 20, cost: 0.2, model: "b")
+        accumulator.add(day: day, tokens: 30, cost: 0.3, model: "a", fallbackPricingModel: "ref")
+        accumulator.addUnknownModel(day: day, model: "a")
+        let scan = accumulator.build()
+        let single = try XCTUnwrap(DailyUsageAccumulator.merged([nil, scan, nil]))
+        let replayed = try XCTUnwrap(DailyUsageAccumulator.merged([scan, DailyUsageAccumulator().build()]))
+        XCTAssertEqual(single.series, replayed.series)
+        XCTAssertEqual(single.modelUsage, replayed.modelUsage)
+        XCTAssertEqual(single.fallbackPricingModelsByDay, [day: ["ref"]])
+        XCTAssertEqual(single.unknownModelsByDay, [day: ["a"]])
+    }
+
     func testDayKeyUsesInjectedCalendarAndZeroPads() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

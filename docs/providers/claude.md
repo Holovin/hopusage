@@ -77,7 +77,7 @@ the prepaid credit balance, so only spend is shown.
 - **Period and refresh:** the same **Period Starts On** and **Refresh Every** settings as Codex's API
   Usage (the 1st and 2 hours by default), set per Claude account. Anthropic adds each UTC day once it
   ends, so today's spend shows up the next day. Saving a key or changing the period start fetches right
-  away.
+  away. A cancelled request does not start another wait. Late answers cannot replace a newer result.
 - **Errors:** a failed fetch keeps the last result and shows a warning on the Claude card, with the
   reason in the log. If tokens can't be read, the row still shows dollars. A rate limit is asked again
   after `Retry-After`, or 15 minutes without one; a single one while a result is on screen shows no
@@ -162,7 +162,10 @@ through Claude Desktop or Remote Control, so ordinary `claude` sessions in the d
 (`~/.claude` or `$CLAUDE_CONFIG_DIR`) record none. These count on the card for the account Claude Code
 is currently signed in to, checked again on every refresh. Sessions Claude Desktop lists as its own are left to the Desktop cards. If
 you switched Claude Code to another account in the last 30 days, sessions from before the switch
-also count on the current account's card.
+also count on the current account's card. After a confirmed switch the former card drops the transferred
+usage even when it has no other sessions. HopUsage checks the terminal login again after the API
+billing request. A session newly listed by Desktop also leaves the former card on the next scan.
+A temporary failure to read the login does not confirm a switch.
 
 Subagent logs inherit their parent session's ownership, even when that parent is older than the
 spend window. Sessions with conflicting account or organization records are excluded. HopUsage

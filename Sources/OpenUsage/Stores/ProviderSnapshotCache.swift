@@ -1,39 +1,20 @@
-import Darwin
 import Foundation
 import os
 
 struct ProviderSnapshotCache {
-    private struct Payload: Codable {
-        var snapshots: [String: ProviderSnapshot]
-        /// Card id → the account identity key that produced the stored snapshot. A sidecar map rather
-        /// than a field on `ProviderSnapshot` because that model is serialized verbatim to the local
-        /// HTTP API (`LocalUsageAPI`) — the stamp is cache bookkeeping, not wire data. Absent for
-        /// providers without an account identity (everything outside the claude/codex families).
-        var producedByIdentityKeys: [String: String]
+    typealias Entry = SnapshotPersistenceCoordinator.Entry
+    private typealias Payload = SnapshotPersistenceCoordinator.Payload
+
+    /// The value-type cache shares one mirror, session freshness gate and writer across copies.
+    private struct State: Sendable {
+        var payload: Payload?
+        var sessionWrites = Set<String>()
+        var nextRevision = 0
+        var dirty: [String: Entry] = [:]
+        var unconfirmed: [String: Int] = [:]
     }
-
-    /// In-memory mirror of the persisted blob. Reads (`snapshot`, `loadSnapshots`, and the read inside
-    /// `store`) hit this instead of re-decoding the whole all-providers JSON from `UserDefaults` on
-    /// every call — a refresh pass otherwise paid O(N) full decodes (plus O(N) encodes) per pass on the
-    /// MainActor. The blob is decoded at most once per cache instance (first access); writes update the
-    /// mirror and persist through. Lock-backed so the value-type cache memoizes across calls and stays
-    /// safe to share.
-    private let memo = OSAllocatedUnfairLock<Payload?>(initialState: nil)
-
-    /// Provider IDs whose snapshot was written by `store` *during this cache instance's lifetime* (i.e.
-    /// this running session). The freshness gate (`snapshot(providerID:)`) trusts a snapshot only when
-    /// its provider is in here — so a snapshot loaded from disk on launch is shown (via `loadSnapshots`)
-    /// but never counts as fresh, forcing one refresh on the first post-launch pass. Lock-backed for the
-    /// same reason as `memo`: the value-type cache shares it across copies and stays safe. See #697.
-    private let sessionWrites = OSAllocatedUnfairLock<Set<String>>(initialState: [])
-    /// Providers stored with `persist: false` that `persistPending` still has to merge to disk.
-    private let deferredProviderIDs = OSAllocatedUnfairLock<Set<String>>(initialState: [])
-    /// Orders writers across processes (the menu-bar app and the `hopusage` CLI share this cache). Every
-    /// write re-reads the stored blob under this lock and merges its own entry into it, so neither
-    /// process can drop entries the other stored since it last read. `nil` (tests, previews) still
-    /// merges, serialized only within this process.
-    private let lockURL: URL?
-    private static let processLock = NSLock()
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let writer: SnapshotPersistenceCoordinator
 
     /// The lock file the app and the CLI share. Holds no data.
     static var sharedLockURL: URL {
@@ -41,8 +22,6 @@ struct ProviderSnapshotCache {
             .appendingPathComponent("HopUsage/.provider-snapshots.lock")
     }
 
-    private let userDefaults: UserDefaults
-    private let storageKey: String
     /// A snapshot written this session stays fresh for exactly one refresh interval, then expires so the
     /// periodic loop refetches on schedule. A snapshot loaded from a *previous* session (off disk) is never
     /// fresh regardless of its `refreshedAt` — see `sessionWrites`. Tests inject a fixed TTL for a
@@ -52,9 +31,6 @@ struct ProviderSnapshotCache {
     /// young. A one-shot reader has no meaningful session, so it opts into timestamp-only freshness.
     private let allowsPersistedFreshness: Bool
     private let now: () -> Date
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
-
     init(
         userDefaults: UserDefaults = .standard,
         // v3: spend / Codex credits / rate-limit-resets rows moved from `.text` (a parsed display string)
@@ -82,30 +58,10 @@ struct ProviderSnapshotCache {
         lockURL: URL? = nil,
         now: @escaping () -> Date = Date.init
     ) {
-        self.userDefaults = userDefaults
-        self.storageKey = storageKey
+        self.writer = SnapshotPersistenceCoordinator(userDefaults: userDefaults, storageKey: storageKey, lockURL: lockURL)
         self.ttl = ttl
         self.allowsPersistedFreshness = allowsPersistedFreshness
-        self.lockURL = lockURL
         self.now = now
-        // Milliseconds, not whole seconds: the app and the CLI can both write within one second, and
-        // `mergeIntoStore` orders their entries by `refreshedAt`. A v9 payload written with whole
-        // seconds still decodes.
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .custom { date, encoder in
-            var container = encoder.singleValueContainer()
-            try container.encode(date.formatted(Self.fractionalDateStyle))
-        }
-        self.encoder = encoder
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let text = try container.decode(String.self)
-            if let date = try? Date(text, strategy: Self.fractionalDateStyle) { return date }
-            if let date = try? Date(text, strategy: .iso8601) { return date }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an ISO 8601 date: \(text)")
-        }
-        self.decoder = decoder
     }
 
     /// Every stored snapshot for the given providers, including expired ones. Display uses this
@@ -113,21 +69,42 @@ struct ProviderSnapshotCache {
     /// still goes through the TTL-checked `snapshot(providerID:)`.
     func loadSnapshots(providerIDs: [String]) -> [String: ProviderSnapshot] {
         let providerIDSet = Set(providerIDs)
-        let loaded = loadPayload().snapshots.filter { providerID, _ in
-            providerIDSet.contains(providerID)
+        let payload = loadPayload()
+        let loaded = payload.snapshots.filter { providerID, _ in
+            providerIDSet.contains(providerID) && payload.revision(for: providerID) == settingsRevision(for: providerID)
         }
         AppLog.debug(.cache, "loaded \(loaded.count) snapshots from disk")
         return loaded
     }
 
+    /// An app-side settings change requires a new fetch even if a concurrent disk writer just won.
+    func invalidateFreshness(providerID: String) {
+        writer.invalidateSettings(for: providerID)
+        state.withLock {
+            $0.sessionWrites.remove(providerID)
+            $0.unconfirmed[providerID] = nil
+            $0.dirty[providerID] = nil
+        }
+    }
+
+    func settingsRevision(for id: String) -> String {
+        writer.settingsRevision(for: id)
+    }
+
+    /// The revision attached to the reading, which can differ from the current defaults.
+    func storedRevision(for id: String) -> String {
+        loadPayload().revision(for: id)
+    }
+
     func snapshot(providerID: String) -> ProviderSnapshot? {
-        let snapshot = loadPayload().snapshots[providerID]
-        guard let snapshot else { return nil }
+        let payload = loadPayload()
+        guard let snapshot = payload.snapshots[providerID],
+              payload.revision(for: providerID) == settingsRevision(for: providerID) else { return nil }
         // Freshness has two requirements, and disk age alone is not enough: the snapshot must have been
         // written *this session* AND still be within TTL. A snapshot served from a previous session's
         // persisted blob is shown for instant paint but never gates a refresh, so every launch refetches
         // promptly instead of waiting out the previous session's remaining interval (#697).
-        let writtenThisSession = sessionWrites.withLock { $0.contains(providerID) }
+        let writtenThisSession = state.withLock { $0.sessionWrites.contains(providerID) }
         let age = now().timeIntervalSince(snapshot.refreshedAt)
         let trusted = allowsPersistedFreshness || writtenThisSession
         let fresh = trusted && age < ttl
@@ -137,103 +114,109 @@ struct ProviderSnapshotCache {
         return fresh ? snapshot : nil
     }
 
-    /// `producedByIdentityKey` is the account identity that produced this snapshot (the card's identity
-    /// at write time); `nil` for providers without account identity, or when the identity is unresolved.
-    ///
-    /// Returns the entry the cache now holds for this provider: the given snapshot, or a newer one
-    /// another process stored meanwhile (its stamp is then `producedByIdentityKey(providerID:)`).
-    /// `nil` for an error snapshot, which is never stored.
+    /// Update the mirror immediately. The app batches writes, including for a single manual refresh,
+    /// and drains them asynchronously. Synchronous callers can still seed or flush the cache directly.
     @discardableResult
-    func store(_ snapshot: ProviderSnapshot, producedByIdentityKey: String? = nil, persist: Bool = true) -> ProviderSnapshot? {
+    func store(
+        _ snapshot: ProviderSnapshot, producedByIdentityKey: String? = nil, persist: Bool = true,
+        settingsGeneration: Int? = nil, settingsRevision: String? = nil
+    ) -> ProviderSnapshot? {
         guard !snapshot.lines.contains(where: \.isError) else {
             AppLog.debug(.cache, "skip write \(snapshot.providerID) (error snapshot)")
             return nil
         }
-        AppLog.debug(.cache, "write \(snapshot.providerID)")
-        // Mark this provider as written *this session* so its snapshot now satisfies the freshness gate
-        // (a launch-loaded snapshot never does — see `sessionWrites`).
-        sessionWrites.withLock { $0.insert(snapshot.providerID) }
-        guard persist else {
-            // Batched pass: update this process's view now, merge to disk in `persistPending`.
-            var payload = loadPayload()
-            Self.apply(snapshot, stamp: producedByIdentityKey, to: &payload)
-            let updated = payload
-            memo.withLock { $0 = updated }
-            deferredProviderIDs.withLock { $0.insert(snapshot.providerID) }
-            return snapshot
+        let id = snapshot.providerID
+        let revision = settingsRevision ?? self.settingsRevision(for: id)
+        _ = loadPayload()
+        state.withLock { state in
+            state.sessionWrites.insert(id)
+            state.nextRevision &+= 1
+            let entry = Entry(snapshot: snapshot, owner: producedByIdentityKey,
+                              revision: state.nextRevision, settingsGeneration: settingsGeneration, settingsRevision: revision)
+            state.payload?.apply(entry)
+            state.dirty[id] = entry
+            state.unconfirmed[id] = entry.revision
         }
-        let keptNewer = mergeIntoStore([(snapshot, producedByIdentityKey)])
-        return keptNewer.contains(snapshot.providerID) ? loadPayload().snapshots[snapshot.providerID] : snapshot
+        if persist { persistPending() }
+        return loadPayload().snapshots[id]
     }
 
-    /// Merges the batched writes to disk. Returns the providers whose newer stored entry won over this
-    /// process's write, so the caller can show that entry instead.
-    @discardableResult
-    func persistPending() -> Set<String> {
-        let providerIDs = deferredProviderIDs.withLock { pending in
-            defer { pending = [] }
-            return pending
+    /// Submit before the first suspension. The exit hook can wait for a write even when its caller
+    /// is suspended and the main actor is no longer servicing continuations.
+    private func submitPending() -> Bool {
+        state.withLock { [writer] state in
+            guard !state.unconfirmed.isEmpty else { return false }
+            writer.submit(Array(state.dirty.values))
+            state.dirty.removeAll(keepingCapacity: true)
+            return true
         }
-        guard !providerIDs.isEmpty else { return [] }
+    }
+
+    func hasPendingWrite(for id: String) -> Bool {
+        state.withLock { $0.unconfirmed[id] != nil }
+    }
+
+    func matches(_ snapshot: ProviderSnapshot, owner: String?) -> Bool {
         let payload = loadPayload()
-        return mergeIntoStore(providerIDs.sorted().compactMap { providerID in
-            payload.snapshots[providerID].map { ($0, payload.producedByIdentityKeys[providerID]) }
-        })
+        return payload.revision(for: snapshot.providerID) == settingsRevision(for: snapshot.providerID)
+            && payload.producedByIdentityKeys[snapshot.providerID] == owner && payload.snapshots[snapshot.providerID] == snapshot
     }
 
-    /// Re-read the stored blob under the cross-process lock, lay these entries over it, write it back,
-    /// and adopt the merged result as this process's view. An entry older than the one already stored
-    /// for the same provider loses: a slow refresh finishing late never replaces a newer reading.
+    @MainActor
+    func persistPendingInBackground() async -> [Entry] {
+        guard submitPending() else { return [] }
+        await writer.waitForWrites()
+        return acceptCompletedWrites()
+    }
+
     @discardableResult
-    private func mergeIntoStore(_ entries: [(ProviderSnapshot, String?)]) -> Set<String> {
-        var keptNewer = Set<String>()
-        withWriteLock {
-            userDefaults.synchronize()
-            var payload = decodeStoredPayload()
-            for (snapshot, stamp) in entries {
-                if let stored = payload.snapshots[snapshot.providerID], stored.refreshedAt > snapshot.refreshedAt {
-                    AppLog.debug(.cache, "keep newer stored \(snapshot.providerID) over a late write")
-                    keptNewer.insert(snapshot.providerID)
+    func persistPending() -> [Entry] {
+        guard submitPending() else { return [] }
+        writer.waitForWritesAtExit()
+        return acceptCompletedWrites()
+    }
+
+    /// Only the latest submitted revision for each card may replace its in-memory reading.
+    /// The caller checks the owner and settings generation again before showing a replacement.
+    private func acceptCompletedWrites() -> [Entry] {
+        let merges = writer.takeCompleted()
+        return state.withLock { [writer] state in
+            var superseded: [Entry] = []
+            for merge in merges {
+                guard let payload = merge.payload else {
+                    // A late failure cannot requeue an older value over the latest reading.
+                    for entry in merge.entries where state.unconfirmed[entry.snapshot.providerID] == entry.revision {
+                        state.dirty[entry.snapshot.providerID] = entry
+                    }
                     continue
                 }
-                Self.apply(snapshot, stamp: stamp, to: &payload)
+                for entry in merge.entries {
+                    let id = entry.snapshot.providerID
+                    guard state.unconfirmed[id] == entry.revision else { continue }
+                    state.unconfirmed[id] = nil
+                    guard merge.keptNewer.contains(id) else { continue }
+                    superseded.append(entry)
+                }
+                // Include changes made by another process to other cards, but never let an earlier
+                // merge replace a newer in-memory submission or lose sub-millisecond precision.
+                for (id, stored) in payload.snapshots where state.unconfirmed[id] == nil {
+                    let revision = payload.revision(for: id)
+                    guard revision == writer.settingsRevision(for: id) else { continue }
+                    if let local = state.payload?.snapshots[id], state.payload?.revision(for: id) == revision {
+                        guard local.refreshedAt < stored.refreshedAt else { continue }
+                        if state.payload?.producedByIdentityKeys[id] != payload.producedByIdentityKeys[id]
+                            || !local.canCarryHistory(from: stored) {
+                            // Never promote an incompatible CLI reading to a fresh app-session hit.
+                            state.sessionWrites.remove(id)
+                        }
+                    }
+                    state.payload?.setRevision(revision, for: id)
+                    state.payload?.snapshots[id] = stored
+                    state.payload?.producedByIdentityKeys[id] = payload.producedByIdentityKeys[id]
+                }
             }
-            save(payload)
-            userDefaults.synchronize()
+            return superseded
         }
-        return keptNewer
-    }
-
-    private static func apply(_ snapshot: ProviderSnapshot, stamp: String?, to payload: inout Payload) {
-        payload.snapshots[snapshot.providerID] = snapshot
-        // Stamp (or clear) the producing account alongside the entry. A nil identity must *clear* any
-        // prior stamp rather than keep it: the new snapshot is unattributable, and leaving the old
-        // account's stamp would falsely bless it at the next launch's identity check.
-        payload.producedByIdentityKeys[snapshot.providerID] = stamp
-    }
-
-    private func withWriteLock(_ body: () -> Void) {
-        Self.processLock.lock()
-        defer { Self.processLock.unlock() }
-        guard let lockURL else { return body() }
-        do {
-            try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
-            AppLog.warn(.cache, "snapshot cache lock directory unavailable: \(error.localizedDescription)")
-        }
-        let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
-        guard fd >= 0 else {
-            // Fail loudly but still write: an unlocked merge is better than no cache at all.
-            AppLog.warn(.cache, "snapshot cache lock could not be opened (errno \(errno)); writing without it")
-            return body()
-        }
-        defer { Darwin.close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else {
-            AppLog.warn(.cache, "snapshot cache lock could not be taken (errno \(errno)); writing without it")
-            return body()
-        }
-        defer { flock(fd, LOCK_UN) }
-        body()
     }
 
     /// The account identity stamped when this provider's entry was stored, or `nil` when the entry is
@@ -258,45 +241,12 @@ struct ProviderSnapshotCache {
     }
 
     private func loadPayload() -> Payload {
-        if let mirror = memo.withLock({ $0 }) { return mirror }
-        // First access only: decode the persisted blob once, then mirror it. (Decoding outside the
-        // lock keeps `self` out of the `@Sendable` closure; cache access is MainActor-serialized in
-        // production, so the worst a race could do is decode twice into the same value — harmless.)
-        let loaded = decodeStoredPayload()
-        memo.withLock { $0 = loaded }
-        return loaded
-    }
-
-    private func decodeStoredPayload() -> Payload {
-        // No stored data is the legitimate first-launch / cleared-cache case — recover to empty
-        // silently. Data present but undecodable is a real problem (post-upgrade schema drift, a
-        // half-written blob, a manual `defaults` edit): fail loudly, then recover to empty. A silent
-        // drop here empties ALL providers' caches at once and feeds the refresh storm. Mirrors the
-        // loud `save` path above. Runs at most once per cache instance (then memoized).
-        guard let data = userDefaults.data(forKey: storageKey) else {
-            return Payload(snapshots: [:], producedByIdentityKeys: [:])
-        }
-        do {
-            return try decoder.decode(Payload.self, from: data)
-        } catch {
-            AppLog.warn(.cache, "cache decode failed, dropping stored snapshots: \(error.localizedDescription)")
-            return Payload(snapshots: [:], producedByIdentityKeys: [:])
-        }
-    }
-
-    private static let fractionalDateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-
-    private func save(_ payload: Payload) {
-        // Update the in-memory mirror first so subsequent reads see this write even if the encode
-        // below fails (the running session stays correct; only persistence is best-effort).
-        memo.withLock { $0 = payload }
-        // Fail loudly: a swallowed encode error would silently drop a snapshot from the persisted
-        // cache. No behavior change (the write is still best-effort), but the failure is now visible.
-        do {
-            let data = try encoder.encode(payload)
-            userDefaults.set(data, forKey: storageKey)
-        } catch {
-            AppLog.warn(.cache, "encode failed, snapshot not persisted: \(error.localizedDescription)")
+        if let mirror = state.withLock({ $0.payload }) { return mirror }
+        let loaded = writer.decodeStoredPayload()
+        return state.withLock { state in
+            if let existing = state.payload { return existing }
+            state.payload = loaded
+            return loaded
         }
     }
 }

@@ -341,7 +341,7 @@ final class ClaudeAccountIsolationTests: XCTestCase {
         let http = RoutingHTTPClient(handler: handler)
         let now = Date(timeIntervalSince1970: 1_771_603_200)
         return Fixture(
-            provider: ClaudeProvider(
+            provider: ClaudeProvider.isolated(
                 authStore: ClaudeAuthStore(
                     environment: FakeEnvironment(["CLAUDE_CONFIG_DIR": "/tmp/claude"]),
                     files: files,
@@ -350,9 +350,7 @@ final class ClaudeAccountIsolationTests: XCTestCase {
                     now: { now }
                 ),
                 usageClient: ClaudeUsageClient(httpClient: http),
-                logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-                now: { now },
-                pricing: { TestPricing.bundled }
+                now: { now }
             ),
             files: files,
             http: http

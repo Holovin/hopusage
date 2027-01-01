@@ -8,7 +8,7 @@ struct CursorSpendHistoryFetcher: Sendable {
     var pageSize = 1000
 
     private enum DayTaskResult: Sendable {
-        case success(key: String, dayStart: Date, day: CursorUsageDay)
+        case success(key: String, day: CursorUsageDay)
         /// Every page arrived, but some events could not be read, so their tokens are missing.
         case partial(key: String, day: CursorUsageDay)
         case failure(reason: FailureReason)
@@ -35,20 +35,10 @@ struct CursorSpendHistoryFetcher: Sendable {
         var localCalendar = Calendar.current
         localCalendar.timeZone = .current
         let calendar = localCalendar
-        let today = calendar.startOfDay(for: now)
-        let window = (0..<30).compactMap { offset -> (key: String, start: Date, end: Date, isComplete: Bool)? in
-            guard let start = calendar.date(byAdding: .day, value: -offset, to: today),
-                  let nextDay = calendar.date(byAdding: .day, value: 1, to: start)
-            else {
-                return nil
-            }
-            let end = min(nextDay, now)
-            return (
-                DailyUsageAccumulator.dayKey(from: start, calendar: calendar),
-                start,
-                end,
-                end == nextDay
-            )
+        let days = UsageHistoryWindow.days(through: now, calendar: calendar)
+        let window = days.reversed().compactMap { day -> (key: String, start: Date, end: Date, isComplete: Bool)? in
+            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: day.date) else { return nil }
+            return (day.key, day.date, min(nextDay, now), nextDay <= now)
         }
         let timeZone = calendar.timeZone.identifier
         var cached = store.load(userID: userID, timeZone: timeZone)
@@ -67,21 +57,22 @@ struct CursorSpendHistoryFetcher: Sendable {
         await withTaskGroup(of: DayTaskResult.self) { group in
             var nextDayIndex = 0
             var activeDays = 0
-            for _ in 0..<min(maxConcurrentDays, daysToFetch.count) {
+            func scheduleNext(in group: inout TaskGroup<DayTaskResult>) {
+                guard !Task.isCancelled, nextDayIndex < daysToFetch.count else { return }
                 let day = daysToFetch[nextDayIndex]
                 nextDayIndex += 1
                 activeDays += 1
                 group.addTask {
                     await fetchDay(
-                        accessToken: accessToken,
-                        dayKey: day.key,
-                        dayStart: day.start,
-                        dayEnd: day.end,
-                        isComplete: day.isComplete,
-                        calendar: calendar
+                        accessToken: accessToken, dayKey: day.key, dayStart: day.start, dayEnd: day.end,
+                        isComplete: day.isComplete, calendar: calendar
                     )
                 }
             }
+            for _ in 0..<min(maxConcurrentDays, daysToFetch.count) {
+                scheduleNext(in: &group)
+            }
+            guard activeDays > 0 else { return }
             group.addTask {
                 try? await Task.sleep(for: .seconds(budget))
                 return .deadline
@@ -90,27 +81,10 @@ struct CursorSpendHistoryFetcher: Sendable {
 
             while let result = await group.next() {
                 switch result {
-                case .success(let key, _, let day):
-                    activeDays -= 1
+                case .success(let key, let day):
                     successfulDays += 1
                     cached[key] = day
-                    if nextDayIndex < daysToFetch.count {
-                        let nextDay = daysToFetch[nextDayIndex]
-                        nextDayIndex += 1
-                        activeDays += 1
-                        group.addTask {
-                            await fetchDay(
-                                accessToken: accessToken,
-                                dayKey: nextDay.key,
-                                dayStart: nextDay.start,
-                                dayEnd: nextDay.end,
-                                isComplete: nextDay.isComplete,
-                                calendar: calendar
-                            )
-                        }
-                    }
                 case .partial(let key, var day):
-                    activeDays -= 1
                     partialDays += 1
                     // A day with unreadable events is never final. It only fills a gap; an earlier
                     // fully read version of the day stays, and either way the day is asked for again.
@@ -123,48 +97,17 @@ struct CursorSpendHistoryFetcher: Sendable {
                         cached[key]?.isComplete = false
                         successfulDays += 1
                     }
-                    if nextDayIndex < daysToFetch.count {
-                        let nextDay = daysToFetch[nextDayIndex]
-                        nextDayIndex += 1
-                        activeDays += 1
-                        group.addTask {
-                            await fetchDay(
-                                accessToken: accessToken,
-                                dayKey: nextDay.key,
-                                dayStart: nextDay.start,
-                                dayEnd: nextDay.end,
-                                isComplete: nextDay.isComplete,
-                                calendar: calendar
-                            )
-                        }
-                    }
                 case .failure(let reason):
-                    activeDays -= 1
                     failures += 1
                     if firstFailure == nil { firstFailure = reason }
-                    if nextDayIndex < daysToFetch.count {
-                        let nextDay = daysToFetch[nextDayIndex]
-                        nextDayIndex += 1
-                        activeDays += 1
-                        group.addTask {
-                            await fetchDay(
-                                accessToken: accessToken,
-                                dayKey: nextDay.key,
-                                dayStart: nextDay.start,
-                                dayEnd: nextDay.end,
-                                isComplete: nextDay.isComplete,
-                                calendar: calendar
-                            )
-                        }
-                    }
                 case .deadline:
                     deadlineHit = true
                     group.cancelAll()
                     return
                 }
-                if activeDays == 0 && nextDayIndex == daysToFetch.count {
-                    return
-                }
+                activeDays -= 1
+                scheduleNext(in: &group)
+                if activeDays == 0 { return }
             }
         }
 
@@ -247,7 +190,7 @@ struct CursorSpendHistoryFetcher: Sendable {
                 }
                 if parsed.totalCount == 0 {
                     return pageEventCount == 0
-                        ? .success(key: dayKey, dayStart: dayStart, day: day)
+                        ? .success(key: dayKey, day: day)
                         : .failure(reason: .incompletePages)
                 }
                 if pageEventCount == 0 && receivedCount < parsed.totalCount {
@@ -263,7 +206,7 @@ struct CursorSpendHistoryFetcher: Sendable {
                 if receivedCount == parsed.totalCount {
                     return rejectedCount > 0
                         ? .partial(key: dayKey, day: day)
-                        : .success(key: dayKey, dayStart: dayStart, day: day)
+                        : .success(key: dayKey, day: day)
                 }
                 if receivedCount > parsed.totalCount {
                     return .failure(reason: .incompletePages)

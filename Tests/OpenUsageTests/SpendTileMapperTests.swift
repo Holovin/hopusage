@@ -9,6 +9,25 @@ import XCTest
 /// log scanners, Cursor's usage history — with no per-source branching. The Usage Trend is unaffected; it
 /// still zero-fills the window (see `UsageTrendTests`).
 final class SpendTileMapperTests: XCTestCase {
+    func testCombinedProjectionUsesFirstDayForTileAndAllMatchesForTotalAndTrend() throws {
+        let history = ProviderUsageHistory(series: DailyUsageSeries(daily: [
+            DailyUsageEntry(date: "20260626", totalTokens: 7, costUSD: nil),
+            DailyUsageEntry(date: "2026-06-26", totalTokens: 9, costUSD: 0),
+            DailyUsageEntry(date: "2026-06-25", totalTokens: 0, costUSD: 0),
+            DailyUsageEntry(date: "20260625", totalTokens: 4, costUSD: nil),
+            DailyUsageEntry(date: "2026-05-01", totalTokens: 999, costUSD: 42)
+        ]))
+        var lines: [MetricLine] = []
+        SpendTileMapper.appendHistory(history, to: &lines, now: day(2026, 6, 26), note: "logs")
+        XCTAssertEqual(values(lines, "Today"), [MetricValue(number: 7, kind: .count, label: "tokens")])
+        XCTAssertNil(line(lines, "Yesterday"))
+        XCTAssertEqual(values(lines, "Last 30 Days")?.map(\.number), [0, 20])
+        guard case .chart(_, let points, let note) = lines.last else { return XCTFail("Missing chart") }
+        XCTAssertEqual(points.count, 30)
+        XCTAssertEqual(points.suffix(2).map(\.value), [4, 16])
+        XCTAssertEqual(note, "logs")
+    }
+
     func testIdleRecentDaysLeftUnbacked() {
         // The source's last reported day is 3 days before today: today and yesterday are idle.
         let lines = mappedLines(series([("2026-06-22", 5_000), ("2026-06-23", 7_000)]))

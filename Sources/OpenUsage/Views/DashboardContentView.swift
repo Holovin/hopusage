@@ -53,12 +53,14 @@ struct DashboardContentView: View {
             TotalSpendCard()
                 .padding(.bottom, density.dashboardCardSpacing)
         }
-        if layout.displayGroups.isEmpty {
+        let groups = layout.displayGroups
+        if groups.isEmpty {
             EmptyDashboardView {
                 withAnimation(Motion.modeSwitch) { layout.screen = .customize }
             }
         } else {
             WidgetGroupedListView(
+                groups: groups,
                 enablement: container.enablement,
                 reorderSpaceName: reorderSpaceName,
                 reorderLift: $reorderLift

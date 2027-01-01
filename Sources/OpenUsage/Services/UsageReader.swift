@@ -30,73 +30,64 @@ public struct UsageReader {
     private let defaults: UserDefaults
     private let providersOverride: [ProviderRuntime]?
     private let assembleAccounts: AccountAssembler?
+    private let waitForShell: @MainActor () async -> Void
 
     public init(userDefaults: UserDefaults) {
         self.defaults = userDefaults
         self.providersOverride = nil
         self.assembleAccounts = nil
+        self.waitForShell = { await LoginShellEnvironment.shared.waitForCapture() }
     }
 
-    init(userDefaults: UserDefaults, providers: [ProviderRuntime], assembleAccounts: AccountAssembler? = nil) {
+    init(
+        userDefaults: UserDefaults, providers: [ProviderRuntime], assembleAccounts: AccountAssembler? = nil,
+        waitForShell: @escaping @MainActor () async -> Void = {}
+    ) {
         self.defaults = userDefaults
         self.providersOverride = providers
         self.assembleAccounts = assembleAccounts
+        self.waitForShell = waitForShell
     }
 
     public func read(providerID requestedProviderID: String? = nil, force: Bool = false) async throws -> UsageReadResult {
-        // The launch account pass (see `ProviderAccountAssembly`): resolves each family's default
-        // account so cached snapshots are guarded — and refreshed ones stamped — with the correct
-        // account. Skipped when a test injects its own providers — they have no real homes to read.
-        //
-        // Warm the login-shell capture FIRST (off-main, one bounded subprocess). Identity-relevant
-        // keys are pinned to the persisted shell-environment snapshot, but a CLI spawned without the
-        // user's shell exports AND without a snapshot (the app never ran here) still needs the live
-        // capture warm before the identity read — a MainActor read never triggers the capture itself,
-        // so identity would read one home while the providers' off-main reads (which do trigger it)
-        // fetch usage from another. From an interactive terminal the capture is redundant but harmless.
-        if providersOverride == nil {
-            await LoginShellEnvironment.shared.waitForCapture()
-        }
         // Only the families the request names: `hopusage cursor` reads no Claude or Codex login, and
         // an unknown id fails without one. A full read (no id) still observes every family.
         let accountFamilies: Set<String> = requestedProviderID.map { id in
             let family = ProviderAccountID.family(of: id.lowercased())
             return ProviderAccountID.families.contains(family) ? [family] : []
         } ?? ProviderAccountID.families
+        // The first launch may have no saved shell exports. Identity and usage must see the same
+        // CLAUDE_CONFIG_DIR / CODEX_HOME, even when the answer comes entirely from the disk cache.
+        if !accountFamilies.isEmpty { await waitForShell() }
         let accountAssembly: ProviderAccountAssembly
         if let assembleAccounts {
             accountAssembly = await assembleAccounts(accountFamilies)
-        } else if providersOverride == nil {
+        } else if providersOverride == nil, !accountFamilies.isEmpty {
             accountAssembly = await ProviderAccountAssembly.make(
                 defaults: defaults, waitsForLoginShell: false, families: accountFamilies
             )
         } else {
             accountAssembly = ProviderAccountAssembly(identityKeysByCard: [:])
         }
-        let providers = providersOverride ?? ProviderCatalog.make(
+        let enablement = ProviderEnablementStore(defaults: defaults)
+        let requestedToken = requestedProviderID?.lowercased()
+        // Explicit reads include disabled cards. Only build descriptors here. The refresh engine resolves runtimes on a cache miss.
+        let includesProvider: @MainActor (String) -> Bool = { id in
+            guard let token = requestedToken else { return enablement.isEnabled(id) }
+            return id == token || ProviderAccountID.family(of: id) == token
+        }
+        let providers = providersOverride?.filter { includesProvider($0.provider.id) } ?? ProviderCatalog.registrations(
             defaults: defaults,
             claudeCards: accountAssembly.claudeCards,
             codex: accountAssembly.codex,
-            claudeIdentityKeys: accountAssembly.identityKeysByCard
+            claudeIdentityKeys: accountAssembly.identityKeysByCard,
+            including: includesProvider
         )
-        let registry = WidgetRegistry.from(providers)
-        let knownIDs = Set(registry.providers.map(\.id))
-        let enablement = ProviderEnablementStore(defaults: defaults)
-        // A requested id names cards by plain string matching — an exact card id, or a family id
-        // naming all of that family's cards — mirroring the local HTTP API exactly (see
-        // `LocalUsageAPI.State.matchingCardIDs`). Never resolved from runtime state: the same
-        // request names the same cards no matter who is logged in or what's enabled.
-        let requestedToken = requestedProviderID?.lowercased()
-        let matchedIDs: Set<String>? = requestedToken.map { token in
-            knownIDs.filter { $0 == token || ProviderAccountID.family(of: $0) == token }
-        }
-        if let requestedToken, let matchedIDs, matchedIDs.isEmpty {
+        if let requestedToken, providers.isEmpty {
             throw UsageReaderError.unknownProvider(requestedToken)
         }
-
-        let includesProvider: @MainActor (String) -> Bool = { id in
-            matchedIDs?.contains(id) ?? enablement.isEnabled(id)
-        }
+        let registry = WidgetRegistry.from(providers)
+        let knownIDs = Set(registry.providers.map(\.id))
         let cache = ProviderSnapshotCache(
             userDefaults: defaults, allowsPersistedFreshness: true,
             lockURL: ProviderSnapshotCache.sharedLockURL
@@ -114,8 +105,7 @@ public struct UsageReader {
             defaults: defaults,
             storageKey: "openusage.layout.v1"
         ).loadProviderOrder() ?? []
-        let orderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
-        let enabledOrderedIDs = orderedIDs.filter(includesProvider)
+        let enabledOrderedIDs = registry.orderedProviderIDs(savedOrder: savedOrder)
         let needsRefresh = force || enabledOrderedIDs.contains {
             cache.snapshot(providerID: $0) == nil || staleAccountStampIDs.contains($0)
         }
@@ -124,6 +114,7 @@ public struct UsageReader {
         var errors: [String: String] = [:]
 
         if needsRefresh {
+            if accountFamilies.isEmpty { await waitForShell() }
             let dataStore = WidgetDataStore(
                 registry: registry,
                 providers: providers,
@@ -138,19 +129,17 @@ public struct UsageReader {
                     followsDefaultHome: accountAssembly.cardsFollowingDefaultHome
                 )
             )
-            if let matchedIDs {
-                for providerID in orderedIDs.filter(matchedIDs.contains) {
-                    _ = await dataStore.refresh(providerID: providerID, force: force)
-                }
-            } else {
+            let pending = PendingJSONLWrites()
+            await PendingJSONLWrites.$current.withValue(pending) {
                 await dataStore.refreshAll(force: force)
             }
-            if providersOverride == nil {
-                await PersistentJSONLScanCaches.flushPendingWrites()
+            await pending.flush()
+            // A card can finish before another provider or a cache drain suspends this CLI read.
+            snapshots = dataStore.snapshots.filter { id, _ in
+                dataStore.localSnapshotRevisions[id] == cache.settingsRevision(for: id)
             }
-            snapshots = dataStore.snapshots
             errors = dataStore.providerErrors
-            warnings = orderedIDs
+            warnings = enabledOrderedIDs
                 .compactMap { id in errors[id].map { "\(id): \($0)" } }
         }
 

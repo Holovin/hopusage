@@ -520,7 +520,7 @@ final class ClaudeLogUsageScannerTests: XCTestCase {
             .write(to: session, atomically: true, encoding: .utf8)
 
         let second = await scanner.scan(now: now, pricing: pricing)
-        XCTAssertNil(second)
+        XCTAssertEqual(second?.series.daily, [], "A confirmed ownership change clears old usage")
     }
 
     func testOrganizationScanRecoversOnlyMatchingIndexedDesktopSessionsAndSubagents() async throws {
@@ -715,21 +715,24 @@ final class ClaudeLogUsageScannerTests: XCTestCase {
         let team = scanner(organization: "org-team")
 
         // Without a known default login, nobody claims the terminal session.
-        let unclaimedTokens = await tokens(personal)
-        XCTAssertNil(unclaimedTokens)
+        let unresolved = await personal.scopedScan(now: now, pricing: pricing)
+        XCTAssertNil(unresolved.history)
 
         // Terminal session and its subagent, but not the Desktop-indexed, Team-owned, or Swap sessions.
         try signIn(organization: "org-personal")
-        let personalTokens = await tokens(personal)
-        XCTAssertEqual(personalTokens, 110)
+        let initial = await personal.scopedScan(now: now, pricing: pricing)
+        let context = try XCTUnwrap(initial.context)
+        XCTAssertEqual(initial.history?.series.daily.first?.totalTokens, 110)
+        XCTAssertEqual(unresolved.context?.canReuse(context), true)
         // The Team card keeps its owned and indexed sessions without the terminal session.
         let teamTokens = await tokens(team)
         XCTAssertEqual(teamTokens, 3000)
 
         // Switching Claude Code's login while OpenUsage runs moves the claim on the next scan.
         try signIn(organization: "org-team")
-        let switchedPersonalTokens = await tokens(personal)
-        XCTAssertNil(switchedPersonalTokens)
+        let switched = await personal.scopedScan(now: now, pricing: pricing)
+        XCTAssertEqual(switched.history?.series.daily, [], "The store must not restore the previous 110 tokens")
+        XCTAssertEqual(switched.context?.canReuse(context), false)
         let switchedTeamTokens = await tokens(team)
         XCTAssertEqual(switchedTeamTokens, 3110)
 

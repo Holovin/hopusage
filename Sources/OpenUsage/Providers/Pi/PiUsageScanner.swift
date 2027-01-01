@@ -14,28 +14,17 @@ import Foundation
 /// Application Support, so refreshes and relaunches parse only changed session files. A single shared
 /// instance is used by every consuming provider, so pi's logs are parsed once rather than once per card.
 actor PiUsageScanner {
-    /// How a card prices a pi request that carries no cost of its own. Providers with their own
-    /// request rules (Codex's long-context and priority tiers) supply their estimator; the rest use
-    /// the shared pricing engine.
-    typealias CostEstimator = @Sendable (String, TokenBreakdown, Date) -> Double?
-    /// The card's Fallback Model: its name (for the tile's fallback note) and how it prices a request
-    /// whose own model has none. Applied only after a carried cost and the model's own rates.
-    typealias Fallback = (model: String, estimate: CostEstimator)
-
     static let shared = PiUsageScanner()
 
     private let environment: EnvironmentReading
     private let homeDirectory: @Sendable () -> URL
     private let scanner: IncrementalJSONLScanner<Entry>
 
+    static let tailParser = JSONLTailParser<Entry>.stateless(parseFile)
     private static let sharedScanner = IncrementalJSONLScanner<Entry>(
         logTag: LogTag.plugin("pi"),
         persistence: JSONLScanCachePersistence(namespace: "pi", schemaVersion: 1)
     )
-
-    static func flushPersistentCacheWrites() async {
-        await sharedScanner.flushPendingWrites()
-    }
 
     init(
         environment: EnvironmentReading = ProcessEnvironmentReader(),
@@ -62,33 +51,38 @@ actor PiUsageScanner {
         var reportedTotalTokens: Int
     }
 
+    struct Window: Hashable, Sendable {
+        let root: String
+        let since: Date
+    }
+
     /// Scan the last `daysBack` days of pi logs for one card. Returns nil when pi's sessions directory
     /// has no log files at all, so a provider with no pi usage folds in nothing.
     func scan(
         cardID: String, daysBack: Int = 30, now: Date = Date(), pricing: ModelPricing,
-        estimateCost: CostEstimator? = nil, fallback: Fallback? = nil
+        fallbackModel: String? = nil
     ) async -> LogUsageScan? {
         let directory = PiPaths.sessionsDirectory(environment: environment, homeDirectory: homeDirectory())
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         let cacheIdentity = directory.resolvingSymlinksInPath().path
-        let files = JSONLScanning.jsonlFiles(under: directory)
-        guard !files.isEmpty else {
-            _ = await scanner.items(
-                from: [], since: since, cacheIdentity: cacheIdentity, parse: Self.parseFile
-            )
-            return nil
+        let load = { @Sendable [scanner] () async -> JSONLRead<Entry>? in
+            let files = JSONLScanning.jsonlFiles(under: directory)
+            guard let read = await scanner.read(
+                from: files, since: since, cacheIdentity: cacheIdentity, tailParser: Self.tailParser
+            ), !files.isEmpty, !Task.isCancelled else { return nil }
+            return read.deduplicated(using: Self.dedup)
         }
-
-        guard let entries = await scanner.items(
-            from: files,
-            since: since,
-            cacheIdentity: cacheIdentity,
-            parse: Self.parseFile
-        ), !Task.isCancelled else { return nil }
-        return Self.aggregate(
-            entries: Self.dedup(entries), cardID: cardID, since: since, pricing: pricing,
-            estimateCost: estimateCost, fallback: fallback
-        )
+        let input: JSONLRead<Entry>?
+        if let batch = ProviderRefreshContext.batch {
+            input = await batch.piEntries.value(for: Window(root: cacheIdentity, since: since), read: load)
+        } else {
+            input = await load()
+        }
+        guard !Task.isCancelled else { return nil }
+        // Keep account attribution and prices private to the requesting provider.
+        return input?.history {
+            Self.aggregate(entries: $0, cardID: cardID, since: since, pricing: pricing, fallbackModel: fallbackModel)
+        }
     }
 
     // MARK: - Parsing
@@ -152,10 +146,10 @@ actor PiUsageScanner {
 
     /// Drop replayed lines that a forked/cloned session can duplicate under the same message id, keeping
     /// the first occurrence. Lines without an id are always kept.
-    static func dedup(_ entries: [Entry]) -> [Entry] {
+    static func dedup(_ entries: some Sequence<Entry>) -> [Entry] {
         var seen: Set<String> = []
         var out: [Entry] = []
-        out.reserveCapacity(entries.count)
+        out.reserveCapacity(entries.underestimatedCount)
         for entry in entries {
             if let id = entry.id, !seen.insert(id).inserted { continue }
             out.append(entry)
@@ -169,10 +163,10 @@ actor PiUsageScanner {
     /// is excluded from the totals and surfaced as the tile's unknown-model warning, matching the log
     /// scanners.
     static func aggregate(
-        entries: [Entry], cardID: String, since: Date, pricing: ModelPricing,
-        estimateCost: CostEstimator? = nil, fallback: Fallback? = nil
+        entries: some Sequence<Entry>, cardID: String, since: Date, pricing: ModelPricing,
+        fallbackModel: String? = nil
     ) -> LogUsageScan {
-        let estimate = estimateCost ?? { model, tokens, _ in pricing.estimatedCostDollars(model: model, tokens: tokens) }
+        var rates = CodexUsagePricing.ScanRates(pricing: pricing, fallbackModel: fallbackModel)
         var accumulator = DailyUsageAccumulator()
         for entry in entries where entry.cardID == cardID && entry.timestamp >= since {
             let day = accumulator.dayKey(from: entry.timestamp)
@@ -180,27 +174,26 @@ actor PiUsageScanner {
             let modelName = trimmedModel ?? ModelUsageEntry.unattributedModelName
 
             let cost: Double
-            var fallbackModel: String?
+            var usedFallback: String?
             if cardID == "codex", CodexUsagePricing.isFreeAutoReview(model: modelName, at: entry.timestamp) {
-                // A carried estimate must not charge for free ChatGPT auto-review requests.
                 cost = 0
             } else if let carried = entry.carriedCost, carried > 0 {
                 cost = carried
-            } else if let model = trimmedModel, let estimated = estimate(model, entry.tokens, entry.timestamp) {
-                cost = estimated
+            } else if let model = trimmedModel, cardID == "codex" {
+                let quote = rates.quote(for: model, at: entry.timestamp)
+                if quote.unknown, entry.reportedTotalTokens > 0 { accumulator.addUnknownModel(day: day, model: model) }
+                guard let estimate = quote.cost(entry.tokens, at: entry.timestamp) else { continue }
+                cost = estimate
+                usedFallback = quote.fallbackModel
+            } else if let model = trimmedModel, let estimate = pricing.estimatedCostDollars(model: model, tokens: entry.tokens) {
+                cost = estimate
             } else {
-                if let model = trimmedModel, entry.reportedTotalTokens > 0 {
-                    accumulator.addUnknownModel(day: day, model: model)
-                }
-                // The warning stays; the selected fallback only adds an estimate to the totals.
-                guard let model = trimmedModel, let fallback,
-                      let estimated = fallback.estimate(model, entry.tokens, entry.timestamp) else { continue }
-                cost = estimated
-                fallbackModel = fallback.model
+                if let model = trimmedModel, entry.reportedTotalTokens > 0 { accumulator.addUnknownModel(day: day, model: model) }
+                continue
             }
             accumulator.add(
                 day: day, tokens: entry.reportedTotalTokens, cost: cost, model: modelName,
-                fallbackPricingModel: fallbackModel
+                fallbackPricingModel: usedFallback
             )
         }
         return accumulator.build()

@@ -48,11 +48,20 @@ final class ZeroRowsTests: XCTestCase {
             registry: registry, defaults: defaults, storageKey: "layout",
             defaultMetricIDs: metricIDs, defaultExpandedMetricIDs: expandedIDs
         )
-        let group = try XCTUnwrap(layout.displayGroups.first).hidingZeroRows(layout: layout, dataStore: data)
+        let group = try XCTUnwrap(layout.displayGroups.first)
+        _ = layout.setProviderExpanded(false, for: provider.id)
+        let collapsed = group.resolved(layout: layout, dataStore: data)
+        XCTAssertTrue(collapsed.onDemand.isEmpty)
+        XCTAssertEqual(ShareCardRenderer.cards(dataStore: data, layout: layout).first?.rows, collapsed.visibleData)
+        _ = layout.setProviderExpanded(true, for: provider.id)
+        let expanded = group.resolved(layout: layout, dataStore: data)
+        XCTAssertEqual(collapsed.visibleData, expanded.always.map(\.data))
+        XCTAssertEqual(collapsed.hasExpandedMetrics, !expanded.onDemand.isEmpty)
+        XCTAssertEqual(ShareCardRenderer.cards(dataStore: data, layout: layout).first?.rows, expanded.visibleData)
         for id in metricIDs {
             XCTAssertTrue(layout.isMetricEnabled(id), "hiding a row must not switch \(id) off")
         }
-        return (group.alwaysShownWidgets.map(\.descriptorID), group.expandedWidgets.map(\.descriptorID))
+        return (expanded.always.map(\.descriptor.id), expanded.onDemand.map(\.descriptor.id))
     }
 
     func testResetsRowIsHiddenAtZeroOnly() async throws {
@@ -72,6 +81,12 @@ final class ZeroRowsTests: XCTestCase {
     func testUnknownValuesKeepTheirRows() async throws {
         let shown = try await shownIDs(credits: nil, resets: nil)
         XCTAssertEqual(shown.always, [creditsID, resetsID, todayID])
+    }
+
+    func testOnDemandCaretStaysWhenOnlyOneOfTwoOptionalRowsIsVisible() async throws {
+        let shown = try await shownIDs(credits: 0, resets: 1, expandedIDs: [creditsID, resetsID])
+        XCTAssertEqual(shown.always, [todayID])
+        XCTAssertEqual(shown.expanded, [resetsID])
     }
 
     func testCardHasNoOnDemandRowsWhenAllOfThemAreHidden() async throws {

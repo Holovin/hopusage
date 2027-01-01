@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class GrokProvider: ProviderRuntime {
-    let provider = Provider(
+final class GrokProvider: SingleCardProvider {
+    static let card = Provider(
         id: "grok",
         displayName: "Grok",
         icon: .providerMark("grok"),
@@ -31,7 +31,7 @@ final class GrokProvider: ProviderRuntime {
         self.pricing = pricing
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "grok.weekly", provider: provider, title: "Weekly", metricLabel: "Weekly limit")
                 .exportingLimit("weekly", unit: "percent"),
@@ -119,21 +119,8 @@ final class GrokProvider: ProviderRuntime {
         // older turns without a carried cost use the shared pricing store.
         var usageHistory: ProviderUsageHistory?
         if let scan = await logUsageScanner.scan(daysBack: 30, now: now(), pricing: await pricing()) {
-            usageHistory = ProviderUsageHistory(
-                series: scan.series,
-                modelUsage: scan.modelUsage,
-                unknownModelsByDay: scan.unknownModelsByDay
-            )
-            SpendTileMapper.appendTokenUsage(
-                scan.series,
-                to: &mapped.lines,
-                now: now(),
-                unknownModelsByDay: scan.unknownModelsByDay,
-                modelUsage: scan.modelUsage,
-                modelSourceNote: "From your Grok logs (estimated)"
-            )
-            SpendTileMapper.appendUsageTrend(scan.series, to: &mapped.lines, now: now(),
-                                             note: "From your Grok logs (estimated)")
+            usageHistory = scan
+            SpendTileMapper.appendHistory(scan, to: &mapped.lines, now: now(), note: "From your Grok logs (estimated)")
         }
 
         return ProviderSnapshot.make(

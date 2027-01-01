@@ -18,7 +18,7 @@ struct TotalSpendCard: View {
     @AppStorage(TotalSpendSetting.periodKey) private var periodRawValue = TotalSpendPeriod.today.rawValue
     /// The selected metric (Cost / Cost/MTok / Tokens) survives the same way.
     @AppStorage(TotalSpendSetting.metricKey) private var metricRawValue = TotalSpendMetric.cost.rawValue
-    @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
+    @CardDensity private var density
 
     private var period: TotalSpendPeriod {
         TotalSpendPeriod(rawValue: periodRawValue) ?? .today
@@ -211,7 +211,7 @@ struct TotalSpendCard: View {
 struct TotalSpendRingContent: View {
     let projection: TotalSpendProjection
 
-    @AppStorage(DensitySetting.key) private var density = DensitySetting.regular
+    @CardDensity private var density
 
     private static let ringDiameter: CGFloat = 104
 

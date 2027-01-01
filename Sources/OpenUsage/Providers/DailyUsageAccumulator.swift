@@ -89,6 +89,15 @@ struct DailyUsageAccumulator {
     static func merged(_ scans: [LogUsageScan?]) -> LogUsageScan? {
         let present = scans.compactMap { $0 }
         guard !present.isEmpty else { return nil }
+        if present.count == 1, var scan = present.first, let days = scan.modelUsage?.daily,
+           days.count == scan.series.daily.count {
+            // A built scan is already sorted and grouped. Preserve the merge's exact floating-point
+            // addition order (by model, not request) without building and sorting a second set of maps.
+            for (index, day) in days.enumerated() where day.models.count > 1 {
+                scan.series.daily[index].costUSD = day.models.reduce(0.0) { $0 + ($1.costUSD ?? 0) }
+            }
+            return scan
+        }
         var accumulator = DailyUsageAccumulator()
         for scan in present {
             for (day, models) in scan.fallbackPricingModelsByDay ?? [:] {
@@ -108,7 +117,9 @@ struct DailyUsageAccumulator {
                 }
             }
         }
-        return accumulator.build()
+        var merged = accumulator.build()
+        if present.contains(where: { $0.hasReadFailures == true }) { merged.hasReadFailures = true }
+        return merged
     }
 
     /// Note a model with no known price that carried tokens. The warning remains even when an

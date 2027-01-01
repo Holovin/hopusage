@@ -56,6 +56,7 @@ final class LocalUsageServerSendSlotTests: XCTestCase {
 
         func start(queue: DispatchQueue) {}
         func receive(maximumLength: Int, completion: @escaping @Sendable (Data?, Bool, Bool) -> Void) {
+            guard !request.isEmpty else { return }
             completion(Data(request.utf8), false, false)
         }
         func send(_ data: Data, completion: @escaping @Sendable () -> Void) {
@@ -77,8 +78,24 @@ final class LocalUsageServerSendSlotTests: XCTestCase {
         for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
+    func testNoRequestHeadReleasesTheSlotWithoutSending() {
+        let clock = ManualDelayScheduler()
+        let server = LocalUsageServer(scheduler: clock.scheduler) {
+            LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:])
+        }
+        let connection = SlowConnection(request: "")
+        server.accept(connection)
+        XCTAssertEqual(server.slots.inUse, 1)
+        clock.advance(by: .seconds(LocalUsageServer.headTimeout))
+        XCTAssertEqual(server.slots.inUse, 0)
+        XCTAssertEqual(connection.cancelCount, 1)
+        XCTAssertEqual(connection.sendCount, 0)
+        XCTAssertEqual(clock.pendingCount, 0)
+    }
+
     func testTheSlotIsHeldUntilTheSendCompletesAndReleasedOnce() async {
-        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let clock = ManualDelayScheduler()
+        let server = LocalUsageServer(scheduler: clock.scheduler) { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
         let connection = SlowConnection()
 
         server.accept(connection)
@@ -91,8 +108,8 @@ final class LocalUsageServerSendSlotTests: XCTestCase {
         XCTAssertEqual(server.slots.inUse, 0, "the slot is released once the send finished")
         XCTAssertEqual(connection.cancelCount, 1)
 
-        // The head timeout firing later finds nothing to release.
-        try? await Task.sleep(for: .seconds(LocalUsageServer.headTimeout + 0.2))
+        XCTAssertEqual(clock.pendingCount, 0)
+        clock.advance(by: .seconds(LocalUsageServer.headTimeout))
         XCTAssertEqual(server.slots.inUse, 0)
         XCTAssertEqual(connection.sendCount, 1)
     }
@@ -128,18 +145,22 @@ final class LocalUsageServerSendSlotTests: XCTestCase {
     }
 
     func testAClientThatNeverReadsLosesItsSlotAfterTheSendTimeout() async throws {
-        let server = LocalUsageServer { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
+        let clock = ManualDelayScheduler()
+        let server = LocalUsageServer(scheduler: clock.scheduler) { LocalUsageAPI.State(enabledOrderedIDs: [], knownIDs: [], snapshots: [:]) }
         let connection = SlowConnection()
         server.accept(connection)
         await settle { connection.isSending }
 
-        try await Task.sleep(for: .seconds(LocalUsageServer.sendTimeout + 0.3))
+        XCTAssertTrue(connection.isSending)
+        XCTAssertEqual(clock.pendingCount, 1, "the head watchdog has been cancelled")
+        clock.advance(by: .seconds(LocalUsageServer.sendTimeout))
 
         XCTAssertEqual(server.slots.inUse, 0)
         XCTAssertEqual(connection.cancelCount, 1)
         // NWConnection completes a cancelled send; that late completion releases nothing more.
         connection.completeSend()
-        await settle { false }
+        await Task.yield()
+        XCTAssertEqual(clock.pendingCount, 0)
         XCTAssertEqual(server.slots.inUse, 0)
     }
 }

@@ -82,10 +82,6 @@ actor CodexLogUsageScanner {
         persistence: JSONLScanCachePersistence(namespace: "codex", schemaVersion: 7)
     )
 
-    static func flushPersistentCacheWrites() async {
-        await sharedScanner.flushPendingWrites()
-    }
-
     init(
         environment: EnvironmentReading = ProcessEnvironmentReader(),
         homeDirectory: @escaping @Sendable () -> URL = { FileManager.default.homeDirectoryForCurrentUser },
@@ -123,25 +119,25 @@ actor CodexLogUsageScanner {
             return nil
         }
 
-        guard let events = await scanner.items(
+        guard let read = await scanner.read(
             from: files,
             since: since,
             cacheIdentity: identity,
             tailParser: Self.tailParser
         ), !Task.isCancelled else { return nil }
-        return Self.aggregate(events: events, since: since, pricing: pricing, fallbackModel: fallbackModel)
+        return read.history { Self.aggregate(events: $0, since: since, pricing: pricing, fallbackModel: fallbackModel) }
     }
 
     // MARK: - Discovery
 
-    func allHomes() -> CodexLogHomes {
+    nonisolated func allHomes() -> CodexLogHomes {
         let homes = codexHomes()
         return CodexLogHomes(read: homes, cache: homes)
     }
 
     /// `CODEX_HOME` entries (comma-separated) when set, else `~/.codex` — same as ccusage — plus the
     /// discovered homes handed in.
-    func codexHomes() -> [URL] {
+    nonisolated func codexHomes() -> [URL] {
         let extra = additionalHomes.map { URL(fileURLWithPath: expandHome($0)) }
         if let raw = environment.value(for: "CODEX_HOME")?.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty {

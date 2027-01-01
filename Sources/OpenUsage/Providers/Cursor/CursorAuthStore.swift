@@ -47,7 +47,7 @@ struct CursorAuthStore: Sendable {
     var now: @Sendable () -> Date
 
     init(
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteAccessing = SystemSQLite(),
         keychain: KeychainAccessing = SecurityKeychainAccessor(),
         now: @escaping @Sendable () -> Date = Date.init
     ) {
@@ -57,53 +57,29 @@ struct CursorAuthStore: Sendable {
     }
 
     func loadAuthState() -> CursorAuthState? {
-        let sqliteAccessToken = readStateValue(Self.accessTokenKey)
-        let sqliteRefreshToken = readStateValue(Self.refreshTokenKey)
-        let sqliteMembershipType = readStateValue(Self.membershipTypeKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        let stored = readState()
+        let access = stored[Self.accessTokenKey]
+        let refresh = stored[Self.refreshTokenKey]
+        let membership = stored[Self.membershipTypeKey]?.lowercased()
 
-        let keychainAccessToken = readKeychainValue(Self.keychainAccessTokenService)
-        let keychainRefreshToken = readKeychainValue(Self.keychainRefreshTokenService)
-
-        let hasSQLiteAuth = sqliteAccessToken != nil || sqliteRefreshToken != nil
-        let hasKeychainAuth = keychainAccessToken != nil || keychainRefreshToken != nil
-
-        if hasSQLiteAuth {
-            let sqliteSubject = Self.tokenSubject(sqliteAccessToken)
-            let keychainSubject = Self.tokenSubject(keychainAccessToken)
-            let subjectsDiffer = sqliteSubject != nil && keychainSubject != nil && sqliteSubject != keychainSubject
-            if hasKeychainAuth, sqliteMembershipType == "free", subjectsDiffer {
-                // SQLite looks like a free account for a different subject; do not carry that
-                // membership onto the keychain session.
-                return CursorAuthState(
-                    accessToken: keychainAccessToken,
-                    refreshToken: keychainRefreshToken,
-                    membershipType: nil,
-                    source: .keychain
-                )
+        if access != nil || refresh != nil {
+            // Only a Free login with a known, different subject can be displaced by Keychain.
+            if membership == "free", let subject = Self.tokenSubject(access),
+               let other = readKeychainValue(Self.keychainAccessTokenService),
+               let otherSubject = Self.tokenSubject(other), subject != otherSubject {
+                return keychainState(access: other)
             }
-
-            return CursorAuthState(
-                accessToken: sqliteAccessToken,
-                refreshToken: sqliteRefreshToken,
-                membershipType: sqliteMembershipType,
-                source: .sqlite
-            )
+            return CursorAuthState(accessToken: access, refreshToken: refresh,
+                                   membershipType: membership, source: .sqlite)
         }
+        return keychainState(access: readKeychainValue(Self.keychainAccessTokenService))
+    }
 
-        if hasKeychainAuth {
-            // Keychain-only auth has no proven link to the state-DB membership row; leave it unset
-            // rather than attaching another account's stripeMembershipType.
-            return CursorAuthState(
-                accessToken: keychainAccessToken,
-                refreshToken: keychainRefreshToken,
-                membershipType: nil,
-                source: .keychain
-            )
-        }
-
-        return nil
+    private func keychainState(access: String?) -> CursorAuthState? {
+        let refresh = readKeychainValue(Self.keychainRefreshTokenService)
+        guard access != nil || refresh != nil else { return nil }
+        // A membership from SQLite has no proven link to this subject.
+        return CursorAuthState(accessToken: access, refreshToken: refresh, membershipType: nil, source: .keychain)
     }
 
     func needsRefresh(_ accessToken: String?) -> Bool {
@@ -156,11 +132,22 @@ struct CursorAuthStore: Sendable {
         }
     }
 
-    private func readStateValue(_ key: String) -> String? {
-        let sql = "SELECT value FROM ItemTable WHERE key = '\(Self.sqlEscaped(key))' LIMIT 1;"
-        guard let value = try? sqlite.queryValue(path: Self.stateDBPath, sql: sql) else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+    /// One SQLite snapshot prevents combining rows from opposite sides of a login change.
+    private func readState() -> [String: String] {
+        let keys = [Self.accessTokenKey, Self.refreshTokenKey, Self.membershipTypeKey]
+        let sql = """
+        SELECT json_group_object(key, CAST(value AS TEXT)) FROM ItemTable
+        WHERE key IN (\(keys.map { "'\(Self.sqlEscaped($0))'" }.joined(separator: ", "))) AND value IS NOT NULL;
+        """
+        do {
+            guard let json = try sqlite.queryValue(path: Self.stateDBPath, sql: sql) else { return [:] }
+            return try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+                .compactMapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+        } catch {
+            // A SQLite diagnostic can contain credentials. Log only the affected source.
+            AppLog.warn(LogTag.auth("cursor"), "Could not read the state database. Checking Keychain.")
+            return [:]
+        }
     }
 
     private func writeStateValue(_ key: String, _ value: String) throws {

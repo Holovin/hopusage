@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class DevinProvider: ProviderRuntime {
-    let provider = Provider(
+final class DevinProvider: SingleCardProvider {
+    static let card = Provider(
         id: "devin",
         displayName: "Devin",
         icon: .providerMark("devin"),
@@ -25,7 +25,7 @@ final class DevinProvider: ProviderRuntime {
         self.now = now
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "devin.daily", provider: provider, title: "Daily", metricLabel: "Daily quota")
                 .exportingLimit("daily", unit: "percent"),

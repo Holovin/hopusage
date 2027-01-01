@@ -64,6 +64,75 @@ final class JSONLScanCacheStoreTests: XCTestCase {
         }
     }
 
+    func testInitialLoadDoesNotOpenExpiredOrOtherCardsRecords() async throws {
+        let persistence = makePersistence()
+        let now = Date()
+        let recent = try makeIntegerFiles(range: 1..<3, prefix: "new", in: base, mtime: now)
+        let old = try writeSource("0", to: base.appendingPathComponent("old.jsonl"),
+                                  mtime: now.addingTimeInterval(-3600))
+        let seed = IncrementalJSONLScanner<Int>(persistence: persistence)
+        _ = await seed.items(from: recent + [old], since: .distantPast, cacheIdentity: "home", parse: ParseCounter().parse)
+        await seed.flushPendingWrites()
+        let cutoff = now.addingTimeInterval(-60)
+        // A missing expired record must not be decoded or reported as corrupt.
+        let url = JSONLScanCachePaths.recordURL(
+            persistence: persistence, identity: "home", fileName: JSONLScanCachePaths.recordFileName(path: old.path)
+        )
+        try FileManager.default.removeItem(at: url)
+        let snapshot = try XCTUnwrap(JSONLScanCacheWriter.shared.load(
+            persistence: persistence, identity: "home", itemType: Int.self,
+            requestedPaths: [recent[0].path, old.path], since: cutoff
+        ))
+        XCTAssertEqual(Array(snapshot.files.keys), [recent[0].path])
+        XCTAssertEqual(Array(snapshot.expiredRecords.keys), [old.path])
+        XCTAssertEqual(Array(snapshot.deferredRecords.keys), [recent[1].path])
+        XCTAssertTrue(snapshot.invalidRecords.isEmpty)
+        let cold = IncrementalJSONLScanner<Int>(persistence: persistence)
+        let parser = ParseCounter()
+        for file in recent {
+            let values = await cold.items(from: [file], since: cutoff, cacheIdentity: "home", parse: parser.parse)
+            XCTAssertEqual(values?.count, 1)
+        }
+        XCTAssertEqual(parser.count, 0)
+        await cold.flushPendingWrites()
+        let after = try JSONLScanCacheWriter.shared.load(persistence: persistence, identity: "home", itemType: Int.self)
+        XCTAssertEqual(after?.manifest.files.count, 2)
+    }
+
+    func testDeferredLoadUsesOnlyRequestedPathsUntilAnotherWriterReplacesTheManifest() async throws {
+        let persistence = makePersistence()
+        let now = Date()
+        let files = try makeIntegerFiles(range: 1..<5, prefix: "input", in: base, mtime: now)
+        let seed = IncrementalJSONLScanner<Int>(persistence: persistence)
+        _ = await seed.items(from: files, since: .distantPast, cacheIdentity: "home", parse: ParseCounter().parse)
+        await seed.flushPendingWrites()
+        let reader = JSONLScanCacheWriter.shared
+        let first = try XCTUnwrap(reader.load(
+            persistence: persistence, identity: "home", itemType: Int.self, requestedPaths: [files[0].path]
+        ))
+        XCTAssertFalse(first.reusedManifest)
+        XCTAssertEqual(first.deferredRecords.count, 3)
+        let next = try XCTUnwrap(reader.load(
+            persistence: persistence, identity: "home", itemType: Int.self,
+            requestedPaths: [files[1].path], previous: first.index
+        ))
+        XCTAssertTrue(next.reusedManifest)
+        XCTAssertTrue(next.deferredRecords.isEmpty, "Do not revisit unrequested metadata")
+        XCTAssertEqual(next.files[files[1].path]?.items, [2])
+
+        let changed = try writeSource("333", to: URL(fileURLWithPath: files[2].path), mtime: now.addingTimeInterval(1))
+        let cli = IncrementalJSONLScanner<Int>(persistence: persistence)
+        _ = await cli.items(from: [changed], since: .distantPast, cacheIdentity: "home", parse: ParseCounter().parse)
+        await cli.flushPendingWrites()
+        let latest = try XCTUnwrap(reader.load(
+            persistence: persistence, identity: "home", itemType: Int.self,
+            requestedPaths: [changed.path], previous: first.index
+        ))
+        XCTAssertFalse(latest.reusedManifest)
+        XCTAssertEqual(latest.files[changed.path]?.items, [333])
+        XCTAssertEqual(latest.deferredRecords.count, 3)
+    }
+
     func testWriterRejectsAStaleUpsertAfterTheSourceChanges() async throws {
         let persistence = makePersistence()
         let sourceURL = base.appendingPathComponent("usage.jsonl")
@@ -80,6 +149,36 @@ final class JSONLScanCacheStoreTests: XCTestCase {
 
         XCTAssertTrue(result.manifest.files.isEmpty)
         XCTAssertTrue(result.acceptedUpsertPaths.isEmpty)
+        XCTAssertEqual(result.staleUpsertPaths, [stale.path])
+    }
+
+    func testWriterRejectsAReplacementEvenWhenSizeAndDateMatch() async throws {
+        let url = base.appendingPathComponent("same.jsonl")
+        let mtime = Date(timeIntervalSince1970: 2_000)
+        _ = try writeSource("old", to: url, mtime: mtime)
+        let stale = try XCTUnwrap(JSONLScanning.regularFile(at: url))
+        let batch = makeBatch(persistence: makePersistence(), identity: "home", file: stale,
+                              recordData: Data("old".utf8))
+        _ = try writeSource("new", to: url, mtime: mtime)
+        let result = try await JSONLScanCacheWriter().commit(batch)
+        XCTAssertTrue(result.manifest.files.isEmpty)
+        XCTAssertEqual(result.staleUpsertPaths, [stale.path])
+    }
+
+    func testAChangedSourceBetweenScanAndCommitIsNotRetriedUntilReparsed() async throws {
+        let url = base.appendingPathComponent("changing.jsonl")
+        let file = try writeSource("1", to: url, mtime: Date(timeIntervalSince1970: 2_000))
+        let scanner = IncrementalJSONLScanner<Int>(persistence: makePersistence(writeDebounce: .seconds(30)))
+        let parser = ParseCounter()
+        _ = await scanner.items(from: [file], since: .distantPast, cacheIdentity: "home", parse: parser.parse)
+        let newer = try writeSource("22", to: url, mtime: Date(timeIntervalSince1970: 3_000))
+        await scanner.flushPendingWrites()
+        let pending = await scanner.pendingUpsertCountForTesting(identity: "home")
+        XCTAssertEqual(pending, 0)
+        let items = await scanner.items(from: [newer], since: .distantPast, cacheIdentity: "home", parse: parser.parse)
+        XCTAssertEqual(items, [22])
+        XCTAssertEqual(parser.count, 2)
+        await scanner.flushPendingWrites()
     }
 
     func testStaleRemovalDoesNotDeleteANewerPathUpdate() async throws {
@@ -379,6 +478,7 @@ final class JSONLScanCacheStoreTests: XCTestCase {
         let metadata = JSONLScanCacheFileMetadata(
             size: file.size,
             mtime: file.mtime,
+            version: file.version,
             recordFileName: JSONLScanCachePaths.recordFileName(path: file.path)
         )
         return JSONLScanCacheWriteBatch(

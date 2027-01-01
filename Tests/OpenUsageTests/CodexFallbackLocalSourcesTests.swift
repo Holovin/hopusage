@@ -8,10 +8,10 @@ import XCTest
 final class CodexFallbackLocalSourcesTests: XCTestCase {
     private let reference = "gpt-5.6-sol"
     private let now = OpenUsageISO8601.date(from: "2099-02-20T16:00:00.000Z")!
-    private var tempDir: URL!
+    private nonisolated let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("codex-fallback-\(UUID().uuidString)")
 
     override func setUpWithError() throws {
-        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("codex-fallback-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir.appendingPathComponent("sessions/s"), withIntermediateDirectories: true)
     }
 
@@ -75,7 +75,7 @@ final class CodexFallbackLocalSourcesTests: XCTestCase {
     }
 
     func testUnknownPiAndOpenCodeModelsUseTheSelectedFallback() async throws {
-        let snapshot = await try provider(fallback: reference).refresh()
+        let snapshot = try await provider(fallback: reference).refresh()
         let models = try models(snapshot)
 
         // 100 input × $5/M + 50 output × $30/M.
@@ -88,7 +88,7 @@ final class CodexFallbackLocalSourcesTests: XCTestCase {
     }
 
     func testNoneKeepsUnknownPiAndOpenCodeModelsOutOfTheTotals() async throws {
-        let snapshot = await try provider(fallback: nil).refresh()
+        let snapshot = try await provider(fallback: nil).refresh()
         let models = try models(snapshot)
 
         XCTAssertNil(models["unlisted-pi"])
@@ -104,7 +104,7 @@ final class CodexFallbackLocalSourcesTests: XCTestCase {
         )
         let scan = PiUsageScanner.aggregate(
             entries: [entry], cardID: "codex", since: .distantPast, pricing: pricing(),
-            fallback: (reference, { _, _, _ in 1 })
+            fallbackModel: reference
         )
         XCTAssertEqual(scan.series.daily.first?.costUSD, 0)
         XCTAssertNil(scan.fallbackPricingModelsByDay)

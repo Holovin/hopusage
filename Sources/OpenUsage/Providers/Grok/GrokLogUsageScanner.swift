@@ -20,14 +20,11 @@ actor GrokLogUsageScanner {
         var carriedCost: Double?
     }
 
+    static let tailParser = JSONLTailParser<Entry>.stateless(parseFile)
     private static let sharedScanner = IncrementalJSONLScanner<Entry>(
         logTag: LogTag.plugin("grok"),
         persistence: JSONLScanCachePersistence(namespace: "grok", schemaVersion: 1)
     )
-
-    static func flushPersistentCacheWrites() async {
-        await sharedScanner.flushPendingWrites()
-    }
 
     init(
         environment: EnvironmentReading = ProcessEnvironmentReader(),
@@ -47,21 +44,14 @@ actor GrokLogUsageScanner {
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         // Child sessions can contain usage absent from their coordinator. Include every ledger;
         // dedup below removes replayed events by event ID and model, not by session kind or totals.
-        let files = JSONLScanning.jsonlFiles(under: directory)
-            .filter { URL(fileURLWithPath: $0.path).lastPathComponent == "updates.jsonl" }
-
-        guard !files.isEmpty else {
-            _ = await scanner.items(from: [], since: since, cacheIdentity: identity, parse: Self.parseFile)
-            return nil
-        }
-
-        guard let entries = await scanner.items(
+        let files = JSONLScanning.jsonlFiles(under: directory, named: "updates.jsonl")
+        guard let read = await scanner.read(
             from: files,
             since: since,
             cacheIdentity: identity,
-            parse: Self.parseFile
-        ), !Task.isCancelled else { return nil }
-        return Self.aggregate(entries: Self.dedup(entries), since: since, pricing: pricing)
+            tailParser: Self.tailParser
+        ), !files.isEmpty, !Task.isCancelled else { return nil }
+        return read.history { Self.aggregate(entries: Self.dedup($0), since: since, pricing: pricing) }
     }
 
     private func grokHome() -> URL {
@@ -167,7 +157,7 @@ actor GrokLogUsageScanner {
 
     // MARK: - Deduplication and aggregation
 
-    static func dedup(_ entries: [Entry]) -> [Entry] {
+    static func dedup(_ entries: some Sequence<Entry>) -> [Entry] {
         var seen: Set<String> = []
         return entries.filter { entry in
             guard let eventID = entry.eventID else { return true }

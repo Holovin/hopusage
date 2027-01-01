@@ -1,4 +1,6 @@
 import Foundation
+import XCTest
+@testable import OpenUsage
 
 final class ConcurrencyProbe: @unchecked Sendable {
     private let lock = NSLock()
@@ -89,5 +91,43 @@ extension BlockingParser where Item == Int {
     /// The one-integer-per-file shape the scanner fixtures write.
     convenience init() {
         self.init { String(data: $0, encoding: .utf8).flatMap(Int.init).map { [$0] } }
+    }
+}
+
+extension IncrementalJSONLScannerTests {
+    func makeDirectory(_ suffix: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OpenUsageScanner\(suffix)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    func makePersistence(in directory: URL, schemaVersion: Int = 1) -> JSONLScanCachePersistence {
+        JSONLScanCachePersistence(
+            namespace: "test",
+            schemaVersion: schemaVersion,
+            directory: directory.appendingPathComponent("cache"),
+            writeDebounce: .milliseconds(1)
+        )
+    }
+
+    func makeFile(named name: String, contents: String, in directory: URL, mtime: Date) throws
+        -> JSONLScanning.DiscoveredFile
+    {
+        let url = directory.appendingPathComponent(name)
+        let data = Data(contents.utf8)
+        try data.write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: url.path)
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        return JSONLScanning.DiscoveredFile(
+            path: url.path,
+            size: try XCTUnwrap(values.fileSize),
+            mtime: try XCTUnwrap(values.contentModificationDate)
+        )
+    }
+
+    func modificationDate(of url: URL) throws -> Date {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try XCTUnwrap(attributes[.modificationDate] as? Date)
     }
 }

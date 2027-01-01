@@ -24,7 +24,7 @@ final class AppContainer {
     let notificationSettings: NotificationSettingsStore
     /// Anonymous usage telemetry (mandatory daily activity and crashes, optional provider rollups).
     /// Exposed so Settings can toggle extra analytics and termination can flush queued events.
-    let telemetry: TelemetryRecorder
+    let telemetry: TelemetryRecorder?
     /// Source of truth for the popover's transparency: the persisted Increase Transparency toggle, the
     /// ephemeral secret-code easter-egg state, and the system accessibility flags it yields to. Read by both
     /// the SwiftUI surface and the AppKit panel (`StatusItemController`).
@@ -93,6 +93,7 @@ final class AppContainer {
             cache: ProviderSnapshotCache(lockURL: ProviderSnapshotCache.sharedLockURL),
             isProviderEnabled: { [enablement] in enablement.isEnabled($0) },
             orderedDescriptors: { [layout] in layout.visiblePlaced.compactMap { layout.descriptor(for: $0) } },
+            shownDescriptors: { [layout] in layout.shownDescriptors(for: $0) },
             notificationSettings: { notificationSettings },
             providerIdentityKeys: accountAssembly.identityKeysByCard,
             currentIdentityKey: ProviderOwnerResolver.live(
@@ -135,6 +136,30 @@ final class AppContainer {
         self.dataStore = dataStore
         self.iCloudSync = iCloudSync
 
+        self.resetClaims = Self.makeResetClaims(providers: providers, dataStore: dataStore)
+        self.telemetry = Self.makeTelemetry(registry: registry, enablement: enablement, layout: layout, dataStore: dataStore)
+        self.transparency = PopoverTransparencyStore()
+        self.privacy = MenuBarPrivacyStore()
+        self.localAPI = LocalUsageServer(state: { [layout, enablement, dataStore] in
+            LocalUsageAPI.State(
+                enabledOrderedIDs: layout.orderedProviderIDs().filter { enablement.isEnabled($0) },
+                knownIDs: Set(registry.providers.map(\.id)),
+                snapshots: dataStore.snapshots,
+                limitDescriptors: registry.limitDescriptorsByProvider,
+                errors: dataStore.providerErrors
+            )
+        })
+        localAPI.start()
+        // Become the notification-center delegate so banners show while frontmost — a menu-bar accessory
+        // effectively always is. Notification authorization is requested the first time a trigger is
+        // turned on in Settings, not at launch — triggers default off. No-op under tests.
+        AppNotifications.shared.registerAsDelegate()
+    }
+
+    static func makeResetClaims(
+        providers: [ProviderRuntime], dataStore: WidgetDataStore
+    ) -> [String: any ResetClaimService] {
+        guard ResetClaims.isEnabled else { return [:] }
         // The resets popover's claim services, sharing each provider's credential loading and HTTP
         // client so the claim's auth can't drift from the provider's. A claim forces a refresh so the
         // meters and reset count reconcile before the popover shows its result.
@@ -155,8 +180,15 @@ final class AppContainer {
                 await ResetClaimRefresh.run(dataStore: dataStore, providerID: id, tag: "claude")
             })
         }
-        self.resetClaims = resetClaims
+        return resetClaims
+    }
 
+    static func makeTelemetry(
+        registry: WidgetRegistry, enablement: ProviderEnablementStore, layout: LayoutStore, dataStore: WidgetDataStore
+    ) -> TelemetryRecorder? {
+        // Fork: no installation ID, counters, layout snapshots or callbacks while disabled.
+        #if HOPUSAGE_UPSTREAM_SDKS
+        guard TelemetryConfig.isEnabled else { return nil }
         // Anonymous usage telemetry (mandatory daily activity and crashes, optional provider rollups).
         // Its state lives in a dedicated UserDefaults suite, kept separate from app settings so the user's
         // optional-analytics choice and the install id stay independent of any settings change. The
@@ -186,23 +218,10 @@ final class AppContainer {
         dataStore.onRefreshOutcome = { [weak telemetry] providerID, outcome, category, manual in
             telemetry?.record(providerID: providerID, outcome: outcome, category: category, manual: manual)
         }
-        self.telemetry = telemetry
-        self.transparency = PopoverTransparencyStore()
-        self.privacy = MenuBarPrivacyStore()
-        self.localAPI = LocalUsageServer(state: { [layout, enablement, dataStore] in
-            LocalUsageAPI.State(
-                enabledOrderedIDs: layout.orderedProviderIDs().filter { enablement.isEnabled($0) },
-                knownIDs: Set(registry.providers.map(\.id)),
-                snapshots: dataStore.snapshots,
-                limitDescriptors: registry.limitDescriptorsByProvider,
-                errors: dataStore.providerErrors
-            )
-        })
-        localAPI.start()
-        // Become the notification-center delegate so banners show while frontmost — a menu-bar accessory
-        // effectively always is. Notification authorization is requested the first time a trigger is
-        // turned on in Settings, not at launch — triggers default off. No-op under tests.
-        AppNotifications.shared.registerAsDelegate()
+        return telemetry
+        #else
+        return nil
+        #endif
     }
 
     deinit {
@@ -253,7 +272,12 @@ final class AppContainer {
         ] {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        let changedClaudePeriods = providers.map(\.provider.id).filter {
+            ProviderAccountID.family(of: $0) == "claude"
+                && OpenAIAPIPeriodSetting.current(cardID: $0) != OpenAIAPIPeriodSetting.fallback
+        }
         APIUsageSettings.removeAll()
+        for id in changedClaudePeriods { dataStore.refreshAfterSettingsChange(providerID: id) }
         CodexFallbackModelSetting.reset(dataStore: dataStore, cardIDs: providers.map(\.provider.id))
         KeyboardShortcuts.reset(.togglePopover)
         AppearanceSetting.applyCurrent()
@@ -279,7 +303,7 @@ final class AppContainer {
     /// Sparkle's update bookkeeping, and unrelated global-domain changes from other processes. Waking on
     /// that, with no minimum interval before re-refreshing, collapsed the fixed 5-minute cadence into a
     /// refresh storm.
-    private static func startPeriodicRefresh(dataStore: WidgetDataStore, telemetry: TelemetryRecorder) -> Task<Void, Never> {
+    private static func startPeriodicRefresh(dataStore: WidgetDataStore, telemetry: TelemetryRecorder?) -> Task<Void, Never> {
         Task {
             let wakeSignal = RefreshWakeSignal()
             await runPeriodicRefresh(
@@ -292,7 +316,7 @@ final class AppContainer {
                     // Day-rollover beat: always emits `app_daily_active` once per local day; flushes
                     // prior-day provider rollups only while optional analytics are on. Runs on launch
                     // and every interval, so always-running instances still produce a daily-active signal.
-                    telemetry.tick()
+                    telemetry?.tick()
                 },
                 wait: { await wakeSignal.waitForWake(timeout: $0) }
             )

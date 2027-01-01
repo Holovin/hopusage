@@ -80,9 +80,11 @@ cp "$BUILD_BINARY" "$APP_BINARY"
 cp "$BUILD_CLI_BINARY" "$CLI_BINARY"
 chmod +x "$APP_BINARY"
 chmod +x "$CLI_BINARY"
-# The shared module links Sparkle even though the one-shot CLI never initializes the updater. Helpers
-# sit one directory below Contents, so give dyld the same embedded-framework location as the app binary.
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$CLI_BINARY"
+# Detect the linked SDK, since an incremental build may still have old frameworks on disk.
+LINKED_LIBRARIES="$(/usr/bin/otool -L "$APP_BINARY" "$CLI_BINARY")"
+if [[ "$LINKED_LIBRARIES" == *"Sparkle.framework/"* ]]; then
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "$CLI_BINARY"
+fi
 
 # SwiftPM stamps LC_BUILD_VERSION's `sdk` field with the deployment target (macOS 15), not the real
 # SDK it compiled against. macOS gates the modern Liquid Glass control appearance (pop-up buttons,
@@ -99,6 +101,10 @@ chmod +x "$APP_BINARY"
 # (see Support/ResourceBundle.swift) loads it from there.
 shopt -s nullglob
 for bundle in "$BUILD_DIR"/*.bundle; do
+  # The upstream adapters are compiled together. Skip orphaned PostHog resources when both are off.
+  if [[ "$LINKED_LIBRARIES" != *"Sparkle.framework/"* && "$bundle" == */PostHog_*.bundle ]]; then
+    continue
+  fi
   cp -R "$bundle" "$APP_RESOURCES/$(basename "$bundle")"
 done
 shopt -u nullglob
@@ -205,14 +211,12 @@ if [ -z "$CODESIGN_IDENTITY" ]; then
     | /usr/bin/awk -F\" '/Apple Development:/ { print $2; exit }')
 fi
 
-# Embed + sign Sparkle.framework before sealing the app. The executable links Sparkle, so without the
-# embedded framework the build would fail to launch — even though the updater stays dormant here (no
-# SUFeedURL in the Info.plist above; see UpdaterController).
-"$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "$CODESIGN_IDENTITY" "--options runtime"
+if [[ "$LINKED_LIBRARIES" == *"Sparkle.framework/"* ]]; then
+  "$ROOT_DIR/script/embed_sparkle.sh" "$APP_BUNDLE" "$APP_BINARY" "$CODESIGN_IDENTITY" "--options runtime"
+fi
 
 if [ -n "$CODESIGN_IDENTITY" ]; then
   /usr/bin/codesign --force --options runtime --sign "$CODESIGN_IDENTITY" "$CLI_BINARY" >/dev/null
-  # Not --deep: the Sparkle framework is already signed above and must keep that signature.
   /usr/bin/codesign --force --options runtime \
     --sign "$CODESIGN_IDENTITY" \
     --entitlements "$SIGN_ENTITLEMENTS" \

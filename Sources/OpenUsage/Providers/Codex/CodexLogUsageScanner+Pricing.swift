@@ -18,10 +18,10 @@ extension CodexLogUsageScanner {
     }
 
     static func aggregate(
-        events: [Event], since: Date, pricing: ModelPricing, fallbackModel: String? = nil
+        events: some Sequence<Event>, since: Date, pricing: ModelPricing, fallbackModel: String? = nil
     ) -> LogUsageScan {
-        let fallbackRates = fallbackModel.flatMap { pricing.fallbackRates(model: $0, providerID: "codex") }
-        if fallbackModel != nil && fallbackRates == nil {
+        var rates = CodexUsagePricing.ScanRates(pricing: pricing, fallbackModel: fallbackModel)
+        if fallbackModel != nil && !rates.hasFallback {
             AppLog.warn(LogTag.plugin("codex"), "Selected fallback pricing is unavailable; unpriced usage remains excluded.")
         }
         var seen: Set<EventKey> = []
@@ -44,32 +44,14 @@ extension CodexLogUsageScanner {
             }
             // Date-aware auto-review pricing also handles caches with a paid or absent pricing model.
             let pricingModel = model == CodexUsagePricing.autoReviewModel ? model : event.pricingModel ?? model
-            let resolution = CodexUsagePricing.resolveRates(pricing: pricing, model: pricingModel, at: event.timestamp)
-            var rateModel = resolution.rateModel
-            var resolvedRates = resolution.rates
-            var appliesCodexFastTier = resolution.isFastAlias ? resolution.hasBaseRates : event.isFast
-            var appliesUltrafastTier = event.isUltrafast && (!resolution.isFastAlias || resolution.hasBaseRates)
-            var usedFallback: String?
-            // A reference can estimate the cost without making the model's own price known.
-            // Keep the existing warning independently of whether an estimate can be included.
-            if resolvedRates == nil, event.total > 0 {
-                accumulator.addUnknownModel(day: day, model: model)
-            }
-            if resolvedRates == nil, let fallbackModel, let fallbackRates {
-                resolvedRates = fallbackRates
-                rateModel = fallbackModel
-                appliesCodexFastTier = resolution.isFastAlias || event.isFast
-                appliesUltrafastTier = event.isUltrafast
-                usedFallback = fallbackModel
-            }
-            guard let rates = resolvedRates else { continue }
-            let eventCost = cost(
-                rates: rates, event: event, model: rateModel, fastTier: appliesCodexFastTier,
-                ultrafastTier: appliesUltrafastTier
-            )
+            let quote = rates.quote(for: pricingModel, at: event.timestamp)
+            if quote.unknown, event.total > 0 { accumulator.addUnknownModel(day: day, model: model) }
+            guard let eventCost = quote.cost(
+                event.tokens, at: event.timestamp, fast: event.isFast, ultrafast: event.isUltrafast
+            ) else { continue }
             accumulator.add(
                 day: day, tokens: event.total, cost: eventCost, model: model,
-                fallbackPricingModel: usedFallback
+                fallbackPricingModel: quote.fallbackModel
             )
         }
 
@@ -83,13 +65,17 @@ extension CodexLogUsageScanner {
     ) -> Double {
         CodexUsagePricing.cost(
             rates: rates,
-            tokens: TokenBreakdown(
-                input: max(0, event.input - event.cached), cacheRead: event.cached, output: event.output
-            ),
+            tokens: event.tokens,
             model: model,
             fastTier: fastTier,
             ultrafastTier: ultrafastTier,
             at: event.timestamp
         )
+    }
+}
+
+private extension CodexLogUsageScanner.Event {
+    var tokens: TokenBreakdown {
+        TokenBreakdown(input: max(0, input - cached), cacheRead: cached, output: output)
     }
 }

@@ -16,6 +16,10 @@ snapshot cache. A normal read reuses snapshots less than five minutes old and re
 ones. `--force` is the CLI equivalent of the app's manual refresh: it bypasses that freshness gate and
 writes successful results to the same cache. Credentials are used locally and never appear in the output.
 
+A cached read of a provider outside the Claude and Codex families skips login shell capture.
+Claude and Codex prepare the shell before identifying the requested accounts. When multiple
+cards need data, their refreshes overlap. Output still follows the saved card order.
+
 A provider argument names providers by plain string matching, exactly like the
 [local HTTP API](local-http-api.md): an exact provider ID names that provider, and a family ID
 (`claude`, `codex`) names every account card of that family — with one account that's exactly the one

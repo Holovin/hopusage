@@ -1,8 +1,8 @@
 # Updates
 
-> **Fork note:** updates are switched off in this fork (`UpdaterController.isEnabled`), so the update
-> controls stay hidden in every build. The rest of this page describes the original behavior, which
-> returns once the fork has its own appcast and Sparkle key.
+> This fork excludes Sparkle from the default SwiftPM dependencies. The updater stays disabled
+> even when building the upstream adapters. The controls remain hidden. The rest of this page
+> describes the original behavior.
 
 HopUsage keeps itself up to date using [Sparkle](https://sparkle-project.org), the standard update
 framework for Mac apps. Updates are downloaded from HopUsage's own release feed and verified before

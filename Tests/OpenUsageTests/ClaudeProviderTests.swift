@@ -320,14 +320,13 @@ final class ClaudeProviderTests: XCTestCase {
                 timestamp: "2026-02-20T16:00:00.000Z", input: 100, output: 50, costUSD: 0.25
             )
         ])
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: FakeFiles([
                 "/tmp/claude/.credentials.json": #"{"claudeAiOauth":{"accessToken":"token","subscriptionType":"pro","scopes":["user:profile"]}}"#
             ]), now: { now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
             logUsageScanner: ClaudeLogFixture.scanner(home: home),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -352,7 +351,7 @@ final class ClaudeProviderTests: XCTestCase {
             )
         ])
         let httpClient = FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data()))
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: ClaudeAuthStore(
                 environment: FakeEnvironment(),
                 files: FakeFiles(),
@@ -361,8 +360,7 @@ final class ClaudeProviderTests: XCTestCase {
             ),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
             logUsageScanner: ClaudeLogFixture.scanner(home: home),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -398,7 +396,7 @@ final class ClaudeProviderTests: XCTestCase {
 
         for fixture in fixtures {
             let home = try ClaudeLogFixture.makeHome(files: ["project-a/session.jsonl": fixture.line])
-            let provider = ClaudeProvider(
+            let provider = ClaudeProvider.isolated(
                 authStore: ClaudeAuthStore(
                     environment: FakeEnvironment(),
                     files: FakeFiles(),
@@ -406,8 +404,7 @@ final class ClaudeProviderTests: XCTestCase {
                     now: { now }
                 ),
                 logUsageScanner: ClaudeLogFixture.scanner(home: home),
-                now: { now },
-                pricing: { TestPricing.bundled }
+                now: { now }
             )
 
             let snapshot = await provider.refresh()
@@ -440,14 +437,13 @@ final class ClaudeProviderTests: XCTestCase {
                 timestamp: "2026-02-20T16:00:00.000Z", input: 100, output: 50, costUSD: 0.25
             )
         ])
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: FakeFiles([
                 "/tmp/claude/.credentials.json": #"{"claudeAiOauth":{"accessToken":"token","subscriptionType":"max","rateLimitTier":"default_claude_max_5x","scopes":["user:inference"]}}"#
             ]), now: { now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
             logUsageScanner: ClaudeLogFixture.scanner(home: home),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -519,12 +515,10 @@ final class ClaudeProviderTests: XCTestCase {
                 body: Data(#"{"access_token":"fresh-token","refresh_token":"refresh-2","expires_in":3600}"#.utf8)
             )
         }
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: files, now: { now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -569,12 +563,10 @@ final class ClaudeProviderTests: XCTestCase {
             // Refresh endpoint: only the stale candidate reaches here, and its refresh token is revoked.
             return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_grant"}"#.utf8))
         }
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: authStore,
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -616,9 +608,8 @@ final class ClaudeProviderTests: XCTestCase {
                 body: Data(#"{"five_hour":{"utilization":42,"resets_at":"2099-01-01T00:00:00.000Z"}}"#.utf8)
             )
         }
-        let provider = ClaudeProvider(
-            authStore: authStore, usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled }
+        let provider = ClaudeProvider.isolated(
+            authStore: authStore, usageClient: ClaudeUsageClient(httpClient: httpClient)
         )
 
         let first = await provider.refresh()
@@ -652,12 +643,10 @@ final class ClaudeProviderTests: XCTestCase {
             }
             return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_grant"}"#.utf8))
         }
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: authStore,
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -667,15 +656,13 @@ final class ClaudeProviderTests: XCTestCase {
 
     func testNoCredentialsReportsNotLoggedIn() async {
         func makeProvider(files: FakeFiles) -> ClaudeProvider {
-            ClaudeProvider(
+            ClaudeProvider.isolated(
                 authStore: ClaudeAuthStore(
                     environment: FakeEnvironment(),
                     files: files,
                     keychain: FakeKeychain()
                 ),
-                usageClient: ClaudeUsageClient(httpClient: FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data()))),
-                logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-                pricing: { TestPricing.bundled }
+                usageClient: ClaudeUsageClient(httpClient: FakeHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:], body: Data())))
             )
         }
 
@@ -696,14 +683,12 @@ final class ClaudeProviderTests: XCTestCase {
             headers: ["retry-after": "600"],
             body: Data()
         ))
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: FakeFiles([
                 "/tmp/claude/.credentials.json": #"{"claudeAiOauth":{"accessToken":"token","subscriptionType":"pro","scopes":["user:profile"]}}"#
             ]), now: { now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()
@@ -738,14 +723,12 @@ final class ClaudeProviderTests: XCTestCase {
             }
             return HTTPResponse(statusCode: 429, headers: ["retry-after": "600"], body: Data())
         }
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: FakeFiles([
                 "/tmp/claude/.credentials.json": #"{"claudeAiOauth":{"accessToken":"token","subscriptionType":"pro","scopes":["user:profile"]}}"#
             ]), now: { clock.now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { clock.now },
-            pricing: { TestPricing.bundled }
+            now: { clock.now }
         )
 
         // 1) Live fetch succeeds and is cached; no warning rides along.
@@ -784,12 +767,10 @@ final class ClaudeProviderTests: XCTestCase {
             }
             return HTTPResponse(statusCode: 400, headers: [:], body: Data("<html>Bad Gateway</html>".utf8))
         }
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: configuredAuthStore(files: files, now: { now }),
             usageClient: ClaudeUsageClient(httpClient: httpClient),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()

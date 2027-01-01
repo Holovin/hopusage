@@ -1,8 +1,8 @@
 import Foundation
 
 @MainActor
-final class OpenRouterProvider: ProviderRuntime {
-    let provider = Provider(
+final class OpenRouterProvider: SingleCardProvider {
+    static let card = Provider(
         id: "openrouter",
         displayName: "OpenRouter",
         icon: .providerMark("openrouter"),
@@ -26,7 +26,7 @@ final class OpenRouterProvider: ProviderRuntime {
         self.now = now
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .boundedDollars(id: "openrouter.credits", provider: provider, title: "Credits",
                             metricLabel: "Credits", limit: 100, limitNoun: "purchased")

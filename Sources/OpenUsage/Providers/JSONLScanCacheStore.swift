@@ -1,155 +1,6 @@
 import Darwin
 import Foundation
 
-/// Disk policy for one JSONL parser. `namespace` identifies the provider/parser; the scanner adds a
-/// stable provider/home identity below it. Bump `schemaVersion` whenever the persisted item meaning
-/// changes, including changes to nested values such as `TokenBreakdown`.
-struct JSONLScanCachePersistence: Sendable {
-    var namespace: String
-    var schemaVersion: Int
-    var directory: URL
-    var writeDebounce: Duration
-
-    init(
-        namespace: String,
-        schemaVersion: Int,
-        directory: URL = JSONLScanCachePaths.defaultDirectory,
-        writeDebounce: Duration = .seconds(2)
-    ) {
-        precondition(!namespace.isEmpty)
-        precondition(namespace.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" })
-        precondition(schemaVersion > 0)
-        self.namespace = namespace
-        self.schemaVersion = schemaVersion
-        self.directory = directory
-        self.writeDebounce = writeDebounce
-    }
-}
-
-struct JSONLScanCacheFileMetadata: Codable, Sendable, Equatable {
-    var size: Int
-    var mtime: Date
-    var recordFileName: String
-}
-
-struct JSONLScanCacheManifest: Codable, Sendable {
-    var formatVersion: Int
-    var schemaVersion: Int
-    var identity: String
-    /// Diagnostic/retention timestamp for the last successful lock-scoped manifest merge.
-    var generatedAt: Date
-    var files: [String: JSONLScanCacheFileMetadata]
-}
-
-struct JSONLScanCacheUpsert: Sendable {
-    var metadata: JSONLScanCacheFileMetadata
-    var recordData: Data
-}
-
-struct JSONLScanCacheWriteBatch: Sendable {
-    var persistence: JSONLScanCachePersistence
-    var identity: String
-    /// Only new or changed source paths are present. The writer verifies each path's current stat before
-    /// publishing it, so a slow process cannot replace a newer parse of the same source file.
-    var upserts: [String: JSONLScanCacheUpsert]
-    /// A removal applies only while the on-disk metadata still equals the value this scanner observed.
-    /// Paths added or changed by another app/CLI process are therefore preserved.
-    var removals: [String: JSONLScanCacheFileMetadata]
-}
-
-struct JSONLScanCacheCommitResult: Sendable {
-    var manifest: JSONLScanCacheManifest
-    var acceptedUpsertPaths: Set<String>
-}
-
-struct JSONLScanCacheRecord<Item: Codable & Sendable>: Codable, Sendable {
-    var path: String
-    var size: Int
-    var mtime: Date
-    var items: [Item]
-    /// Byte offset just past the last parsed newline, when append-only resume is safe.
-    var parsedOffset: Int? = nil
-    /// Opaque provider parser state at `parsedOffset`.
-    var resumeState: Data? = nil
-    /// Fingerprint of the trailing bytes immediately before `parsedOffset`.
-    var tailFingerprint: Int64? = nil
-}
-
-struct JSONLScanCachedFile<Item: Codable & Sendable>: Sendable {
-    var size: Int
-    var mtime: Date
-    var items: [Item]
-    var parsedOffset: Int? = nil
-    var resumeState: Data? = nil
-    var tailFingerprint: Int64? = nil
-}
-
-struct JSONLScanCacheReadSnapshot<Item: Codable & Sendable>: Sendable {
-    var manifest: JSONLScanCacheManifest
-    var files: [String: JSONLScanCachedFile<Item>]
-    var invalidRecords: [String: JSONLScanCacheFileMetadata]
-}
-
-enum JSONLScanCachePaths {
-    static let formatVersion = 2
-    static let staleIdentityRetention: TimeInterval = 35 * 86_400
-
-    static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("HopUsage/log-scan-cache", isDirectory: true)
-    }
-
-    static func identityDirectory(
-        persistence: JSONLScanCachePersistence,
-        identity: String
-    ) -> URL {
-        persistence.directory.appendingPathComponent(
-            "\(persistence.namespace)-\(stableFingerprint(identity))",
-            isDirectory: true
-        )
-    }
-
-    static func manifestURL(persistence: JSONLScanCachePersistence, identity: String) -> URL {
-        identityDirectory(persistence: persistence, identity: identity)
-            .appendingPathComponent("manifest.plist")
-    }
-
-    static func recordsDirectory(persistence: JSONLScanCachePersistence, identity: String) -> URL {
-        identityDirectory(persistence: persistence, identity: identity)
-            .appendingPathComponent("files", isDirectory: true)
-    }
-
-    static func recordFileName(path: String) -> String {
-        "\(stableFingerprint(path)).plist"
-    }
-
-    static func recordURL(
-        persistence: JSONLScanCachePersistence,
-        identity: String,
-        fileName: String
-    ) -> URL {
-        recordsDirectory(persistence: persistence, identity: identity)
-            .appendingPathComponent(fileName)
-    }
-
-    static func lockURL(persistence: JSONLScanCachePersistence, identity: String) -> URL {
-        let directoryName = identityDirectory(persistence: persistence, identity: identity).lastPathComponent
-        return persistence.directory.appendingPathComponent(".\(directoryName).lock")
-    }
-
-    /// Swift's `Hasher` is randomized per process; FNV-1a gives stable compact names across launches.
-    /// Manifests/records also carry and validate the unhashed identity/path, so a theoretical collision
-    /// causes a safe reparse instead of serving another source's items.
-    static func stableFingerprint(_ value: String) -> String {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in value.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return String(format: "%016llx", hash)
-    }
-}
-
 /// Serializes manifest publication within the process and uses `flock` to order app/CLI writers. Each
 /// batch carries path-level mutations, which are merged with the current manifest while locked so
 /// overlapping processes preserve one another's work. Records land before the manifest, so a crash can
@@ -169,20 +20,26 @@ actor JSONLScanCacheWriter {
             at: JSONLScanCachePaths.lockURL(persistence: persistence, identity: identity)
         ) {
             let current = Self.readManifest(at: manifestURL)
+            var lastReconciliation: Date?
             var mergedFiles: [String: JSONLScanCacheFileMetadata]
             if current?.formatVersion == JSONLScanCachePaths.formatVersion,
                current?.schemaVersion == persistence.schemaVersion,
                current?.identity == identity
             {
                 mergedFiles = current?.files ?? [:]
+                lastReconciliation = current?.lastReconciliation
             } else {
                 mergedFiles = [:]
             }
 
+            var obsolete = Set<String>()
             for (path, expectedMetadata) in batch.removals
                 where mergedFiles[path] == expectedMetadata
             {
                 mergedFiles[path] = nil
+                let name = JSONLScanCachePaths.recordFileName(path: path)
+                obsolete.insert(name)
+                if expectedMetadata.hasTail { obsolete.insert(name + ".tail.plist") }
             }
 
             let identityDirectory = JSONLScanCachePaths.identityDirectory(
@@ -194,60 +51,92 @@ actor JSONLScanCacheWriter {
                 identity: identity
             )
             var acceptedUpsertPaths: Set<String> = []
-            if !batch.upserts.isEmpty {
-                try Self.createPrivateDirectory(persistence.directory)
+            var staleUpsertPaths: Set<String> = []
+            var needsFullRecord: Set<String> = []
+            // The lock already created the private root. Create each remaining directory once.
+            if !mergedFiles.isEmpty || !batch.upserts.isEmpty {
                 try Self.createPrivateDirectory(identityDirectory)
                 try Self.createPrivateDirectory(recordsDirectory)
-                for (path, upsert) in batch.upserts
-                    where Self.sourceMatches(path: path, metadata: upsert.metadata)
-                {
+                for (path, upsert) in batch.upserts {
+                    do {
+                        guard try Self.sourceMatches(path: path, metadata: upsert.metadata) else {
+                            staleUpsertPaths.insert(path)
+                            continue
+                        }
+                    } catch {
+                        // Keep this parse pending for a retry without delaying unrelated files.
+                        AppLog.warn(.cache, "\(persistence.namespace) could not check a log before writing: \(error.localizedDescription)")
+                        continue
+                    }
+                    let metadata = upsert.metadata
+                    if metadata.hasTail {
+                        let baseURL = recordsDirectory.appendingPathComponent(metadata.recordFileName)
+                        guard mergedFiles[path]?.base == metadata.base,
+                              FileManager.default.fileExists(atPath: baseURL.path) else {
+                            needsFullRecord.insert(path)
+                            continue
+                        }
+                    } else if mergedFiles[path]?.hasTail == true {
+                        obsolete.insert(metadata.tailName)
+                    }
                     try Self.writePrivate(
-                        upsert.recordData,
-                        to: recordsDirectory.appendingPathComponent(upsert.metadata.recordFileName)
+                        upsert.recordData, to: recordsDirectory.appendingPathComponent(metadata.outputName)
                     )
                     mergedFiles[path] = upsert.metadata
                     acceptedUpsertPaths.insert(path)
                 }
             }
 
+            let now = Date()
+            let reconcile = lastReconciliation.map { now.timeIntervalSince($0) >= 86_400 || now < $0 } ?? true
+            if let current, !reconcile, acceptedUpsertPaths.isEmpty, obsolete.isEmpty {
+                return JSONLScanCacheCommitResult(
+                    manifest: current, acceptedUpsertPaths: [], staleUpsertPaths: staleUpsertPaths,
+                    needsFullRecord: needsFullRecord
+                )
+            }
             let manifest = JSONLScanCacheManifest(
                 formatVersion: JSONLScanCachePaths.formatVersion,
                 schemaVersion: persistence.schemaVersion,
                 identity: identity,
-                generatedAt: Date(),
+                generatedAt: now,
+                lastReconciliation: reconcile ? now : lastReconciliation,
                 files: mergedFiles
+            )
+            let result = JSONLScanCacheCommitResult(
+                manifest: manifest, acceptedUpsertPaths: acceptedUpsertPaths,
+                staleUpsertPaths: staleUpsertPaths, needsFullRecord: needsFullRecord
             )
             if mergedFiles.isEmpty {
                 if FileManager.default.fileExists(atPath: identityDirectory.path) {
                     try FileManager.default.removeItem(at: identityDirectory)
                 }
-                return JSONLScanCacheCommitResult(
-                    manifest: manifest,
-                    acceptedUpsertPaths: acceptedUpsertPaths
-                )
+                return result
             }
 
-            try Self.createPrivateDirectory(persistence.directory)
-            try Self.createPrivateDirectory(identityDirectory)
-            try Self.createPrivateDirectory(recordsDirectory)
             // Publish metadata last. A reader either sees the complete old generation or complete new one.
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
             try Self.writePrivate(try encoder.encode(manifest), to: manifestURL)
 
-            let referenced = Set(mergedFiles.values.map(\.recordFileName))
-            let existing = try FileManager.default.contentsOfDirectory(
-                at: recordsDirectory,
-                includingPropertiesForKeys: [.isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            )
-            for url in existing where url.pathExtension == "plist" && !referenced.contains(url.lastPathComponent) {
-                try FileManager.default.removeItem(at: url)
+            // Prune after publication, still holding the writer lock. Usually there are no removals.
+            // A daily sweep also catches records orphaned by an interrupted write.
+            if reconcile {
+                let names = try FileManager.default.contentsOfDirectory(atPath: recordsDirectory.path)
+                obsolete.formUnion(names.filter { $0.hasSuffix(".plist") && !$0.hasPrefix(".") })
             }
-            return JSONLScanCacheCommitResult(
-                manifest: manifest,
-                acceptedUpsertPaths: acceptedUpsertPaths
-            )
+            if !obsolete.isEmpty {
+                for file in mergedFiles.values {
+                    obsolete.remove(file.recordFileName)
+                    if file.hasTail { obsolete.remove(file.tailName) }
+                }
+                for name in obsolete {
+                    let url = recordsDirectory.appendingPathComponent(name)
+                    do { try FileManager.default.removeItem(at: url) }
+                    catch CocoaError.fileNoSuchFile { continue }
+                }
+            }
+            return result
         }
     }
 
@@ -256,7 +145,10 @@ actor JSONLScanCacheWriter {
     nonisolated func load<Item: Codable & Sendable>(
         persistence: JSONLScanCachePersistence,
         identity: String,
-        itemType: Item.Type
+        itemType: Item.Type,
+        requestedPaths: Set<String>? = nil,
+        since: Date = .distantPast,
+        previous: JSONLManifestIndex? = nil
     ) throws -> JSONLScanCacheReadSnapshot<Item>? {
         _ = itemType
         let identityDirectory = JSONLScanCachePaths.identityDirectory(
@@ -271,45 +163,54 @@ actor JSONLScanCacheWriter {
                 persistence: persistence,
                 identity: identity
             )
-            let manifestData = try Data(contentsOf: manifestURL, options: .mappedIfSafe)
-            let manifest = try PropertyListDecoder().decode(
-                JSONLScanCacheManifest.self,
-                from: manifestData
-            )
+            let version = JSONLManifestIndex.Version(manifestURL)
+            let manifest: JSONLScanCacheManifest
+            let candidates: [String: JSONLScanCacheFileMetadata]
+            let reused: Bool
+            if let previous, let version, previous.version == version, let requestedPaths,
+               previous.manifest.identity == identity, previous.manifest.schemaVersion == persistence.schemaVersion {
+                manifest = previous.manifest
+                candidates = Dictionary(uniqueKeysWithValues: requestedPaths.compactMap { path in
+                    manifest.files[path].map { (path, $0) }
+                })
+                reused = true
+            } else {
+                let data = try Data(contentsOf: manifestURL, options: .mappedIfSafe)
+                manifest = try PropertyListDecoder().decode(JSONLScanCacheManifest.self, from: data)
+                candidates = manifest.files
+                reused = false
+            }
             var files: [String: JSONLScanCachedFile<Item>] = [:]
             var invalidRecords: [String: JSONLScanCacheFileMetadata] = [:]
+            var expiredRecords: [String: JSONLScanCacheFileMetadata] = [:]
+            var deferredRecords: [String: JSONLScanCacheFileMetadata] = [:]
             if manifest.formatVersion == JSONLScanCachePaths.formatVersion,
                manifest.schemaVersion == persistence.schemaVersion,
                manifest.identity == identity
             {
-                files.reserveCapacity(manifest.files.count)
+                files.reserveCapacity(min(requestedPaths?.count ?? .max, manifest.files.count))
                 let recordDecoder = PropertyListDecoder()
-                for (path, metadata) in manifest.files {
-                    let url = JSONLScanCachePaths.recordURL(
-                        persistence: persistence,
-                        identity: identity,
-                        fileName: metadata.recordFileName
-                    )
-                    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-                          let record = try? recordDecoder.decode(
-                              JSONLScanCacheRecord<Item>.self,
-                              from: data
-                          ),
-                          record.path == path,
-                          record.size == metadata.size,
-                          record.mtime == metadata.mtime
-                    else {
+                for (path, metadata) in candidates {
+                    if metadata.mtime < since {
+                        expiredRecords[path] = metadata
+                        continue
+                    }
+                    guard requestedPaths?.contains(path) != false else {
+                        deferredRecords[path] = metadata
+                        continue
+                    }
+                    guard metadata.recordFileName == JSONLScanCachePaths.recordFileName(path: path) else {
                         invalidRecords[path] = metadata
                         continue
                     }
-                    files[path] = JSONLScanCachedFile(
-                        size: record.size,
-                        mtime: record.mtime,
-                        items: record.items,
-                        parsedOffset: record.parsedOffset,
-                        resumeState: record.resumeState,
-                        tailFingerprint: record.tailFingerprint
-                    )
+                    let directory = JSONLScanCachePaths.recordsDirectory(persistence: persistence, identity: identity)
+                    if let file = JSONLScanCachedFile<Item>.load(
+                        path: path, metadata: metadata, directory: directory, decoder: recordDecoder
+                    ) {
+                        files[path] = file
+                    } else {
+                        invalidRecords[path] = metadata
+                    }
                 }
             }
             do {
@@ -324,9 +225,12 @@ actor JSONLScanCacheWriter {
                 )
             }
             return JSONLScanCacheReadSnapshot(
-                manifest: manifest,
                 files: files,
-                invalidRecords: invalidRecords
+                invalidRecords: invalidRecords,
+                expiredRecords: expiredRecords,
+                deferredRecords: deferredRecords,
+                index: JSONLManifestIndex(manifest: manifest, version: version),
+                reusedManifest: reused
             )
         }
     }
@@ -385,18 +289,10 @@ actor JSONLScanCacheWriter {
     private static func sourceMatches(
         path: String,
         metadata: JSONLScanCacheFileMetadata
-    ) -> Bool {
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-        ]
-        guard let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: keys) else {
-            return false
-        }
-        return values.isRegularFile == true
-            && values.fileSize == metadata.size
-            && values.contentModificationDate == metadata.mtime
+    ) throws -> Bool {
+        guard let file = try JSONLScanning.statRegularFile(path: path) else { return false }
+        return file.size == metadata.size && file.mtime == metadata.mtime
+            && (metadata.version == nil || metadata.version == file.version)
     }
 
     private static func createPrivateDirectory(_ url: URL) throws {

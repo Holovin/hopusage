@@ -1,8 +1,63 @@
 import Foundation
+import os
 import XCTest
 @testable import OpenUsage
 
 final class JSONLTailParsingTests: XCTestCase {
+    private func resumed<Item: Sendable & Codable & Equatable>(
+        first: String, second: String, parser: JSONLTailParser<Item>, full: (Data) -> [Item]
+    ) async throws -> [Item] {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("events.jsonl")
+        let prefix = Data((first + "\n").utf8)
+        try prefix.write(to: url)
+        let policy = JSONLScanCachePersistence(namespace: "resume", schemaVersion: 1, directory: directory)
+        let offsets = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        let recording = JSONLTailParser<Item> { path, resume, limit in
+            offsets.withLock { $0.append(resume?.offset ?? 0) }
+            return try parser.read(path, resume, limit)
+        }
+        let original = IncrementalJSONLScanner<Item>(persistence: policy)
+        _ = await original.items(from: [try discover(url)], since: .distantPast, tailParser: recording)
+        await original.flushPendingWrites()
+        try append(Data((second + "\n").utf8), to: url)
+        let relaunched = IncrementalJSONLScanner<Item>(persistence: policy)
+        let items = await relaunched.items(from: [try discover(url)], since: .distantPast, tailParser: recording)
+        await relaunched.flushPendingWrites()
+        XCTAssertEqual(offsets.withLock { $0 }, [0, prefix.count], "a full reparse could mask a broken resume")
+        XCTAssertEqual(items, full(try Data(contentsOf: url)))
+        return try XCTUnwrap(items)
+    }
+
+    func testAppendedCopilotRequestsInheritSessionAcrossRelaunch() async throws {
+        let entries = try await resumed(
+            first: #"{"type":"session.start","data":{"sessionId":"parent"}}"#,
+            second: #"{"type":"session.usage_record","timestamp":"2026-01-02T03:04:05Z","data":{"usage":{"inputTokens":3}}}"#,
+            parser: CopilotCLIEventLogScanner.tailParser, full: CopilotCLIEventLogScanner.parseFile
+        )
+        XCTAssertEqual(entries.map(\.sessionID), ["parent"])
+    }
+
+    func testAppendedGrokAndPiRecordsSkipThePrefixAcrossRelaunch() async throws {
+        func grok(_ id: String) -> String {
+            GrokLogFixture.completedTurn(
+                timestamp: "2026-06-10T10:00:00.000Z", model: "grok-4.6-build", input: 20, eventID: id
+            )
+        }
+        let turns = try await resumed(first: grok("one"), second: grok("two"),
+                                      parser: GrokLogUsageScanner.tailParser, full: GrokLogUsageScanner.parseFile)
+        XCTAssertEqual(turns.count, 2)
+        func pi(_ id: String) -> String {
+            """
+            {"type":"message","id":"\(id)","timestamp":"2026-06-10T10:00:00.000Z","message":{"role":"assistant","provider":"anthropic","model":"claude-opus-4-8","usage":{"input":10,"output":2,"totalTokens":12}}}
+            """
+        }
+        let messages = try await resumed(first: pi("one"), second: pi("two"),
+                                         parser: PiUsageScanner.tailParser, full: PiUsageScanner.parseFile)
+        XCTAssertEqual(messages.compactMap(\.id), ["one", "two"])
+    }
+
     func testResumeMatchesFullParseAtRandomizedSplitPoints() async throws {
         let source = Data((0..<64).map { "\($0)\n" }.joined().utf8)
         let expected = Array(0..<64)
@@ -159,6 +214,71 @@ final class JSONLTailParsingTests: XCTestCase {
         XCTAssertEqual(result, [9, 2, 3])
     }
 
+    func testGrowthAfterChangingTheFirstRecordBeyondTheOldTailCheck() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("events.jsonl")
+        let padding = String(repeating: "x", count: 8_192) + "\n"
+        let scanner = IncrementalJSONLScanner<Int>()
+        try Data(("12\n" + padding).utf8).write(to: url)
+        let first = await scanner.items(from: [try discover(url)], since: .distantPast, tailParser: intTailParser)
+        XCTAssertEqual(first, [12])
+        try Data(("92\n" + padding + "12\n").utf8).write(to: url)
+        let changed = await scanner.items(from: [try discover(url)], since: .distantPast, tailParser: intTailParser)
+        XCTAssertEqual(changed, [92, 12])
+    }
+
+    func testReplacementAndRewriteWithPreservedSizeAndDateInvalidateBothCaches() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("events.jsonl")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let persistence = JSONLScanCachePersistence(namespace: "same-date", schemaVersion: 1, directory: directory)
+        func update(_ text: String, atomic: Bool) throws -> JSONLScanning.DiscoveredFile {
+            try Data(text.utf8).write(to: url, options: atomic ? .atomic : [])
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            return try XCTUnwrap(JSONLScanning.regularFile(at: url))
+        }
+        let first = IncrementalJSONLScanner<Int>(persistence: persistence)
+        _ = await first.items(from: [try update("12\n", atomic: false)], since: .distantPast, tailParser: intTailParser)
+        await first.flushPendingWrites()
+
+        let second = IncrementalJSONLScanner<Int>(persistence: persistence)
+        let replaced = await second.items(from: [try update("92\n", atomic: true)], since: .distantPast,
+                                          tailParser: intTailParser)
+        XCTAssertEqual(replaced, [92], "Relaunch must reject a different file with the same size and mtime")
+        let edited = await second.items(from: [try update("42\n", atomic: false)], since: .distantPast,
+                                        tailParser: intTailParser)
+        XCTAssertEqual(edited, [42], "A preserved mtime must not hide a change on the same inode")
+        await second.flushPendingWrites()
+    }
+
+    func testGrowthAfterAnInteriorRewriteCannotReuseEventsOrParserState() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("events.jsonl")
+        let padding = String(repeating: "x", count: 70_000) + "\n"
+        let scanner = IncrementalJSONLScanner<Int>()
+        let recorder = StateRecorder()
+        let parser = makeIntTailParser(stateRecorder: recorder)
+        try Data((padding + "12\n" + padding).utf8).write(to: url)
+        let original = await scanner.items(from: [try discover(url)], since: .distantPast, tailParser: parser)
+        XCTAssertEqual(original, [12])
+
+        // Same inode, same first and last 4 KiB, different record in the middle.
+        let writer = try FileHandle(forWritingTo: url)
+        try writer.seek(toOffset: UInt64(padding.utf8.count))
+        try writer.write(contentsOf: Data("92".utf8))
+        try writer.close()
+        try append(Data("12\n".utf8), to: url)
+        let changed = await scanner.items(from: [try discover(url)], since: .distantPast, tailParser: parser)
+        XCTAssertEqual(changed, [92, 12])
+
+        try Data((padding + "42\n" + padding + "12\n7\n").utf8).write(to: url, options: .atomic)
+        let replaced = await scanner.items(from: [try discover(url)], since: .distantPast, tailParser: parser)
+        XCTAssertEqual(replaced, [42, 12, 7])
+    }
+
     func testResumeStatePersistsAcrossScannerInstances() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -272,11 +392,6 @@ final class JSONLTailParsingTests: XCTestCase {
     }
 
     private func discover(_ url: URL) throws -> JSONLScanning.DiscoveredFile {
-        let values = try FileManager.default.attributesOfItem(atPath: url.path)
-        return JSONLScanning.DiscoveredFile(
-            path: url.path,
-            size: try XCTUnwrap((values[.size] as? NSNumber)?.intValue),
-            mtime: try XCTUnwrap(values[.modificationDate] as? Date)
-        )
+        try XCTUnwrap(JSONLScanning.regularFile(at: url))
     }
 }

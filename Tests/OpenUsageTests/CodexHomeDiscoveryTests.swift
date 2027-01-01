@@ -124,7 +124,7 @@ final class CodexHomeDiscoveryTests: XCTestCase {
         )
 
         XCTAssertEqual(observer.observeCodex(),
-                       .resolved(identityKey: "acct", label: "me@test", anchor: "/missing, /second"))
+                       .resolved(identityKey: "acct|me@test", label: "me@test", anchor: "/missing, /second"))
     }
 
     func testDefaultObserverLeavesEmailOnlyLoginUnresolved() {
@@ -213,7 +213,7 @@ final class CodexHomeDiscoveryTests: XCTestCase {
             }
             return Fixtures.usageResponse()
         }
-        let provider = CodexProvider(
+        let provider = CodexProvider.isolated(
             authStore: CodexAuthStore(
                 files: files, keychain: FakeKeychain(), now: { now },
                 expectedIdentity: try XCTUnwrap(CodexAccountIdentity(accountID: "A", email: "a@test")),

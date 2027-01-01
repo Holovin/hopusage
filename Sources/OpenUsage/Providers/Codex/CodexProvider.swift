@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class CodexProvider: ProviderRuntime {
+final class CodexProvider: CatalogProvider {
     static func makeProvider(id: String = "codex", displayName: String = "Codex") -> Provider {
         Provider(id: id, displayName: displayName, icon: .providerMark("codex"), links: [
             .init(label: "Status", url: "https://status.openai.com/"),
@@ -12,7 +12,7 @@ final class CodexProvider: ProviderRuntime {
     let provider: Provider
     let historyScope: CodexHistoryScope
 
-    private let localHistory = CodexHistoryRefresh<CodexLocalHistory, String?>()
+    private let localHistory = CodexHistoryRefresh<CodexLocalHistory, CodexHistoryKey>()
     let localHistoryWait: Duration
 
     let authStore: CodexAuthStore
@@ -56,7 +56,7 @@ final class CodexProvider: ProviderRuntime {
         self.apiUsage = apiUsage ?? OpenAIAPIUsage.inert(cardID: provider.id)
     }
 
-    var widgetDescriptors: [WidgetDescriptor] {
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "\(provider.id).session", provider: provider, title: "Session", hidesResetAtZero: true)
                 .exportingLimit("session", unit: "percent"),
@@ -172,37 +172,73 @@ final class CodexProvider: ProviderRuntime {
         )
         let mapped = try CodexUsageMapper.mapUsageResponse(response, resetCredits: resetCredits, now: now())
 
-        return await snapshot(mapped: mapped)
+        // An opaque login may not carry either an account ID or an email. In that case a token
+        // change invalidates the pending scan conservatively. Only the fingerprint leaves this scope.
+        let login = CodexAccountIdentity(auth: authState.auth)?.key ?? authStore.expectedIdentity?.key ?? currentToken
+        return await snapshot(mapped: mapped, login: login)
     }
 
-    func snapshot(mapped initial: CodexMappedUsage) async -> ProviderSnapshot {
+    func snapshot(mapped initial: CodexMappedUsage, login: String? = nil) async -> ProviderSnapshot {
         var mapped = initial
-        // pi logs name a provider family, not an account card.
-        let piCardID = ProviderAccountID.family(of: provider.id)
-        // The scan prices with the Fallback Model chosen now; a scan for an earlier choice is dropped.
+        let deadline = ContinuousClock.now.advanced(by: localHistoryWait)
         let selectedFallbackModel = fallbackModel()
-        let history = await localHistory.value(wait: localHistoryWait, key: selectedFallbackModel) {
-            [pricing, historyScope, authStore, logUsageScanner, piUsageScanner,
-             openCodeUsageScanner, now] in
-            let claims = await Self.historyClaims(scope: historyScope, authStore: authStore,
-                                                  logUsageScanner: logUsageScanner)
-            return await Self.scanLocalHistory(
-                claims: claims, claimsPiUsage: historyScope.claimsPiUsage, piCardID: piCardID, pricing: pricing, fallbackModel: selectedFallbackModel, logUsageScanner: logUsageScanner,
-                piUsageScanner: piUsageScanner, openCodeUsageScanner: openCodeUsageScanner, now: now
-            )
+        let fingerprint = CodexHistoryKey.fingerprint(login ?? authStore.expectedIdentity?.key ?? provider.id)
+        let (claims, ready) = await historyClaims()
+        // A feed can withdraw or reprice the selected model without changing its name.
+        // Resolve only selected references here. Use the same catalog for the key and all sources.
+        let catalog: ModelPricing?
+        if ready, selectedFallbackModel != nil {
+            let inputDeadline = localHistoryWait > .zero ? deadline : .now.advanced(by: .seconds(5))
+            catalog = await ProviderRefreshDeadline.value(until: inputDeadline) { [pricing] in await pricing() }
+        } else {
+            catalog = nil
+        }
+        let fallbackPricing: UsageHistoryContext.FallbackPricing? = selectedFallbackModel.flatMap { model in
+            catalog.map { pricing in
+                pricing.fallbackRates(model: model, providerID: "codex").map { .available($0) } ?? .unavailable
+            }
+        }
+        let key = CodexHistoryKey(login: fingerprint, fallbackModel: selectedFallbackModel,
+                                  claimsPiUsage: historyScope.claimsPiUsage, claims: claims,
+                                  fallbackPricing: fallbackPricing)
+        let needsOwnerCheck: Bool
+        if case .account = historyScope { needsOwnerCheck = !claims.logHomes.read.isEmpty }
+        else { needsOwnerCheck = false }
+        var history: CodexLocalHistory?
+        if ready, selectedFallbackModel == nil || catalog != nil {
+            let piCardID = ProviderAccountID.family(of: provider.id)
+            let remaining = max(.zero, ContinuousClock.now.duration(to: deadline))
+            let reserve = needsOwnerCheck ? min(remaining / 10, .milliseconds(250)) : .zero
+            history = await localHistory.value(wait: remaining - reserve, key: key) {
+                [pricing, logUsageScanner, piUsageScanner, openCodeUsageScanner, now] in
+                let effective: ModelPricing
+                if let catalog { effective = catalog } else { effective = await pricing() }
+                return await Self.scanLocalHistory(
+                    claims: key.claims, claimsPiUsage: key.claimsPiUsage, piCardID: piCardID,
+                    pricing: effective, fallbackModel: key.fallbackModel, logUsageScanner: logUsageScanner,
+                    piUsageScanner: piUsageScanner, openCodeUsageScanner: openCodeUsageScanner, now: now
+                )
+            }
+        }
+        // Billing can suspend while a secondary home changes owners. Verify immediately before
+        // publication, even for a pending scan whose context would allow carrying an older total.
+        // Charge only local work to the history budget. The provider deadline covers billing too.
+        let checkBudget = localHistoryWait > .zero ? max(.zero, ContinuousClock.now.duration(to: deadline)) : .seconds(5)
+        let api = await apiUsage.current()
+        var publishedKey = key
+        if needsOwnerCheck, case let .account(identity, homes, _) = historyScope {
+            let checked = await ProviderRefreshDeadline.value(within: checkBudget) { [authStore] in
+                await loadOffMainActor { homes.recheck(claims, for: identity, authStore: authStore) }
+            }
+            if checked != claims {
+                history = nil
+                publishedKey.claims = checked ?? homes.unresolvedClaims
+                AppLog.info(LogTag.plugin("codex"), "history ownership changed or could not be verified")
+            }
         }
         if let history, let usage = history.usageHistory {
             // A retained scan may be collected on a later day; project Today/Yesterday at collection.
-            SpendTileMapper.appendTokenUsage(
-                usage.series, to: &mapped.lines, now: now(),
-                unknownModelsByDay: usage.unknownModelsByDay, modelUsage: usage.modelUsage,
-                modelSourceNote: history.sourceNote,
-                fallbackPricingModelsByDay: usage.fallbackPricingModelsByDay
-            )
-            SpendTileMapper.appendUsageTrend(
-                usage.series, to: &mapped.lines, now: now(), note: history.sourceNote,
-                fallbackPricingModelsByDay: usage.fallbackPricingModelsByDay
-            )
+            SpendTileMapper.appendHistory(usage, to: &mapped.lines, now: now(), note: history.sourceNote)
         }
         let warning = history == nil ? "Local token history is still updating." : nil
         if warning != nil {
@@ -210,7 +246,6 @@ final class CodexProvider: ProviderRuntime {
         }
         // Pending history is not evidence of no usage. The store may restore last-good spend rows.
         if history != nil { MetricLine.appendNoDataIfNeeded(&mapped.lines) }
-        let api = await apiUsage.current()
         if let line = api.line { mapped.lines.append(line) }
         let warnings = [warning, api.warning].compactMap { $0 }
         var snapshot = ProviderSnapshot.make(
@@ -219,6 +254,7 @@ final class CodexProvider: ProviderRuntime {
         )
         let resetNames = CodexUsageMapper.resetNames(in: mapped.lines)
         snapshot.resetNames = resetNames.isEmpty ? nil : resetNames
+        snapshot.historyContext = publishedKey.context
         return snapshot
     }
 
@@ -227,14 +263,18 @@ final class CodexProvider: ProviderRuntime {
         var usageHistory: ProviderUsageHistory?
     }
 
-    private static func historyClaims(
-        scope: CodexHistoryScope, authStore: CodexAuthStore, logUsageScanner: CodexLogUsageScanner
-    ) async -> CodexHistoryClaims {
-        switch scope {
+    private func historyClaims() async -> (claims: CodexHistoryClaims, ready: Bool) {
+        switch historyScope {
         case .allHomes:
-            return CodexHistoryClaims(logHomes: await logUsageScanner.allHomes(), ownsDefaultLogin: true)
+            return (CodexHistoryClaims(logHomes: logUsageScanner.allHomes(), ownsDefaultLogin: true), true)
         case let .account(identity, homes, _):
-            return await loadOffMainActor { homes.claims(for: identity, authStore: authStore) }
+            // Revalidate the homes before collecting even a completed scan. Ownership and the scan
+            // share the normal five-second budget. A zero scan wait still resolves the login.
+            let budget = localHistoryWait > .zero ? localHistoryWait : .seconds(5)
+            let claims = await ProviderRefreshDeadline.value(within: budget) { [authStore] in
+                await homes.currentClaims(for: identity, authStore: authStore)
+            }
+            return (claims ?? homes.unresolvedClaims, claims != nil)
         }
     }
 
@@ -242,45 +282,32 @@ final class CodexProvider: ProviderRuntime {
         claims: CodexHistoryClaims,
         claimsPiUsage: Bool,
         piCardID: String,
-        pricing: @Sendable () async -> ModelPricing,
+        pricing: ModelPricing,
         fallbackModel selectedFallbackModel: String?,
         logUsageScanner: CodexLogUsageScanner,
         piUsageScanner: PiUsageScanner,
         openCodeUsageScanner: OpenCodeCodexUsageScanner,
         now: @Sendable () -> Date
     ) async -> CodexLocalHistory {
-        let pricing = await pricing()
+        let scanDate = now()
         // Three independent local sources: reading rollout files, pi's JSONL, and OpenCode's SQLite
         // concurrently keeps the slowest one — not their sum — on the background scan's path.
         async let native = logUsageScanner.scan(
-            homes: claims.logHomes, now: now(), pricing: pricing, fallbackModel: selectedFallbackModel
+            homes: claims.logHomes, now: scanDate, pricing: pricing, fallbackModel: selectedFallbackModel
         )
         // The Fallback Model is a card setting: pi and OpenCode estimate unknown models with it too.
-        let piFallback: PiUsageScanner.Fallback? = selectedFallbackModel.map { fallbackModel in
-            (fallbackModel, { model, tokens, timestamp in
-                CodexUsagePricing.fallbackPrepared(
-                    pricing: pricing, fallbackModel: fallbackModel, requestModel: model, at: timestamp
-                ).map { CodexUsagePricing.cost(prepared: $0, tokens: tokens) }
-            })
-        }
         async let pi = claimsPiUsage ? piUsageScanner.scan(
-            cardID: piCardID, now: now(), pricing: pricing,
-            estimateCost: { CodexUsagePricing.estimatedCost(pricing: pricing, model: $0, tokens: $1, at: $2) },
-            fallback: piFallback
+            cardID: piCardID, now: scanDate, pricing: pricing, fallbackModel: selectedFallbackModel
         ) : nil
         async let openCode = claims.ownsDefaultLogin
-            ? openCodeUsageScanner.scan(now: now(), pricing: pricing, fallbackModel: selectedFallbackModel) : nil
+            ? openCodeUsageScanner.scan(now: scanDate, pricing: pricing, fallbackModel: selectedFallbackModel) : nil
         let (nativeScan, piScan, openCodeScan) = await (native, pi, openCode)
         let baseNote = Self.localUsageSourceNote(hasPi: piScan != nil, hasOpenCode: openCodeScan != nil)
         var usageHistory: ProviderUsageHistory?
         // Cancellation must not publish a partial combined history.
         if !Task.isCancelled {
             if let scan = DailyUsageAccumulator.merged([nativeScan, piScan, openCodeScan]) {
-                usageHistory = ProviderUsageHistory(
-                    series: scan.series, modelUsage: scan.modelUsage,
-                    unknownModelsByDay: scan.unknownModelsByDay,
-                    fallbackPricingModelsByDay: scan.fallbackPricingModelsByDay
-                )
+                usageHistory = scan
             } else if claims.ownsNoHome && !claimsPiUsage {
                 // A card left with no source must clear, or the store keeps showing spend that moved
                 // to another card. An owned source that came back empty may have failed to read, so it

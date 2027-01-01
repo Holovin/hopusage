@@ -10,13 +10,13 @@ import Foundation
 /// to the new table, so a v1-only query returns zero rows there.
 struct OpenCodeCodexUsageScanner: Sendable {
     private let authStore: OpenCodeAuthStore
-    private let sqlite: SQLiteAccessing
+    private let sqlite: SQLiteRowReading
     private let databasePaths: @Sendable () throws -> [String]
     private let readFailureReporter: UsageLogReadFailureReporter
 
     init(
         authStore: OpenCodeAuthStore = OpenCodeAuthStore(),
-        sqlite: SQLiteAccessing = SQLiteCLIAccessor(),
+        sqlite: SQLiteRowReading = SystemSQLite(),
         databasePaths: @escaping @Sendable () throws -> [String] = OpenCodeUsageScanner.defaultDatabasePaths,
         readFailureWarning: UsageLogReadFailureReporter.Warning? = nil
     ) {
@@ -43,7 +43,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
 
         let since = JSONLScanning.sinceDate(daysBack: daysBack, now: now)
         let cutoffMs = Int(since.timeIntervalSince1970 * 1000)
-        var rows: [Row] = []
+        var usage = Usage(since: since, rates: .init(pricing: pricing, fallbackModel: fallbackModel))
         var failures: [String: String] = [:]
         var readAny = false
         var anyOAuth = false
@@ -59,10 +59,12 @@ struct OpenCodeCodexUsageScanner: Sendable {
                 guard let tables = try Self.messageTables(in: path, sqlite: sqlite) else { continue }
                 let oauthSinceMs = credential.since.map { Int($0.timeIntervalSince1970 * 1000) }
                 let sql = Self.dataSQL(cutoffMs: cutoffMs, tables: tables, oauthSinceMs: oauthSinceMs)
-                if let json = try sqlite.queryValue(path: path, sql: sql) {
-                    rows.append(contentsOf: Self.parseRows(json))
-                }
+                usage = try sqlite.reduceRows(path: path, sql: sql, into: usage) { state, row in
+                    state.record(row)
+                } ?? usage
                 readAny = true
+            } catch is CancellationError {
+                return nil
             } catch {
                 failures[path] = error.localizedDescription
             }
@@ -82,113 +84,68 @@ struct OpenCodeCodexUsageScanner: Sendable {
         // every readable one either succeeded or failed.
         guard anyOAuth, readAny || failures.isEmpty else { return nil }
 
+        return usage.finish()
+    }
+
+    private struct Usage {
+        let since: Date
+        var rates: CodexUsagePricing.ScanRates
         var accumulator = DailyUsageAccumulator()
-        // Resolve once per effective pricing model. Auto-review changes rates over time, so caching
-        // by its raw slug alone would let historical and free requests reuse each other's rates.
-        var preparedByModel: [String: CodexUsagePricing.Prepared?] = [:]
-        for row in Self.deduplicated(rows) where row.timestamp >= since {
-            let day = accumulator.dayKey(from: row.timestamp)
-            guard let model = row.model.nilIfEmpty else { continue }
-            let pricingModel = CodexUsagePricing.pricingModel(for: model, at: row.timestamp)
-            let prepared: CodexUsagePricing.Prepared?
-            if let cached = preparedByModel[pricingModel] {
-                prepared = cached
-            } else {
-                prepared = CodexUsagePricing.prepare(pricing: pricing, model: model, at: row.timestamp)
-                preparedByModel[pricingModel] = prepared
-            }
-            var rates = prepared
-            var usedFallback: String?
-            if rates == nil {
-                if row.reportedTotalTokens > 0 {
-                    accumulator.addUnknownModel(day: day, model: model)
-                }
-                // The warning stays; the selected fallback only adds an estimate to the totals.
-                rates = CodexUsagePricing.fallbackPrepared(
-                    pricing: pricing, fallbackModel: fallbackModel, requestModel: model, at: row.timestamp
-                )
-                usedFallback = rates == nil ? nil : fallbackModel
-            }
-            guard let rates else { continue }
-            accumulator.add(
-                day: day,
-                tokens: row.reportedTotalTokens,
-                cost: CodexUsagePricing.cost(prepared: rates, tokens: row.tokens),
-                model: model,
-                fallbackPricingModel: usedFallback
-            )
-        }
-        return accumulator.build()
-    }
-
-    struct Row: Sendable, Equatable {
-        var id: String?
-        var timestamp: Date
-        var model: String
-        var tokens: TokenBreakdown
-        var reportedTotalTokens: Int
-    }
-
-    /// Decodes `[completedAt, cost, total, model, input, cacheRead, cacheWrite, output, reasoning, id]`.
-    static func parseRows(_ json: String) -> [Row] {
-        guard let data = json.data(using: .utf8),
-              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
-        else { return [] }
-
-        return payload.compactMap { element in
-            guard let values = element as? [Any], values.count >= 10,
-                  let milliseconds = ProviderParse.number(values[0]),
-                  // The built-in OpenCode Codex OAuth plugin deliberately sets every model rate to
-                  // zero. A positive recorded cost is OpenAI API-key traffic, including historic rows
-                  // left behind before a user switched the current credential to OAuth.
-                  ProviderParse.number(values[1]) == 0
-            else { return nil }
-            let input = clampedTokens(values[4])
-            let cacheRead = clampedTokens(values[5])
-            let cacheWrite = clampedTokens(values[6])
-            let output = clampedTokens(values[7])
-            let reasoning = clampedTokens(values[8])
-            let tokens = TokenBreakdown(
-                input: input,
-                cacheWrite5m: cacheWrite,
-                cacheRead: cacheRead,
-                output: output + reasoning
-            )
-            return Row(
-                id: (values[9] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-                timestamp: Date(timeIntervalSince1970: milliseconds / 1000),
-                model: ((values[3] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                tokens: tokens,
-                // OpenCode's own total is only a fallback: the parsed buckets are what gets priced.
-                reportedTotalTokens: tokens.totalTokens > 0 ? tokens.totalTokens : clampedTokens(values[2])
-            )
-        }
-    }
-
-    /// OpenCode can copy a session between release-channel databases. Stable message IDs make those
-    /// copies safe to union without double counting; rows without an ID remain independent.
-    static func deduplicated(_ rows: [Row]) -> [Row] {
-        var withoutID: [Row] = []
         var byID: [String: Row] = [:]
-        for row in rows {
-            guard let id = row.id else {
-                withoutID.append(row)
-                continue
+
+        /// Copied channel databases and migrations can repeat a message. Keep only the newest
+        /// copy (then the larger token total). Rows without IDs are independent.
+        mutating func record(_ values: SQLiteRow) {
+            guard let row = Row(values), row.timestamp >= since else { return }
+            guard let id = values.string(9)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
+                price(row)
+                return
             }
-            guard let existing = byID[id] else {
-                byID[id] = row
-                continue
+            if let existing = byID[id],
+               existing.timestamp > row.timestamp ||
+               (existing.timestamp == row.timestamp && existing.reportedTotalTokens >= row.reportedTotalTokens) {
+                return
             }
-            if row.timestamp > existing.timestamp ||
-                (row.timestamp == existing.timestamp && row.reportedTotalTokens > existing.reportedTotalTokens) {
-                byID[id] = row
-            }
+            byID[id] = row
         }
-        return withoutID + byID.values
+
+        mutating func finish() -> LogUsageScan {
+            for row in byID.values { price(row) }
+            return accumulator.build()
+        }
+
+        private mutating func price(_ row: Row) {
+            guard let model = row.model.nilIfEmpty else { return }
+            let day = accumulator.dayKey(from: row.timestamp)
+            let quote = rates.quote(for: model, at: row.timestamp)
+            if quote.unknown, row.reportedTotalTokens > 0 { accumulator.addUnknownModel(day: day, model: model) }
+            guard let cost = quote.cost(row.tokens, at: row.timestamp) else { return }
+            accumulator.add(
+                day: day, tokens: row.reportedTotalTokens, cost: cost, model: model,
+                fallbackPricingModel: quote.fallbackModel
+            )
+        }
     }
 
-    private static func clampedTokens(_ value: Any) -> Int {
-        Int(min(max(ProviderParse.number(value) ?? 0, 0), 1_000_000_000_000_000))
+    private struct Row {
+        let timestamp: Date
+        let model: String
+        let tokens: TokenBreakdown
+        let reportedTotalTokens: Int
+
+        init?(_ values: SQLiteRow) {
+            // The Codex OAuth plugin records zero cost. Positive costs belong to API-key traffic.
+            guard values.columnCount >= 10, let milliseconds = values.number(0), values.number(1) == 0
+            else { return nil }
+            func count(_ index: Int32) -> Int { Int(min(max(values.number(index) ?? 0, 0), 1e15)) }
+            timestamp = Date(timeIntervalSince1970: milliseconds / 1000)
+            model = (values.string(3) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            tokens = TokenBreakdown(
+                input: count(4), cacheWrite5m: count(6), cacheRead: count(5), output: count(7) + count(8)
+            )
+            // OpenCode's own total is only a fallback. The buckets are what gets priced.
+            reportedTotalTokens = tokens.totalTokens > 0 ? tokens.totalTokens : count(2)
+        }
     }
 
     /// Which assistant-message tables a database holds. OpenCode 2 creates both and never drops the
@@ -209,7 +166,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
         "SELECT group_concat(name) FROM sqlite_master WHERE type='table' AND name IN ('message','session_message');"
 
     /// The message tables a database holds, or `nil` when it holds neither (the caller skips it).
-    static func messageTables(in path: String, sqlite: SQLiteAccessing) throws -> MessageTables? {
+    static func messageTables(in path: String, sqlite: SQLiteRowReading) throws -> MessageTables? {
         let names = try sqlite.queryValue(path: path, sql: messageTablesSQL)?
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? []
         var tables: MessageTables = []
@@ -218,11 +175,10 @@ struct OpenCodeCodexUsageScanner: Sendable {
         return tables.isEmpty ? nil : tables
     }
 
-    /// Ten usage columns in `parseRows` order, projected over the unioned table bodies so the two
+    /// Ten usage columns in `Row` order, projected over the unioned table bodies so the two
     /// schemas can't drift apart.
     private static let dataProjection = """
-        SELECT json_group_array(json_array(
-                 COALESCE(json_extract(data,'$.time.completed'),time_created),
+        SELECT COALESCE(json_extract(data,'$.time.completed'),time_created),
                  json_extract(data,'$.cost'),
                  COALESCE(json_extract(data,'$.tokens.total'),0),
                  COALESCE(json_extract(data,'$.model.id'), json_extract(data,'$.modelID')),
@@ -231,7 +187,7 @@ struct OpenCodeCodexUsageScanner: Sendable {
                  COALESCE(json_extract(data,'$.tokens.cache.write'),0),
                  COALESCE(json_extract(data,'$.tokens.output'),0),
                  COALESCE(json_extract(data,'$.tokens.reasoning'),0),
-                 id))
+                 id
         FROM
         """
 

@@ -27,6 +27,18 @@ final class ShareCardRendererTests: XCTestCase {
         XCTAssertGreaterThan(rep.pixelsHigh, 0, "flexible-height card should rasterize with a positive height")
     }
 
+    func testExportUsesRegularDensityWithoutChangingSavedCompactPreference() throws {
+        let suite = "ShareCardRendererTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(DensitySetting.compact.rawValue, forKey: DensitySetting.key)
+        let compact = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard().defaultAppStorage(defaults)))
+        XCTAssertEqual(defaults.string(forKey: DensitySetting.key), DensitySetting.compact.rawValue)
+        defaults.set(DensitySetting.regular.rawValue, forKey: DensitySetting.key)
+        let regular = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard().defaultAppStorage(defaults)))
+        XCTAssertEqual(compact.size, regular.size)
+    }
+
     func testPNGDataRoundTripsToValidPNG() throws {
         let image = try XCTUnwrap(ShareCardRenderer.image(for: sampleCard()))
         let png = try XCTUnwrap(ShareCardRenderer.pngData(from: image))

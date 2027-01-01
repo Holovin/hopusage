@@ -37,7 +37,10 @@ final class DashboardListInvalidationTests: XCTestCase {
         @State private var lift: ReorderLift?
 
         var body: some View {
-            WidgetGroupedListView(enablement: enablement, reorderSpaceName: "test", reorderLift: $lift, hoveredCard: hoveredCard)
+            WidgetGroupedListView(
+                groups: layout.displayGroups, enablement: enablement, reorderSpaceName: "test",
+                reorderLift: $lift, hoveredCard: hoveredCard
+            )
                 .frame(width: 320, height: 400, alignment: .top)
                 .coordinateSpace(name: "test")
                 .onPreferenceChange(ReorderFramePreferenceKey.self) { counts.frameIDs = Set($0.keys) }

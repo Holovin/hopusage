@@ -83,12 +83,10 @@ final class ClaudeCredentialPreservationTests: XCTestCase {
             }
         }
         let now = Date(timeIntervalSince1970: 1_771_603_200)
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: fixture.store,
             usageClient: ClaudeUsageClient(httpClient: http),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { now },
-            pricing: { TestPricing.bundled }
+            now: { now }
         )
 
         let snapshot = await provider.refresh()

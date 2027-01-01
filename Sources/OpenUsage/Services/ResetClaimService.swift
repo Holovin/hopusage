@@ -15,7 +15,7 @@ enum ResetClaimOutcome: Equatable, Sendable {
 }
 
 /// Fork: spending a reset from the popover is switched off. The popover lists the resets and what each
-/// refills, read-only; the claim services stay wired so the original's flow can be turned back on here.
+/// refills, read-only; claim services are created only when the feature is enabled.
 enum ResetClaims {
     static let isEnabled = false
 }

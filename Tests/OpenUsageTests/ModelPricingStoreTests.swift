@@ -107,8 +107,14 @@ final class ModelPricingStoreTests: XCTestCase {
     }
 
     func testRefreshFetchesAllSourcesAndAppliesData() async throws {
-        let (store, http) = makeStore(handler: { Self.respond(to: $0) })
+        let probe = ConcurrentRequestProbe(expected: 3)
+        let (store, http) = makeStore(handler: { request in
+            await probe.enter()
+            return Self.respond(to: request)
+        })
         await store.refreshNow()
+        let peak = await probe.peak
+        XCTAssertEqual(peak, 3)
         XCTAssertEqual(http.requests.count, 3)
 
         let pricing = await store.current()

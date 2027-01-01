@@ -1,5 +1,56 @@
 import Foundation
 
+/// Share parsed evidence across cards, never a decision about which card may show a session.
+/// Serializing a miss here also keeps two accounts from rereading the same large parent together.
+actor ClaudeSessionIdentityCache {
+    static let shared = ClaudeSessionIdentityCache { try Data(contentsOf: $0, options: .mappedIfSafe) }
+
+    private final class Entry {
+        let file: JSONLScanning.DiscoveredFile
+        let identity: ClaudeSessionIdentity
+        let expiresAt: ContinuousClock.Instant
+
+        init(file: JSONLScanning.DiscoveredFile, identity: ClaudeSessionIdentity, now: ContinuousClock.Instant) {
+            // A long-running app must eventually revalidate even a parent restored with identical metadata.
+            expiresAt = now.advanced(by: .seconds((UsageHistoryWindow.previousDays + 1) * 86_400))
+            self.file = file
+            self.identity = identity
+        }
+    }
+
+    private let cache = NSCache<NSString, Entry>()
+    private let read: @Sendable (URL) throws -> Data
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    init(
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        read: @escaping @Sendable (URL) throws -> Data
+    ) {
+        self.now = now
+        self.read = read
+        cache.countLimit = 16_384
+    }
+
+    func identity(for file: JSONLScanning.DiscoveredFile) -> ClaudeSessionIdentity? {
+        guard !Task.isCancelled else { return nil }
+        let key = file.path as NSString
+        let instant = now()
+        if let hit = cache.object(forKey: key), instant < hit.expiresAt, hit.file == file {
+            return hit.identity
+        }
+        do {
+            // A changed file may contain a late or conflicting owner anywhere, including its prefix.
+            let data = try read(URL(fileURLWithPath: file.path))
+            guard let identity = ClaudeSessionIdentity.parse(data), !Task.isCancelled else { return nil }
+            cache.setObject(Entry(file: file, identity: identity, now: instant), forKey: key)
+            return identity
+        } catch {
+            AppLog.warn(LogTag.plugin("claude"), "Failed to read Claude session ownership from \(file.path): \(error)")
+            return nil
+        }
+    }
+}
+
 /// Conflicting ownership must never be treated as an unattributed session.
 enum ClaudeSessionIdentity: Equatable, Sendable {
     case owned(organizationID: String, accountID: String?)

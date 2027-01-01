@@ -55,6 +55,43 @@ final class RefreshTimeoutTests: XCTestCase {
         XCTAssertEqual(store.data(for: descriptor).used, 42)
     }
 
+    func testOwnerReadsOnEitherSideOfTheFetchShareTheRefreshDeadline() async {
+        let (provider, descriptor) = makeProvider()
+        for slowRead in [1, 2] {
+            let runtime = TestProviderRuntime(
+                provider: provider, descriptors: [descriptor],
+                snapshot: ProviderSnapshot(providerID: provider.id, displayName: "Test", lines: [])
+            )
+            var reads = 0
+            var cancelled = false
+            let defaults = makeUserDefaults("slow-owner-\(slowRead)")
+            let store = WidgetDataStore(
+                registry: WidgetRegistry(providers: [provider], descriptors: [descriptor]),
+                providers: [runtime], cache: ProviderSnapshotCache(userDefaults: defaults),
+                defaults: defaults, providerRefreshTimeout: 0.06,
+                currentIdentityKey: { _ in
+                    reads += 1
+                    if reads == slowRead {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        cancelled = Task.isCancelled
+                    }
+                    return "owner"
+                }
+            )
+            let outcome = await store.refresh(providerID: provider.id, force: true)
+            XCTAssertEqual(outcome, .failed)
+            XCTAssertTrue(store.refreshingProviderIDs.isEmpty)
+            XCTAssertNil(store.localSnapshots[provider.id])
+            if outcome == .failed {
+                let stopped = await waitUntil { cancelled }
+                XCTAssertTrue(stopped)
+            }
+            let retry = await store.refresh(providerID: provider.id, force: true)
+            XCTAssertEqual(retry, .refreshed)
+            XCTAssertNil(store.errorMessage(for: provider.id))
+        }
+    }
+
     private func makeProvider() -> (Provider, WidgetDescriptor) {
         let provider = Provider(id: "test", displayName: "Test", icon: .providerMark("codex"))
         let descriptor = WidgetDescriptor(

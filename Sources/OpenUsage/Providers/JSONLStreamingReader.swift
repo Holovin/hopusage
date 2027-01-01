@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Reads local provider logs in bounded batches without ever materializing an entire rollout.
@@ -12,23 +13,36 @@ enum JSONLStreamingReader {
         var oversizedRecordCount: Int
         var parsedOffset: Int
         var endsAtLineBoundary: Bool
+        var fingerprint: Int64?
     }
 
     static func read<Item: Sendable, State: Sendable>(
         path: String,
-        startingAt: Int = 0,
+        resume: JSONLResumeHint? = nil,
         upTo: Int? = nil,
         initialState: State,
         parse: @Sendable (Data, inout State) -> [Item]?
     ) throws -> Result<Item, State> {
+        let startingAt = resume?.offset ?? 0
         precondition(startingAt >= 0)
         if let upTo {
             precondition(upTo >= startingAt)
         }
         let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
         defer { try? handle.close() }
-        if startingAt > 0 {
-            try handle.seek(toOffset: UInt64(startingAt))
+        // A log can be rewritten in place and then grow. Check the entire old prefix
+        // on this same descriptor before handing any new record to a stateful parser.
+        var digest = SHA256()
+        if let resume {
+            var remaining = startingAt
+            while remaining > 0 {
+                try Task.checkCancellation()
+                guard let bytes = try handle.read(upToCount: min(remaining, 256 * 1024)), !bytes.isEmpty
+                else { throw ReadError.changedPrefix }
+                digest.update(data: bytes)
+                remaining -= bytes.count
+            }
+            guard fingerprint(digest) == resume.fingerprint else { throw ReadError.changedPrefix }
         }
 
         var state = initialState
@@ -79,6 +93,7 @@ enum JSONLStreamingReader {
                   let chunk = try handle.read(upToCount: readCount),
                   !chunk.isEmpty
             else { break }
+            digest.update(data: chunk)
             readAnyBytes = true
 
             var offset = chunk.startIndex
@@ -165,8 +180,16 @@ enum JSONLStreamingReader {
             state: state,
             oversizedRecordCount: oversizedRecordCount,
             parsedOffset: parsedOffset,
-            endsAtLineBoundary: endsAtLineBoundary
+            endsAtLineBoundary: endsAtLineBoundary,
+            fingerprint: fingerprint(digest)
         )
+    }
+
+    private enum ReadError: Error { case changedPrefix }
+
+    // Keep the on-disk Int64 field. An old window-only fingerprint will cause a one-time full parse.
+    private static func fingerprint(_ digest: SHA256) -> Int64 {
+        digest.finalize().prefix(8).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
     }
 }
 

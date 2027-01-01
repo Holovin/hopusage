@@ -36,6 +36,21 @@ final class ModelPricingTests: XCTestCase {
 
     // MARK: - Resolution
 
+    func testFuzzyIndexHonorsSeparatorsLongestMatchTiesAndMergeIsolation() {
+        let catalog = PricingCatalog(entries: [
+            "b/foo-1.2": rates(1, 2),
+            "a/foo-1.2": rates(2, 3),
+            "foo-1": rates(3, 4)
+        ])
+        XCTAssertEqual(catalog.findFuzzy("foo@1-2")?.key, "a/foo-1.2")
+        XCTAssertNil(catalog.findFuzzy("foo-1.3"))
+        XCTAssertNil(catalog.findFuzzy("afoo-1"))
+        XCTAssertEqual(catalog.findFuzzy("foo-1-20260517")?.key, "foo-1")
+        let merged = catalog.merging(PricingCatalog(entries: ["vendor/foo-1.2": rates(4, 5)]))
+        XCTAssertEqual(merged.findFuzzy("foo-1.2")?.key, "vendor/foo-1.2")
+        XCTAssertEqual(catalog.findFuzzy("foo-1.2")?.key, "a/foo-1.2")
+    }
+
     func testMuseSpark13EffortsShareBundledRates() {
         let pricing = TestPricing.bundled
         let expected = rates(1.25, 4.25, cacheWrite: 1.25, cacheRead: 0.15)

@@ -5,26 +5,10 @@ import Foundation
 enum OpenAIAPIUsageMapper {
     static let label = "API Usage"
 
-    struct BucketPage {
-        var buckets: [[String: Any]]
-        var nextPage: String?
-        /// OpenAI says more pages follow. With no `nextPage` that is a page we cannot reach.
-        var hasMore = false
-    }
-
     struct ProjectsPage {
         var names: [String: String]
         var hasMore: Bool
         var lastID: String?
-    }
-
-    static func bucketPage(_ body: Data) -> BucketPage? {
-        guard let object = ProviderParse.jsonObject(body), let data = object["data"] as? [[String: Any]] else {
-            return nil
-        }
-        let hasMore = (object["has_more"] as? Bool) == true
-        let next = hasMore ? object["next_page"] as? String : nil
-        return BucketPage(buckets: data, nextPage: next?.isEmpty == false ? next : nil, hasMore: hasMore)
     }
 
     static func projectsPage(_ body: Data) -> ProjectsPage? {

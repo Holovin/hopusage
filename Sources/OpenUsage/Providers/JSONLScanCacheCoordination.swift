@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One scanner-wide I/O budget shared by every provider/home identity. Without this pool, eight parse
 /// tasks per identity can multiply into dozens of simultaneous reads during multi-account launch.
@@ -50,14 +51,22 @@ actor JSONLParsePermitPool {
     }
 }
 
-enum PersistentJSONLScanCaches {
-    /// A one-shot CLI has no run loop to outlive the debounce, so it explicitly drains every local-log
-    /// parser before returning. Scanners without pending work return immediately.
-    static func flushPendingWrites() async {
-        await ClaudeLogUsageScanner.flushPersistentCacheWrites()
-        await CodexLogUsageScanner.flushPersistentCacheWrites()
-        await GrokLogUsageScanner.flushPersistentCacheWrites()
-        await CopilotCLIEventLogScanner.flushPersistentCacheWrites()
-        await PiUsageScanner.flushPersistentCacheWrites()
+/// A CLI read drains only the scanners that actually queued writes in that request. Referencing
+/// every singleton here would construct unrelated providers' caches on the way out.
+final class PendingJSONLWrites: Sendable {
+    @TaskLocal static var current: PendingJSONLWrites?
+    private typealias Flush = @Sendable () async -> Void
+    private let pending = OSAllocatedUnfairLock<[ObjectIdentifier: Flush]>(initialState: [:])
+
+    func register<Item>(_ scanner: IncrementalJSONLScanner<Item>) {
+        pending.withLock { $0[ObjectIdentifier(scanner)] = { await scanner.flushPendingWrites() } }
+    }
+
+    func flush() async {
+        let work = pending.withLock { registered in
+            defer { registered.removeAll() }
+            return Array(registered.values)
+        }
+        for flush in work { await flush() }
     }
 }

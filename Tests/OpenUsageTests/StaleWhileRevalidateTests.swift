@@ -138,6 +138,44 @@ final class StaleWhileRevalidateTests: XCTestCase {
             return XCTFail("The retained history should rebuild the spend rows")
         }
         XCTAssertEqual(breakdown?.sourceNote, historyDescriptor.sourceNote)
+
+        var partial = history
+        partial.hasReadFailures = true
+        partial.series.daily[0].totalTokens = 10
+        partial.modelUsage?.daily[0].models[0].totalTokens = 10
+        let merged = DailyUsageAccumulator.merged([partial, DailyUsageAccumulator().build()])
+        XCTAssertEqual(merged?.hasReadFailures, true)
+        runtime.snapshot = snapshot(used: 77, refreshedAt: fixedNow.addingTimeInterval(400), usageHistory: merged)
+        XCTAssertEqual(runtime.snapshot.usageHistory?.series.daily.first?.totalTokens, 10)
+        await store.refreshAll(force: true)
+        XCTAssertEqual(store.localSnapshots[provider.id]?.usageHistory, history)
+        XCTAssertEqual(store.data(for: quota).used, 77)
+        XCTAssertTrue(store.localSnapshots[provider.id]?.warning?.contains("incomplete") == true)
+
+        // The log stays unreadable while other logs grow. Neither this session nor a relaunch may keep
+        // showing the old totals.
+        let relaunched = WidgetDataStore(
+            registry: WidgetRegistry(providers: [provider], descriptors: descriptors),
+            providers: [runtime],
+            cache: ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots"),
+            defaults: defaults,
+            now: { fixedNow }
+        )
+        XCTAssertEqual(relaunched.localSnapshots[provider.id]?.usageHistory, history)
+        partial.series.daily[0].totalTokens = 25
+        for (offset, current) in [(500.0, relaunched), (600.0, store), (700.0, store)] {
+            runtime.snapshot = snapshot(used: 80, refreshedAt: fixedNow.addingTimeInterval(offset), usageHistory: partial)
+            await current.refreshAll(force: true)
+            XCTAssertEqual(current.localSnapshots[provider.id]?.usageHistory, partial)
+            XCTAssertTrue(current.localSnapshots[provider.id]?.warning?.contains("incomplete") == true)
+        }
+
+        // A complete read restores the grace for the next temporary failure.
+        for (offset, usage) in [(800.0, history), (900.0, partial)] {
+            runtime.snapshot = snapshot(used: 90, refreshedAt: fixedNow.addingTimeInterval(offset), usageHistory: usage)
+            await store.refreshAll(force: true)
+            XCTAssertEqual(store.localSnapshots[provider.id]?.usageHistory, history)
+        }
     }
 
     func testCacheHitRefreshDoesNotInvalidateSnapshotObservers() async {

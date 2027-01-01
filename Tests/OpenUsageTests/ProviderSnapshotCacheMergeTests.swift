@@ -41,6 +41,7 @@ final class ProviderSnapshotCacheMergeTests: XCTestCase {
 
         app.store(snapshot("cursor", used: 20, at: start.addingTimeInterval(60)))
         cli.store(snapshot("claude", used: 30, at: start.addingTimeInterval(61)), producedByIdentityKey: "claude-new")
+        XCTAssertEqual(cli.loadSnapshots(providerIDs: ["cursor"])["cursor"]?.refreshedAt, start.addingTimeInterval(60))
 
         let reader = ProviderSnapshotCache(userDefaults: UserDefaults(suiteName: suite)!, storageKey: "snapshots", lockURL: lock)
         let all = reader.loadSnapshots(providerIDs: ["claude", "cursor"])

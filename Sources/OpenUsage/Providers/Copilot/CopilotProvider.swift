@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class CopilotProvider: ProviderRuntime {
+final class CopilotProvider: CatalogProvider {
     /// `UserDefaults` key caching the slug of the org whose billing carried Copilot credit usage, so
     /// steady-state refreshes make one billing call instead of re-probing every org. This is the
     /// standard card's key; every card keys it by its own id (`billingOrgKey`).
@@ -23,10 +23,12 @@ final class CopilotProvider: ProviderRuntime {
         )
     }
 
+    static let cliCard = makeProvider(id: cliProviderID, displayName: "Copilot")
+
     /// The "Copilot" card: same meters as Gh Copilot, token from `~/.copilot` + Keychain.
     static func cli(defaults: UserDefaults = .standard) -> CopilotProvider {
         CopilotProvider(
-            provider: makeProvider(id: cliProviderID, displayName: "Copilot"),
+            provider: cliCard,
             authStore: CopilotCLIAuthStore(),
             defaults: defaults,
             usageScanner: CopilotCLIUsageScanner()
@@ -61,10 +63,19 @@ final class CopilotProvider: ProviderRuntime {
     }
 
     var widgetDescriptors: [WidgetDescriptor] {
-        guard usageScanner != nil else { return meterDescriptors }
+        Self.descriptors(for: provider, includesUsage: usageScanner != nil)
+    }
+
+    static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
+        descriptors(for: provider, includesUsage: provider.id == cliProviderID)
+    }
+
+    private static func descriptors(for provider: Provider, includesUsage: Bool) -> [WidgetDescriptor] {
+        let meters = meterDescriptors(for: provider)
+        guard includesUsage else { return meters }
         // The CLI/Desktop card leads with its everyday rows — Credits, Today, Yesterday, Usage Trend,
         // This Period — then the opt-in meters and Last 30 Days.
-        let all = meterDescriptors + usageDescriptors
+        let all = meters + usageDescriptors(for: provider)
         let order = ["premium", "today", "yesterday", "trend", "period",
                      "orgCredits", "orgSpend", "chat", "completions", "extra", "last30"]
             .map { "\(provider.id).\($0)" }
@@ -76,7 +87,7 @@ final class CopilotProvider: ProviderRuntime {
     /// Usage Trend, This Period (spend since the billing period began), and the shared Today /
     /// Yesterday / Last 30 Days spend tiles. The dollars are the AI credits Copilot itself recorded, so
     /// they're exact, not estimated.
-    private var usageDescriptors: [WidgetDescriptor] {
+    private static func usageDescriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .usageTrend(provider: provider)
                 .exportingHistory(scope: .machineLocal, estimatedCost: false, sourceNote: Self.usageSourceNote),
@@ -84,7 +95,7 @@ final class CopilotProvider: ProviderRuntime {
         ] + WidgetDescriptor.spendTiles(provider: provider)
     }
 
-    private var meterDescriptors: [WidgetDescriptor] {
+    private static func meterDescriptors(for provider: Provider) -> [WidgetDescriptor] {
         [
             .percent(id: "\(provider.id).premium", provider: provider, title: "Credits")
                 .exportingLimit("premiumCredits", unit: "credits", source: .progressOrValue(kind: .count)),
@@ -142,12 +153,7 @@ final class CopilotProvider: ProviderRuntime {
 
             return ProviderSnapshot.make(
                 provider: provider, plan: mapped.plan, lines: lines, refreshedAt: now(),
-                usageHistory: usage.map {
-                    ProviderUsageHistory(
-                        series: $0.series, modelUsage: $0.modelUsage, unknownModelsByDay: $0.unknownModelsByDay,
-                        fallbackPricingModelsByDay: $0.fallbackPricingModelsByDay
-                    )
-                }
+                usageHistory: usage
             )
         } catch let error as CopilotUsageError {
             return ProviderSnapshot.error(provider: provider, error: error)
@@ -179,14 +185,7 @@ final class CopilotProvider: ProviderRuntime {
                 estimated: false, modelUsage: period.modelUsage, modelSourceNote: Self.usageSourceNote
             )
         }
-        SpendTileMapper.appendTokenUsage(
-            scan.series, to: &lines, now: refreshedAt,
-            estimated: false,
-            unknownModelsByDay: scan.unknownModelsByDay,
-            modelUsage: scan.modelUsage,
-            modelSourceNote: Self.usageSourceNote
-        )
-        SpendTileMapper.appendUsageTrend(scan.series, to: &lines, now: refreshedAt, note: Self.usageSourceNote)
+        SpendTileMapper.appendHistory(scan, to: &lines, now: refreshedAt, estimated: false, note: Self.usageSourceNote)
         return scan
     }
 

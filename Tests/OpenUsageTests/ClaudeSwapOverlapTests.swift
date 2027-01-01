@@ -87,8 +87,7 @@ extension ClaudeDesktopAuthStoreTests {
                         return HTTPResponse(statusCode: 200, headers: [:], body: Data(
                             #"{"five_hour":{"utilization":\#(20 + index * 50),"resets_at":"2099-01-01T00:00:00.000Z"}}"#.utf8))
                     }
-                    let provider = ClaudeProvider(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http),
-                        logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+                    let provider = ClaudeProvider.isolated(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http))
                     let result = await provider.refresh()
                     XCTAssertNil(badge(result.lines, "Error"))
                     XCTAssertEqual(http.requests.filter { $0.isClaudeUsagePoll }.count, 1)
@@ -129,8 +128,7 @@ extension ClaudeDesktopAuthStoreTests {
             let auth = ClaudeAuthStore(environment: FakeEnvironment([:]), files: fixture.files,
                 keychain: FakeKeychain(), desktop: fixture.store, desktopOrganization: swap.organizationID,
                 expectedIdentityKey: swap.identityKey, swapAccount: swap)
-            let provider = ClaudeProvider(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http),
-                logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+            let provider = ClaudeProvider.isolated(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http))
             let result = await provider.refresh()
             guard case .progress(_, let used, _, _, _, _, _, _) = result.line(label: "Session") else {
                 return XCTFail("Missing refreshed limits")
@@ -180,8 +178,7 @@ extension ClaudeDesktopAuthStoreTests {
                     XCTAssertEqual(request.headers["Authorization"], replaceDuringRefresh ? "Bearer external-login" : "Bearer rotated")
                     return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"five_hour":{"utilization":25}}"#.utf8))
                 }
-                let provider = ClaudeProvider(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http),
-                    logUsageScanner: ClaudeLogFixture.scanner(home: nil), pricing: { TestPricing.bundled })
+                let provider = ClaudeProvider.isolated(authStore: auth, usageClient: ClaudeUsageClient(httpClient: http))
                 let otherFiles = fixture.files.files.filter { $0.key != path }
                 let otherKeychain = keychain.currentUserValues.filter { $0.key != service }
                 let result = await provider.refresh()

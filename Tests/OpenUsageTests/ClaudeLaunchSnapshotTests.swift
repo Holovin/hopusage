@@ -186,12 +186,10 @@ final class ClaudeLaunchSnapshotTests: XCTestCase {
             expectedIdentityKey: expectedIdentityKey,
             now: { Self.now }
         )
-        let provider = ClaudeProvider(
+        let provider = ClaudeProvider.isolated(
             authStore: authStore,
             usageClient: ClaudeUsageClient(httpClient: RoutingHTTPClient(handler: handler)),
-            logUsageScanner: ClaudeLogFixture.scanner(home: nil),
-            now: { Self.now },
-            pricing: { TestPricing.bundled }
+            now: { Self.now }
         )
         return Fixture(provider: provider, files: files)
     }

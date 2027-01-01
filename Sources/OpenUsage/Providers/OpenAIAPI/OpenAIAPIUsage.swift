@@ -55,15 +55,11 @@ final class OpenAIAPIUsage {
     }
 
     func current() async -> Result {
-        guard let apiKey = await loadOffMainActor({ [authStore] in authStore.currentAPIKey() }) else {
-            // Not `invalidate()`: the project names stay valid if the key comes back.
-            cache.invalidate()
-            return Result()
-        }
-        let start = OpenAIAPIPeriod.start(day: periodStartDay(), now: now())
-        return await cache.current(apiKey: apiKey, periodStart: start, rateLimit: Self.rateLimit) {
-            try await fetchLine(apiKey: apiKey, periodStart: start)
-        }
+        await cache.current(
+            loadKey: { await loadOffMainActor { [authStore] in authStore.currentAPIKey() } },
+            periodStart: { OpenAIAPIPeriod.start(day: periodStartDay(), now: now()) },
+            rateLimit: Self.rateLimit, fetch: fetchLine
+        )
     }
 
     private static func rateLimit(_ error: Error) -> BilledUsageRowCache.RateLimit? {
@@ -74,6 +70,7 @@ final class OpenAIAPIUsage {
     /// Costs are the row itself, so their failure fails the fetch. Tokens and project names only enrich
     /// it: without them the row shows dollars only, or project ids instead of names.
     private func fetchLine(apiKey: String, periodStart: Date) async throws -> MetricLine {
+        let request = cache.generation
         let costs = OpenAIAPIUsageMapper.costsByProject(try await usageClient.fetchCosts(since: periodStart, apiKey: apiKey))
 
         var tokens: [String: Int] = [:]
@@ -86,18 +83,21 @@ final class OpenAIAPIUsage {
             AppLog.warn(logTag, "API usage tokens unavailable, showing dollars only: \(error.localizedDescription)")
         }
 
-        let names = await loadProjectNames(apiKey: apiKey)
+        try Task.checkCancellation()
+        guard request == cache.generation else { throw CancellationError() }
+        let names = await loadProjectNames(apiKey: apiKey, request: request)
         let projects = OpenAIAPIUsageMapper.projects(costs: costs, tokens: tokens, names: names)
         return OpenAIAPIUsageMapper.usageLine(projects: projects, includesTokens: includesTokens, periodStart: periodStart)
     }
 
-    private func loadProjectNames(apiKey: String) async -> [String: String] {
+    private func loadProjectNames(apiKey: String, request: Int) async -> [String: String] {
         if let cached = projectNames, cached.apiKey == apiKey,
            now().timeIntervalSince(cached.fetchedAt) < Self.projectNamesTTL {
             return cached.names
         }
         do {
             let names = try await usageClient.fetchProjectNames(apiKey: apiKey)
+            guard request == cache.generation, !Task.isCancelled else { return [:] }
             projectNames = (names, now(), apiKey)
             return names
         } catch {

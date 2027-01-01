@@ -38,6 +38,8 @@ final class LocalUsageServer {
     static let headTimeout: TimeInterval = 5
 
     private let state: @MainActor () -> LocalUsageAPI.State
+    private let scheduler: DelayScheduler
+    private var watchdogs: [LocalUsageConnectionSlots.Slot: DelayScheduler.Cancel] = [:]
     private let queue = DispatchQueue(label: "openusage.local-api")
     private var listener: NWListener?
     private(set) var slots = LocalUsageConnectionSlots(capacity: LocalUsageServer.maxConcurrentConnections)
@@ -48,8 +50,9 @@ final class LocalUsageServer {
     /// cancelled, which completes the send.
     static let sendTimeout: TimeInterval = 5
 
-    init(state: @escaping @MainActor () -> LocalUsageAPI.State) {
+    init(scheduler: DelayScheduler = .live, state: @escaping @MainActor () -> LocalUsageAPI.State) {
         self.state = state
+        self.scheduler = scheduler
     }
 
     func start() {
@@ -90,11 +93,11 @@ final class LocalUsageServer {
             return
         }
         receiveHead(connection, slot: slot, buffered: Data())
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.headTimeout))
+        watchdogs[slot] = scheduler.schedule(.seconds(Self.headTimeout)) { [weak self] in
             guard let self, self.slots.isHeld(slot), !self.responding.contains(slot) else { return }
             AppLog.debug(.localAPI, "request head not received within \(Int(Self.headTimeout))s; closing")
-            self.finish(connection, slot: slot, with: nil)
+            connection.cancel()
+            self.release(slot)
         }
     }
 
@@ -115,9 +118,10 @@ final class LocalUsageServer {
                 }
                 if let headEnd = buffered.range(of: Data("\r\n\r\n".utf8)) {
                     let head = String(data: buffered[..<headEnd.lowerBound], encoding: .utf8) ?? ""
-                    self.finish(connection, slot: slot, with: self.route(head: head))
+                    self.route(head: head, connection: connection, slot: slot)
                 } else if failed || isComplete || buffered.count >= Self.headLimit {
-                    self.finish(connection, slot: slot, with: nil)
+                    connection.cancel()
+                    self.release(slot)
                 } else {
                     self.receiveHead(connection, slot: slot, buffered: buffered)
                 }
@@ -125,11 +129,19 @@ final class LocalUsageServer {
         }
     }
 
-    private func route(head: String) -> LocalUsageAPI.Response {
+    private func route(head: String, connection: any LocalUsageConnection, slot: LocalUsageConnectionSlots.Slot) {
+        guard responding.insert(slot).inserted else { return }
+        watchdogs.removeValue(forKey: slot)?()
         let (method, path) = Self.parseRequestLine(head)
         // Path is secret-free (the loopback API serves only normalized usage); Debug-only.
         AppLog.debug(.localAPI, "\(method) \(path)")
-        return LocalUsageAPI.respond(method: method, path: path, state: state())
+        // Freeze the observable state here. Routing and JSON encoding operate on immutable values.
+        let snapshot = state()
+        Task.detached { [weak self] in
+            let response = LocalUsageAPI.respond(method: method, path: path, state: snapshot)
+            guard let self else { connection.cancel(); return }
+            await self.finish(connection, slot: slot, with: response)
+        }
     }
 
     /// Parse the HTTP request line into `(method, path)`. Tolerates an empty/malformed head: a
@@ -147,19 +159,12 @@ final class LocalUsageServer {
         return (method, path)
     }
 
-    private func finish(_ connection: any LocalUsageConnection, slot: LocalUsageConnectionSlots.Slot, with response: LocalUsageAPI.Response?) {
-        // The head timeout and the read completion can both try to finish; only the first one counts.
-        guard slots.isHeld(slot), responding.insert(slot).inserted else { return }
-        guard let response else {
-            connection.cancel()
-            release(slot)
-            return
-        }
+    private func finish(_ connection: any LocalUsageConnection, slot: LocalUsageConnectionSlots.Slot, with response: LocalUsageAPI.Response) {
+        guard slots.isHeld(slot) else { return }
         Self.send(response, over: connection) {
             Task { @MainActor [weak self] in self?.release(slot) }
         }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.sendTimeout))
+        watchdogs[slot] = scheduler.schedule(.seconds(Self.sendTimeout)) { [weak self] in
             guard let self, self.slots.isHeld(slot) else { return }
             AppLog.debug(.localAPI, "response not taken within \(Int(Self.sendTimeout))s; closing")
             connection.cancel()
@@ -169,6 +174,7 @@ final class LocalUsageServer {
 
     private func release(_ slot: LocalUsageConnectionSlots.Slot) {
         guard slots.release(slot) else { return }
+        watchdogs.removeValue(forKey: slot)?()
         responding.remove(slot)
     }
 
