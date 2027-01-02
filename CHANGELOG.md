@@ -4,6 +4,20 @@ Releases of HopUsage, the fork, come first: `v0.7.<fork patch>-fork.<original ve
 patch goes up for a release of the fork's own changes. **Backported** lists what was ported from that
 original release onto the 0.7 line, with the original commit; **Fork** lists the fork's own changes. The original project's history up to v0.7.16, where the fork starts, follows below.
 
+## v0.7.36-fork.0.8.2
+
+### Fork
+- Remove API Usage from Codex and Claude: the billed-spend row, its OpenAI and Anthropic Admin keys, and the period and refresh settings. OpenCode's API Balance stays. Keys already saved in `~/.config/hopusage/openai-api` and `anthropic-api` stay on disk, unused
+- Refresh with less work: provider databases are read directly, and logs that only grew are read from where the last scan stopped, also after a relaunch
+- Share one read of logs and pi sessions between the cards of a refresh, and run independent requests at the same time
+- Drop limits, errors, and retry delays that belong to another login or to older settings, in the app and in the `hopusage` command
+- Move local spend to the right card after a confirmed account switch, and recalculate Codex totals when the Fallback Model's price changes
+- Warn when a usage log can't be read, and keep the last complete history for one refresh
+- Count Antigravity usage whose date arrives after the usage itself
+- Stop showing an early reset that only came from an outdated reading
+- Reject an OpenCode usage export that was cut off, keeping the last good spend
+- Leave the switched-off updater and telemetry libraries out of the app
+
 ## v0.7.35-fork.0.8.2
 
 ### Fork
