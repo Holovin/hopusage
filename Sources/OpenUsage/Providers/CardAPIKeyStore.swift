@@ -44,7 +44,7 @@ struct CardAPIKeyStore<KeyError: CardAPIKeyError>: Sendable {
 }
 
 /// A file store that holds nothing and accepts nothing — the key store of a row source that must never
-/// read a saved key (`OpenAIAPIUsage`, `ClaudeAPIUsage`, and `OpenCodeConsoleUsage`'s `inert`).
+/// read a saved key (`OpenCodeConsoleUsage`'s `inert`).
 struct EmptyTextFiles: TextFileAccessing {
     struct Unavailable: Error {}
 

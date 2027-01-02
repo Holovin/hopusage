@@ -27,17 +27,4 @@ final class ExternalCounterRangeTests: XCTestCase {
         XCTAssertEqual(scan.series.daily.first?.totalTokens, Int.max)
         XCTAssertEqual(scan.modelUsage?.daily.first?.models.first?.totalTokens, Int.max)
     }
-
-    private func bucket(_ input: Any, _ output: Any, project: String = "p") -> [String: Any] {
-        ["results": [["project_id": project, "input_tokens": input, "output_tokens": output]]]
-    }
-
-    func testOpenAITokensSkipInvalidResultsAndSaturateTheSum() {
-        XCTAssertEqual(OpenAIAPIUsageMapper.tokensByProject([bucket(100, 50)])["p"], 150)
-        // A negative counter must not silently cancel a real one (-100 + 150 = 50).
-        XCTAssertEqual(OpenAIAPIUsageMapper.tokensByProject([bucket(-100, 150), bucket(10, 0)])["p"], 10)
-        XCTAssertEqual(OpenAIAPIUsageMapper.tokensByProject([bucket(1e300, 1), bucket(10, 0)])["p"], 10)
-        let big = Double(Int.max / 4)
-        XCTAssertEqual(OpenAIAPIUsageMapper.tokensByProject([bucket(big, big), bucket(big, big), bucket(big, big)])["p"], Int.max)
-    }
 }

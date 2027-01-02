@@ -1,7 +1,7 @@
 import XCTest
 @testable import OpenUsage
 
-/// Changing an API key or the billing-period start while a refresh is in flight: the in-flight answer
+/// Changing an API key or another fetch-time setting while a refresh is in flight: the in-flight answer
 /// was fetched for the old value and must not be published, and exactly one refresh follows for the
 /// value that is current when the in-flight one ends.
 @MainActor

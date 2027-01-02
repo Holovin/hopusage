@@ -1,28 +1,25 @@
 import Foundation
 
-/// Fork: one project's or model's billed totals, under the name the breakdown shows.
+/// Fork: one model's billed totals, under the name the breakdown shows.
 struct BilledUsageItem: Equatable, Sendable {
     var name: String
     var costUSD: Double
     var tokens: Int
 }
 
-/// Fork: the values and hover breakdown behind the Codex, Claude, and OpenCode API rows. Amounts are the
+/// Fork: the values and hover breakdown behind OpenCode's API Balance row. Amounts are the
 /// provider's own billing, so they aren't estimated or rounded. Not `SpendTileMapper`'s fold, which has
 /// different rules for "Other" and "Unattributed".
 enum BilledUsage {
     /// Items shown by name in the breakdown before the rest fold into "Other", like the model lists.
     static let namedCap = 5
 
-    /// Items ranked by cost (then tokens, then name), named by `name`. The empty key is spend reported
-    /// without an owner.
-    static func items(
-        costs: [String: Double], tokens: [String: Int], name: (String) -> String = { $0 }
-    ) -> [BilledUsageItem] {
+    /// Items ranked by cost (then tokens, then name). The empty key is spend reported without a model.
+    static func items(costs: [String: Double], tokens: [String: Int]) -> [BilledUsageItem] {
         Set(costs.keys).union(tokens.keys)
             .map { key in
                 BilledUsageItem(
-                    name: key.isEmpty ? ModelUsageEntry.unattributedModelName : name(key),
+                    name: key.isEmpty ? ModelUsageEntry.unattributedModelName : key,
                     costUSD: costs[key] ?? 0,
                     tokens: tokens[key] ?? 0
                 )
@@ -35,17 +32,12 @@ enum BilledUsage {
             }
     }
 
-    /// Billed dollars, plus tokens when `includesTokens`, and the breakdown (nil without items).
+    /// Billed dollars and the breakdown (nil without items).
     static func row(
-        _ items: [BilledUsageItem], includesTokens: Bool, sourceNote: String
+        _ items: [BilledUsageItem], sourceNote: String
     ) -> (values: [MetricValue], breakdown: ModelUsageBreakdown?) {
         let totalCost = max(0, items.reduce(0) { $0 + $1.costUSD })
         let totalTokens = items.reduce(0) { $0.addingSaturated($1.tokens) }
-
-        var values = [MetricValue(number: totalCost, kind: .dollars)]
-        if includesTokens {
-            values.append(MetricValue(number: Double(totalTokens), kind: .count, label: "tokens"))
-        }
 
         var entries = items.prefix(namedCap).map {
             ModelUsageEntry(model: $0.name, totalTokens: $0.tokens, costUSD: $0.costUSD)
@@ -65,6 +57,6 @@ enum BilledUsage {
             models: entries,
             sourceNote: sourceNote
         )
-        return (values, breakdown)
+        return ([MetricValue(number: totalCost, kind: .dollars)], breakdown)
     }
 }

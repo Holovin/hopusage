@@ -22,8 +22,6 @@ final class ClaudeProvider: CatalogProvider {
     let allowsUnattributedPiUsage: Bool
     let now: @Sendable () -> Date
     let pricing: @Sendable () async -> ModelPricing
-    /// Fork: this account's Anthropic API billing (the API Usage row), read with its own Admin key.
-    let apiUsage: ClaudeAPIUsage
 
     let liveState = LiveUsageState()
     var resetGrantsCheck: ClaudeResetGrantsCheck?
@@ -40,8 +38,7 @@ final class ClaudeProvider: CatalogProvider {
         piUsageScanner: PiUsageScanner = .shared,
         allowsUnattributedPiUsage: Bool = true,
         now: @escaping @Sendable () -> Date = Date.init,
-        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() },
-        apiUsage: ClaudeAPIUsage? = nil
+        pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() }
     ) {
         self.provider = provider
         self.authStore = authStore
@@ -51,9 +48,6 @@ final class ClaudeProvider: CatalogProvider {
         self.allowsUnattributedPiUsage = allowsUnattributedPiUsage
         self.now = now
         self.pricing = pricing
-        // The app's catalog passes the card's real key store; any other construction (tests, previews)
-        // gets an inert one that never reads a saved key or calls Anthropic.
-        self.apiUsage = apiUsage ?? ClaudeAPIUsage.inert(cardID: provider.id)
     }
 
     static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
@@ -80,11 +74,7 @@ final class ClaudeProvider: CatalogProvider {
                     estimatedCost: true,
                     sourceNote: "From your Claude usage history (estimated)"
                 )
-        ] + WidgetDescriptor.spendTiles(provider: provider) + [
-            // Fork: the account's Anthropic API spend, with the per-model breakdown on hover.
-            .combined(id: "\(provider.id).apiUsage", provider: provider, title: ClaudeAPIUsageMapper.label,
-                      isUsagePeriod: true)
-        ]
+        ] + WidgetDescriptor.spendTiles(provider: provider)
     }
 
     func hasLocalCredentials() async -> Bool {

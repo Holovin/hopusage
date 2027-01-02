@@ -52,8 +52,7 @@ protocol CategorizedError: Error {
 // Retroactive conformances kept in one file so the full mapping is reviewable at a glance and a new
 // error case forces a compile error here (exhaustive switches) rather than silently falling to `.other`.
 //
-// Fork: the API Usage / API Balance errors (`OpenAIAPI*`, `ClaudeAPI*`, `OpenCodeConsole*`) have no
-// category. They reach a snapshot only as text (a warning, or for OpenCode an error with an explicit
+// Fork: the API Balance errors (`OpenCodeConsole*`) have no category. They reach a snapshot only as text (a warning, or for OpenCode an error with an explicit
 // `.other`), never through `ProviderSnapshot.error(provider:error:)`.
 
 extension ClaudeAuthError: CategorizedError {

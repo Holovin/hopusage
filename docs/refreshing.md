@@ -5,7 +5,7 @@
 - All enabled providers refresh together: once at launch, then every 5 minutes (a fixed cadence — there's no setting for it). Opening the popover does not start a second automatic pass. Providers fetch in parallel, so fast cards update without waiting for a slow one; close-together results are briefly grouped so a burst shows as one update and is saved once (adapted from Runway (mstallone/runway) #47, MIT). The batch itself still finishes only after every provider returns; notifications, history sync, and the next five-minute wait begin after that point.
 - Turning a provider on (yourself in Customize, or automatically by first-launch/new-provider detection) fetches it promptly instead of waiting out the interval — even when the change lands in the middle of a refresh that's already running.
 - The Dashboard and Settings footer shows `Updated Nm ago` (fork; hover it for `Next update in Nm`, the countdown to the next scheduled pass). **Clicking it (or pressing ⌘R while that footer is present)** refreshes immediately, skipping the cache; it doesn't move the scheduled pass, so the countdown in the tooltip keeps pointing at it.
-- Saving or removing an API key, or changing a Codex or Claude card's API Usage period start, fetches right away. Changing the Codex Fallback Model does the same for every Codex card. A fetch already running for the old key, period, or model is discarded, and several quick changes share one follow-up fetch for the latest value.
+- Saving or removing an API key fetches right away. Changing the Codex Fallback Model does the same for every Codex card. A fetch already running for the old key or model is discarded, and several quick changes share one follow-up fetch for the latest value.
 - An explicit CLI request includes matching cards even when disabled. A full read includes the enabled cards. Both use the catalog's descriptions for fresh results and create a provider only for a fetch. The CLI drains only log caches that queued writes for this read.
 - The one-shot `hopusage` command reuses this same persisted cache for five minutes, refreshes missing or stale entries without starting the app, and exits. `hopusage --force` runs the same forced provider refresh as ⌘R regardless of cache age.
 - While a provider is fetching, a small spinner appears next to its name (and one shows in the footer beside **Updating…**), so you can tell a refresh is in flight rather than wondering if the numbers are stale.
@@ -25,8 +25,8 @@ showing the old account's limits and plan under the new login. The same holds wh
 account changes while a fetch is in flight, that result is dropped, and the spend history kept from an
 earlier fetch is reused only when the same account produced it. A confirmed switch also hides the
 old limits and clears that login's error and retry delay before the new request starts. A result whose account can't be confirmed
-is not shown under the current card, and a fetch started before a setting changed (such as a period start
-or a Fallback Model) is discarded after the change. The app and CLI check the same per-card settings
+is not shown under the current card, and a fetch started before a setting changed (such as
+an API key or a Fallback Model) is discarded after the change. The app and CLI check the same per-card settings
 revision before using or saving a cached reading. A later timestamp cannot make an old setting win.
 The affected card drops its previous reading while it fetches the new one. The CLI checks again
 before returning a batch. The revision is a random identifier and contains no credentials.
@@ -34,8 +34,8 @@ before returning a batch. The revision is a random identifier and contains no cr
 Claude and Codex share one read of pi sessions for the same folder and time window during a group
 refresh. Duplicate messages are removed once. Each provider still calculates its own totals and prices.
 
-During a group refresh, Codex cards share one list of log-folder owners. After the optional API
-billing request, each card rechecks the folders that contributed to its history. A confirmed login
+During a group refresh, Codex cards share one list of log-folder owners. Before publishing, each
+card rechecks the folders that contributed to its history. A confirmed login
 change there discards both a newly calculated estimate and any previous total for those folders.
 
 Codex checks the login, history sources and Fallback Model before collecting a delayed result or

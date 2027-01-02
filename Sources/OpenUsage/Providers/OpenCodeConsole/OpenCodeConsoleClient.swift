@@ -10,7 +10,7 @@ import Foundation
 ///   model over the last 30 days as CSV.
 struct OpenCodeConsoleClient: Sendable {
     static let baseURL = "https://opencode.ai/console/api"
-    /// The API Usage row covers the last 30 days.
+    /// The API Balance row's spend covers the last 30 days.
     static let exportRange = "30d"
 
     var http: any HTTPClient

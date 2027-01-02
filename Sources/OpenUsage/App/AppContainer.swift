@@ -272,12 +272,7 @@ final class AppContainer {
         ] {
             UserDefaults.standard.removeObject(forKey: key)
         }
-        let changedClaudePeriods = providers.map(\.provider.id).filter {
-            ProviderAccountID.family(of: $0) == "claude"
-                && OpenAIAPIPeriodSetting.current(cardID: $0) != OpenAIAPIPeriodSetting.fallback
-        }
-        APIUsageSettings.removeAll()
-        for id in changedClaudePeriods { dataStore.refreshAfterSettingsChange(providerID: id) }
+        APIProviderRefreshSetting.removeAll()
         CodexFallbackModelSetting.reset(dataStore: dataStore, cardIDs: providers.map(\.provider.id))
         KeyboardShortcuts.reset(.togglePopover)
         AppearanceSetting.applyCurrent()

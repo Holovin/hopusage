@@ -23,8 +23,6 @@ final class CodexProvider: CatalogProvider {
     let now: @Sendable () -> Date
     let pricing: @Sendable () async -> ModelPricing
     let fallbackModel: @MainActor () -> String?
-    /// Fork: this account's OpenAI API billing (the API Usage row), read with its own Admin key.
-    let apiUsage: OpenAIAPIUsage
 
     init(
         localHistoryWait: Duration = .seconds(5),
@@ -37,8 +35,7 @@ final class CodexProvider: CatalogProvider {
         historyScope: CodexHistoryScope = .allHomes,
         now: @escaping @Sendable () -> Date = Date.init,
         pricing: @escaping @Sendable () async -> ModelPricing = { await ModelPricingStore.shared.current() },
-        fallbackModel: @escaping @MainActor () -> String? = { CodexFallbackModelSetting.current() },
-        apiUsage: OpenAIAPIUsage? = nil
+        fallbackModel: @escaping @MainActor () -> String? = { CodexFallbackModelSetting.current() }
     ) {
         self.localHistoryWait = localHistoryWait
         self.provider = provider
@@ -51,9 +48,6 @@ final class CodexProvider: CatalogProvider {
         self.now = now
         self.pricing = pricing
         self.fallbackModel = fallbackModel
-        // The app's catalog passes the card's real key store; any other construction (tests, previews)
-        // gets an inert one that never reads a saved key or calls OpenAI.
-        self.apiUsage = apiUsage ?? OpenAIAPIUsage.inert(cardID: provider.id)
     }
 
     static func descriptors(for provider: Provider) -> [WidgetDescriptor] {
@@ -74,11 +68,7 @@ final class CodexProvider: CatalogProvider {
                     estimatedCost: true,
                     sourceNote: "From your Codex logs (estimated)"
                 )
-        ] + WidgetDescriptor.spendTiles(provider: provider) + [
-            // Fork: the account's OpenAI API spend, with the per-project breakdown on hover.
-            .combined(id: "\(provider.id).apiUsage", provider: provider, title: OpenAIAPIUsageMapper.label,
-                      isUsagePeriod: true)
-        ]
+        ] + WidgetDescriptor.spendTiles(provider: provider)
     }
 
     func hasLocalCredentials() async -> Bool {
@@ -220,11 +210,9 @@ final class CodexProvider: CatalogProvider {
                 )
             }
         }
-        // Billing can suspend while a secondary home changes owners. Verify immediately before
-        // publication, even for a pending scan whose context would allow carrying an older total.
-        // Charge only local work to the history budget. The provider deadline covers billing too.
+        // A secondary home can change owners during the scan. Verify immediately before publication,
+        // even for a pending scan whose context would allow carrying an older total.
         let checkBudget = localHistoryWait > .zero ? max(.zero, ContinuousClock.now.duration(to: deadline)) : .seconds(5)
-        let api = await apiUsage.current()
         var publishedKey = key
         if needsOwnerCheck, case let .account(identity, homes, _) = historyScope {
             let checked = await ProviderRefreshDeadline.value(within: checkBudget) { [authStore] in
@@ -246,11 +234,9 @@ final class CodexProvider: CatalogProvider {
         }
         // Pending history is not evidence of no usage. The store may restore last-good spend rows.
         if history != nil { MetricLine.appendNoDataIfNeeded(&mapped.lines) }
-        if let line = api.line { mapped.lines.append(line) }
-        let warnings = [warning, api.warning].compactMap { $0 }
         var snapshot = ProviderSnapshot.make(
             provider: provider, plan: mapped.plan, lines: mapped.lines, refreshedAt: now(),
-            usageHistory: history?.usageHistory, warning: warnings.isEmpty ? nil : warnings.joined(separator: " ")
+            usageHistory: history?.usageHistory, warning: warning
         )
         let resetNames = CodexUsageMapper.resetNames(in: mapped.lines)
         snapshot.resetNames = resetNames.isEmpty ? nil : resetNames
@@ -414,23 +400,5 @@ final class CodexProvider: CatalogProvider {
             }
         }
         return response.accessToken
-    }
-}
-
-/// Fork: the API Usage row's Admin key, managed in Customize ▸ Codex like the other providers' keys.
-extension CodexProvider: APIKeyManaging {
-    var apiKeyStatus: APIKeyStatus { apiUsage.authStore.keyStatus() }
-    var apiKeyPlaceholder: String { "sk-admin-…" }
-    var apiKeySectionTitle: String { "OpenAI Admin Key" }
-    func currentAPIKey() -> String? { apiUsage.authStore.currentAPIKey() }
-
-    func saveAPIKey(_ key: String) throws {
-        try apiUsage.authStore.saveAPIKey(key)
-        apiUsage.invalidate()
-    }
-
-    func deleteAPIKey() throws {
-        try apiUsage.authStore.deleteAPIKey()
-        apiUsage.invalidate()
     }
 }

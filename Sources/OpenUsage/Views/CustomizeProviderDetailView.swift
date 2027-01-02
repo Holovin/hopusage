@@ -33,8 +33,8 @@ struct CustomizeProviderDetailView: View {
                 if let keyProvider = container.apiKeyProviders.first(where: { $0.provider.id == providerID }) {
                     APIKeysSection(provider: keyProvider)
                 }
-                if ["codex", "claude", "opencode"].contains(ProviderAccountID.family(of: providerID)) {
-                    CodexAPIUsageSection(providerID: providerID)
+                if providerID == "opencode" {
+                    OpenCodeAPIUsageSection(providerID: providerID)
                 }
                 if ProviderAccountID.family(of: providerID) == "codex" {
                     CodexPricingSection(providerIDs: container.registry.providers

@@ -77,8 +77,7 @@ it's always visible.
 - **Spend:** dollars over the last 30 days, hover for each model's dollars and tokens (the top five by
   name, the rest as Other). It comes from the public `GET https://opencode.ai/console/api/v2/usage/export`
   (`range=30d`, as CSV). **Customize → OpenCode → API Usage → Refresh Every** sets how often it's
-  fetched (2 hours by default); a failed fetch tries again after 15 minutes. There's no period start
-  day, unlike Codex and Claude.
+  fetched (2 hours by default); a failed fetch tries again after 15 minutes.
 - **Errors:** a rejected key, a missing permission, or a failed request shows a warning on the OpenCode
   card, with the reason in the log; the Go meters and local tiles keep working. When there's nothing
   else to show, the card shows that reason as its error. A missing permission is checked again on the

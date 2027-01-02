@@ -16,9 +16,8 @@ extension ClaudeProvider {
             ? piUsageScanner.scan(cardID: provider.id, now: scanDate, pricing: pricing)
             : nil
         let (nativeScan, piScan) = await (native, pi)
-        let api = await apiUsage.current()
         // A pinned card can keep its own credentials while the terminal login changes during
-        // the scan or billing request. Recheck attribution before constructing any spend lines.
+        // the scan. Recheck attribution before constructing any spend lines.
         let context = nativeScan.context == nil ? nil : await logUsageScanner.terminalOwnership().context
         let changed = context != nativeScan.context
         if changed {
@@ -36,9 +35,8 @@ extension ClaudeProvider {
         }
 
         MetricLine.appendNoDataIfNeeded(&mapped.lines)
-        if let line = api.line { mapped.lines.append(line) }
         let historyWarning = changed ? "Local token history is still updating." : nil
-        let warnings = [warning, api.warning, historyWarning].compactMap { $0 }
+        let warnings = [warning, historyWarning].compactMap { $0 }
         var snapshot = ProviderSnapshot.make(
             provider: provider,
             plan: mapped.plan,

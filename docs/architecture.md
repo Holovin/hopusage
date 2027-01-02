@@ -37,8 +37,8 @@ It never launches the GUI or duplicates provider, auth, pricing, or mapping logi
 Each provider is a small module that conforms to `ProviderRuntime`. A refresh flows through three parts:
 
 1. **Auth store** — reads credentials that already exist on the machine (config files, keychain). HopUsage
-   never asks the user to paste a login token. The exceptions are API and admin keys entered in Customize:
-   OpenRouter, Z.ai, and the optional API spend rows on Claude, Codex, and OpenCode.
+   never asks the user to paste a login token. The exceptions are API keys entered in Customize:
+   OpenRouter, Z.ai, and the optional API Balance row on OpenCode.
 2. **Usage client** — makes the HTTP calls to the provider's API.
 3. **Mapper** — turns the provider's response into the app's own vocabulary: a `ProviderSnapshot`
    containing typed widget values (`.progress`, `.values`, `.badge`, `.chart`) plus `.text` notices that

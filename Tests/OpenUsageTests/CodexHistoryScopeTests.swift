@@ -273,49 +273,6 @@ final class CodexHistoryScopeTests: XCTestCase {
         XCTAssertEqual(snapshot.historyContext?.canReuse(old.context), false)
     }
 
-    func testSecondaryHomeSwitchDuringBillingRejectsBothFreshAndCarriedHistory() async throws {
-        let main = userHome.appendingPathComponent(".codex").path
-        let extra = userHome.appendingPathComponent(".codex-work").path
-        let login = Fixtures.codexAuth(accountID: "A", email: "a@test")
-        try write(".codex/auth.json", login)
-        try write(".codex-work/sessions/rollout-work.jsonl", rollout(input: 100, output: 50))
-        let homes = CodexHistoryHomes(homes: [main, extra], defaultHome: main, registeredOwners: [:])
-        let store = CodexAuthStore(environment: FakeEnvironment([:]), files: LocalTextFileAccessor(),
-                                   keychain: FakeKeychain(), expectedIdentity: a)
-        let replacement = Fixtures.codexAuth(accountID: "B", email: "b@test")
-        for wait in [Duration.seconds(5), .zero] {
-            try write(".codex-work/auth.json", login)
-            let before = homes.claims(for: a, authStore: store)
-            let http = RoutingHTTPClient { _ in
-                try replacement.write(toFile: extra + "/auth.json", atomically: true, encoding: .utf8)
-                return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-            }
-            let keyPath = OpenAIAPIAuthStore.configPath(cardID: "codex")
-            let billing = OpenAIAPIUsage(
-                cardID: "codex", authStore: OpenAIAPIAuthStore(
-                    cardID: "codex", files: FakeFiles([keyPath: #"{"apiKey":"sk-admin-test"}"#]),
-                    environment: FakeEnvironment()
-                ),
-                usageClient: OpenAIAPIUsageClient(http: http), defaults: makeScratchDefaults()
-            )
-            let provider = CodexProvider(
-                localHistoryWait: wait, authStore: store,
-                logUsageScanner: CodexLogUsageScanner(incrementalScanner: IncrementalJSONLScanner()),
-                piUsageScanner: .emptyFixture(),
-                openCodeUsageScanner: OpenCodeCodexUsageScanner(databasePaths: { [] }),
-                historyScope: .account(a, homes, claimsPiUsage: false),
-                pricing: { TestPricing.bundled }, fallbackModel: { nil }, apiUsage: billing
-            )
-            let snapshot = await provider.snapshot(mapped: CodexMappedUsage(plan: nil, lines: []))
-            XCTAssertFalse(http.requests.isEmpty)
-            XCTAssertEqual(homes.claims(for: b, authStore: store).logHomes.read.map(\.path), [extra])
-            XCTAssertNil(snapshot.usageHistory, "A cannot publish B's 150 tokens")
-            let old = CodexHistoryKey(login: CodexHistoryKey.fingerprint(a.key), fallbackModel: nil,
-                                      claimsPiUsage: false, claims: before)
-            XCTAssertEqual(snapshot.historyContext?.canReuse(old.context), false, "Cannot carry B's history")
-        }
-    }
-
     func testRetainedHistoryDoesNotFollowAHomeThatChangedOwner() async throws {
         let main = userHome.appendingPathComponent(".codex").path
         try write(".codex/auth.json", Fixtures.codexAuth(accountID: "A", email: "a@test"))

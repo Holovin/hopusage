@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import OpenUsage
 
@@ -40,35 +41,27 @@ final class ClaudeHistoryTransferTests: XCTestCase {
         XCTAssertEqual(team?.series.daily.first?.totalTokens, 110)
     }
 
-    func testTerminalLoginSwitchDuringBillingDropsTheInFlightHistory() async throws {
+    func testTerminalLoginSwitchDuringTheScanDropsTheInFlightHistory() async throws {
         let home = try terminalHome()
-        let personal = scanner(home, organization: "personal")
-        let before = await personal.scopedScan(now: Date(), pricing: TestPricing.bundled)
+        let before = await scanner(home, organization: "personal").scopedScan(now: Date(), pricing: TestPricing.bundled)
         let oldContext = try XCTUnwrap(before.context)
         XCTAssertEqual(before.history?.series.daily.first?.totalTokens, 110)
-        let http = RoutingHTTPClient { _ in
-            try #"{"oauthAccount":{"accountUuid":"user-a","organizationUuid":"team"}}"#
-                .write(to: home.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
-            return HTTPResponse(statusCode: 503, headers: [:], body: Data())
-        }
-        let key = ClaudeAPIAuthStore.configPath(cardID: "claude")
-        let billing = ClaudeAPIUsage(
-            cardID: "claude", authStore: ClaudeAPIAuthStore(
-                cardID: "claude", files: FakeFiles([key: #"{"apiKey":"sk-ant-admin01-test"}"#]),
-                environment: FakeEnvironment()
-            ),
-            usageClient: ClaudeAPIUsageClient(http: http), defaults: makeScratchDefaults()
+        // The scan starts under the personal login. The check before publication sees the team's.
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let switching = ClaudeLogUsageScanner(
+            environment: FakeEnvironment([:]), homeDirectory: { home }, incrementalScanner: IncrementalJSONLScanner(),
+            accountUUID: "user-a", organizationUUID: "personal",
+            currentDefaultLoginIdentity: {
+                reads.withLock { $0 += 1; return $0 == 1 ? "user-a|personal" : "user-a|team" }
+            }
         )
         let provider = ClaudeProvider(
-            logUsageScanner: personal, allowsUnattributedPiUsage: false, pricing: { TestPricing.bundled },
-            apiUsage: billing
+            logUsageScanner: switching, allowsUnattributedPiUsage: false, pricing: { TestPricing.bundled }
         )
         let snapshot = await provider.snapshotWithLocalUsage(mapped: ClaudeMappedUsage(plan: nil, lines: []), warning: nil)
-        XCTAssertFalse(http.requests.isEmpty)
+        XCTAssertEqual(reads.withLock { $0 }, 2)
         XCTAssertNil(snapshot.usageHistory)
         XCTAssertEqual(snapshot.historyContext?.canReuse(oldContext), false)
         XCTAssertNil(snapshot.line(label: "Today"))
-        let team = await scanner(home, organization: "team").scan(now: Date(), pricing: TestPricing.bundled)
-        XCTAssertEqual(team?.series.daily.first?.totalTokens, 110)
     }
 }

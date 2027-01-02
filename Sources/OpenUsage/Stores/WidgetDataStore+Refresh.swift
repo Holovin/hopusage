@@ -296,7 +296,7 @@ extension WidgetDataStore {
         max(0, Int((monotonicNow() - start) * 1000))
     }
 
-    /// A setting the provider reads at fetch time (API key, billing-period start) just changed: fetch
+    /// A setting the provider reads at fetch time (API key, Fallback Model) just changed: fetch
     /// again for the new value right away.
     ///
     /// A refresh already in flight was fetched for the old value: it is invalidated (not published),

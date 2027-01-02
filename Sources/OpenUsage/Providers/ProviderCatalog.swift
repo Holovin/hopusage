@@ -35,7 +35,7 @@ enum ProviderCatalog {
 
         if claudeCards.isEmpty {
             add(ClaudeProvider.makeProvider()) { provider in
-                ClaudeProvider(provider: provider, apiUsage: ClaudeAPIUsage(cardID: provider.id, defaults: defaults))
+                ClaudeProvider(provider: provider)
             }
         } else {
             for card in claudeCards {
@@ -61,8 +61,7 @@ enum ProviderCatalog {
                                 && card.organizationID != nil && !card.usesDesktopCredentials
                         ),
                         logUsageScanner: scanner,
-                        allowsUnattributedPiUsage: card.allowsUnattributedPiUsage,
-                        apiUsage: ClaudeAPIUsage(cardID: card.id, defaults: defaults)
+                        allowsUnattributedPiUsage: card.allowsUnattributedPiUsage
                     )
                 }
             }
@@ -77,8 +76,7 @@ enum ProviderCatalog {
                         piCredentialSources: codex.plainPiCredentialSources
                     ),
                     logUsageScanner: CodexLogUsageScanner(additionalHomes: codex.plainAuthHomes),
-                    fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) },
-                    apiUsage: OpenAIAPIUsage(cardID: provider.id, defaults: defaults)
+                    fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) }
                 )
             }
         } else {
@@ -94,8 +92,7 @@ enum ProviderCatalog {
                             piCredentialSources: card.piCredentialSources
                         ),
                         historyScope: .account(card.identity, codex.historyHomes, claimsPiUsage: card.claimsPiUsage),
-                        fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) },
-                        apiUsage: OpenAIAPIUsage(cardID: card.id, defaults: defaults)
+                        fallbackModel: { CodexFallbackModelSetting.current(defaults: defaults) }
                     )
                 }
             }

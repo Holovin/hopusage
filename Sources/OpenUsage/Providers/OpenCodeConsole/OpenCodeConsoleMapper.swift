@@ -86,8 +86,7 @@ enum OpenCodeConsoleMapper {
         var values: [MetricValue] = []
         var breakdown: ModelUsageBreakdown?
         if let models {
-            let row = BilledUsage.row(models, includesTokens: false,
-                                      sourceNote: "From the OpenCode usage export, last 30 days")
+            let row = BilledUsage.row(models, sourceNote: "From the OpenCode usage export, last 30 days")
             values += row.values
             breakdown = row.breakdown
         }

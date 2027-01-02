@@ -1,9 +1,9 @@
 import Foundation
 
-/// Fork: how often a Codex card's API Usage row fetches new data, set per card in Customize ▸ Codex.
-/// The endpoints report daily totals that arrive with a delay, so polling them on the regular 5-minute
-/// cadence only repeats the same answer; the row keeps its last result between fetches (see
-/// `OpenAIAPIUsage`), and saving a new key or picking another period start fetches right away.
+/// Fork: how often the OpenCode card's API Balance row fetches its spend, set in Customize ▸ OpenCode.
+/// The export changes slowly, so polling it on the regular 5-minute cadence only repeats the same answer;
+/// the row keeps its last result between fetches (see `OpenCodeConsoleUsage`), and saving a new key
+/// fetches right away.
 enum APIProviderRefreshSetting: String, Hashable, Sendable, CaseIterable, UserDefaultsBacked {
     case fifteenMinutes = "15m"
     case thirtyMinutes = "30m"
@@ -20,6 +20,13 @@ enum APIProviderRefreshSetting: String, Hashable, Sendable, CaseIterable, UserDe
 
     static func current(cardID: String, defaults: UserDefaults = .standard) -> APIProviderRefreshSetting {
         defaults.enumValue(forKey: key(cardID: cardID), default: fallback)
+    }
+
+    /// Clears every card's interval (Reset All Settings).
+    static func removeAll(from defaults: UserDefaults = .standard) {
+        for stored in defaults.dictionaryRepresentation().keys where stored.hasPrefix(key + ".") {
+            defaults.removeObject(forKey: stored)
+        }
     }
 
     var interval: TimeInterval {
@@ -41,33 +48,6 @@ enum APIProviderRefreshSetting: String, Hashable, Sendable, CaseIterable, UserDe
         case .twoHours: return "2 Hours"
         case .fourHours: return "4 Hours"
         case .eightHours: return "8 Hours"
-        }
-    }
-}
-
-/// Fork: the day of the month a Codex card's API Usage period starts (1–31), set per card for
-/// organizations whose monthly credit grant renews on a day other than the 1st. A month without that
-/// day starts on its last day.
-enum OpenAIAPIPeriodSetting {
-    /// Prefix of the per-card keys (`<key>.<card id>`).
-    static let key = "openusage.openaiAPI.periodStartDay"
-    static let fallback = 1
-    static let days = Array(1...31)
-
-    static func key(cardID: String) -> String { "\(key).\(cardID)" }
-
-    static func current(cardID: String, defaults: UserDefaults = .standard) -> Int {
-        let stored = defaults.integer(forKey: key(cardID: cardID))
-        return days.contains(stored) ? stored : fallback
-    }
-}
-
-/// Fork: clears every card's API Usage settings (Reset All Settings).
-enum APIUsageSettings {
-    static func removeAll(from defaults: UserDefaults = .standard) {
-        let prefixes = [APIProviderRefreshSetting.key + ".", OpenAIAPIPeriodSetting.key + "."]
-        for key in defaults.dictionaryRepresentation().keys where prefixes.contains(where: key.hasPrefix) {
-            defaults.removeObject(forKey: key)
         }
     }
 }

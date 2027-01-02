@@ -664,7 +664,7 @@ final class LayoutStoreTests: XCTestCase {
             "claude.session", "claude.weekly", "claude.trend",
             "claude.extra", "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30",
             "codex.session", "codex.weekly", "codex.trend",
-            "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage",
+            "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30",
             "devin.daily", "devin.weekly", "devin.extra",
             "grok.weekly", "grok.trend",
             "grok.payAsYouGo", "grok.today", "grok.yesterday", "grok.last30",
@@ -672,7 +672,6 @@ final class LayoutStoreTests: XCTestCase {
             "cursor.usage", "cursor.auto", "cursor.api", "cursor.grokBot", "cursor.trend",
             "cursor.onDemand", "cursor.today", "cursor.yesterday", "cursor.last30"
         ]))
-        XCTAssertFalse(store.isMetricEnabled("claude.apiUsage"))
         XCTAssertTrue(store.isMetricEnabled("codex.session"))
         XCTAssertFalse(store.isPinned("codex.session"))
         XCTAssertFalse(store.isPinned("codex.weekly"))
@@ -689,16 +688,16 @@ final class LayoutStoreTests: XCTestCase {
         })
 
         // Claude's core meters (Fable rides inside Weekly); reset grants and spend-history rows go
-        // below the caret. Fork: API Usage (off by default) stays above the fold, last.
+        // below the caret.
         XCTAssertEqual(primaryByProvider["claude"], [
-            "claude.session", "claude.weekly", "claude.extra", "claude.trend", "claude.apiUsage"
+            "claude.session", "claude.weekly", "claude.extra", "claude.trend"
         ])
         XCTAssertEqual(expandedByProvider["claude"], [
             "claude.rateLimitResets", "claude.today", "claude.yesterday", "claude.last30"
         ])
         XCTAssertEqual(primaryByProvider["codex"], ["codex.session", "codex.weekly", "codex.trend"])
         XCTAssertEqual(expandedByProvider["codex"], [
-            "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30", "codex.apiUsage"
+            "codex.credits", "codex.rateLimitResets", "codex.today", "codex.yesterday", "codex.last30"
         ])
         XCTAssertEqual(primaryByProvider["devin"], ["devin.daily", "devin.weekly"])
         XCTAssertEqual(expandedByProvider["devin"], ["devin.extra"])

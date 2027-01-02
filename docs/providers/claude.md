@@ -15,11 +15,9 @@ the same account and organization through both Claude Code and Claude Desktop st
 | Rate Limit Resets | One-off usage-limit resets Anthropic grants (e.g. a model-launch reset for Pro and Max), shown as a count (e.g. `1 available`); hover the value for a timeline of when each must be used by |
 | Usage Trend | A day-by-day sparkline of tokens over the last 30 days |
 | Today / Yesterday / Last 30 Days | Local spend, as cost, tokens, or both (see below) |
-| API Usage | Fork: the Anthropic API organization's billed spend this period, with a per-model breakdown on hover. Needs an Admin key (see below); off by default |
 
 Fork: Fable is no longer a row of its own in Customize; it comes and goes with Weekly, and a plan
-without a Fable limit shows Weekly alone. The separate Sonnet weekly limit is no longer shown. API Usage stays off until you enable it in Customize; once on, it is
-always visible. Rate Limit Resets is on but tucked behind the caret. When Claude reports your plan name, HopUsage shows it in the card's header.
+without a Fable limit shows Weekly alone. The separate Sonnet weekly limit is no longer shown. Rate Limit Resets is on but tucked behind the caret. When Claude reports your plan name, HopUsage shows it in the card's header.
 The plan comes from Anthropic's live account profile, so an upgrade (say, Max to Ultra) shows up on
 the next refresh without signing in to Claude Code again. If the profile can't be read, the badge falls
 back to the plan saved with your login.
@@ -59,29 +57,6 @@ one of these:
 
 **Use** only appears when Anthropic says your account is eligible and names a next reset. You can
 also use a reset with `/rate-limit-options` in Claude Code.
-
-## API Usage
-
-Fork: each Claude account can show what an Anthropic API organization has spent, separate from the
-Claude subscription the rest of the card tracks. The row shows dollars billed since the period started
-plus API tokens; hover it for each model's dollars, share, and tokens (the top five by name, the rest as
-Other). Spend not tied to a model, like code execution, is listed under its own description. The dollars
-are Anthropic's own billed amounts from the Cost API, not an estimate. Anthropic offers no endpoint for
-the prepaid credit balance, so only spend is shown.
-
-- **Key:** the Cost and Usage reports only accept an organization **Admin key** (`sk-ant-admin01-…`),
-  created by an organization admin in the Claude Console under Settings → Admin Keys. Turn the row on
-  in **Customize → Claude** and add the key in **Customize → Claude → Anthropic Admin Key**. Each Claude
-  account has its own key, saved at `~/.config/hopusage/anthropic-api/<card id>.json`. Without a key the
-  row reads "No data". An Admin key can manage the whole organization, so keep it private.
-- **Period and refresh:** the same **Period Starts On** and **Refresh Every** settings as Codex's API
-  Usage (the 1st and 2 hours by default), set per Claude account. Anthropic adds each UTC day once it
-  ends, so today's spend shows up the next day. Saving a key or changing the period start fetches right
-  away. A cancelled request does not start another wait. Late answers cannot replace a newer result.
-- **Errors:** a failed fetch keeps the last result and shows a warning on the Claude card, with the
-  reason in the log. If tokens can't be read, the row still shows dollars. A rate limit is asked again
-  after `Retry-After`, or 15 minutes without one; a single one while a result is on screen shows no
-  warning.
 
 ## Where credentials come from
 
@@ -163,8 +138,8 @@ through Claude Desktop or Remote Control, so ordinary `claude` sessions in the d
 is currently signed in to, checked again on every refresh. Sessions Claude Desktop lists as its own are left to the Desktop cards. If
 you switched Claude Code to another account in the last 30 days, sessions from before the switch
 also count on the current account's card. After a confirmed switch the former card drops the transferred
-usage even when it has no other sessions. HopUsage checks the terminal login again after the API
-billing request. A session newly listed by Desktop also leaves the former card on the next scan.
+usage even when it has no other sessions. HopUsage checks the terminal login again after
+the scan. A session newly listed by Desktop also leaves the former card on the next scan.
 A temporary failure to read the login does not confirm a switch.
 
 Subagent logs inherit their parent session's ownership, even when that parent is older than the

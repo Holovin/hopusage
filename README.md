@@ -19,10 +19,9 @@ and adds on top:
   desktop app and `copilot` CLI (`~/.copilot`), so it can show a different account or none. The
   **Copilot** card reads the app's login and adds its spend per day, for the current billing period,
   and per model. On both, Credits also shows its dollar equivalent (`23% · $4.37`).
-- **API Usage rows:** billed API spend of an OpenAI organization on Codex cards, of an Anthropic
-  organization on Claude cards, and an API Balance row on the OpenCode card (a workspace's last 30
-  days of Zen spend, without Go plan usage, and its Zen balance left), with a per-project or per-model breakdown on hover. Off by
-  default on Claude and OpenCode, On Demand on Codex; add a key in Customize.
+- **API Balance row:** on the OpenCode card, a workspace's last 30 days of Zen spend, without Go plan
+  usage, and its Zen balance left, with a per-model breakdown on hover. Off by default; add an
+  OpenCode API key in Customize.
 - **Server Resets alert:** a notification when a limit changes unexpectedly before its scheduled
   reset — usage drops (an early reset, a plan upgrade, a claimed reset) or the reset time moves.
   The Notifications header has a Send Test Alert button.

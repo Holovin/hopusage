@@ -25,5 +25,5 @@ enum OpenCodeConsoleAuthError: CardAPIKeyError, Equatable {
 /// Fork: the OpenCode Console API key (`oc_sk_…`) behind the OpenCode card's API Balance
 /// row, saved in Customize ▸ OpenCode ▸ OpenCode API Key. It's a separate key from the local
 /// `opencode-go` login: the default "Models only" key can't read billing or usage, so the user creates
-/// one with those scopes. No environment fallback, like the Anthropic Admin key.
+/// one with those scopes. No environment fallback.
 typealias OpenCodeConsoleAuthStore = CardAPIKeyStore<OpenCodeConsoleAuthError>
